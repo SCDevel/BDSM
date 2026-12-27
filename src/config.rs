@@ -12,6 +12,7 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
+use crate::update::Channel;
 
 /// The settings file of a new installation.
 const TEMPLATE: &str = include_str!("bdsm.toml");
@@ -60,8 +61,8 @@ pub struct Config {
     pub console_key: KeyName,
     /// UDP port for hosting.
     pub host_port: HostPort,
-    /// Whether to look for a new version at every start.
-    pub check_updates: bool,
+    /// Which new versions to offer.
+    pub updates: Channel,
     /// What the player chose for each mod.
     pub mods: BTreeMap<ModId, ModSettings>,
 }
@@ -89,8 +90,8 @@ pub enum Change {
     ConsoleKey(KeyName),
     /// Sets the port for hosting.
     HostPort(HostPort),
-    /// Sets whether to look for a new version at every start.
-    CheckUpdates(bool),
+    /// Sets which new versions to offer.
+    Updates(Channel),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -101,7 +102,7 @@ struct RawConfig {
     menu_key: Option<KeyName>,
     console_key: Option<KeyName>,
     host_port: Option<HostPort>,
-    check_updates: Option<bool>,
+    updates: Option<Channel>,
     mods: BTreeMap<ModId, ModSettings>,
 }
 
@@ -125,7 +126,7 @@ impl TryFrom<RawConfig> for Config {
             menu_key: raw.menu_key.unwrap_or_else(KeyName::menu),
             console_key: raw.console_key.unwrap_or_else(KeyName::console),
             host_port: raw.host_port.unwrap_or_default(),
-            check_updates: raw.check_updates.unwrap_or(true),
+            updates: raw.updates.unwrap_or_else(Channel::installed),
             mods: raw.mods,
         })
     }
@@ -184,7 +185,7 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
         Change::MenuKey(key) => set(root, "menu_key", key.as_str()),
         Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
-        Change::CheckUpdates(on) => set(root, "check_updates", *on),
+        Change::Updates(channel) => set(root, "updates", channel.as_str()),
     }
     Some(())
 }
@@ -374,6 +375,7 @@ mod tests {
             "allowed_hosts = [\"api.epicgames.dev\"]",
             "allow_hosts = [\"example.com\"]",
             "menu_key = \"\"",
+            "updates = \"nightly\"",
             "console_key = \"left mouse\"",
             "host_port = 80",
             "host_port = 65536",

@@ -37,6 +37,7 @@ use crate::mods::Mods;
 use crate::ports::Outside;
 use crate::profile::Prepared;
 use crate::requests::{Request, Requests};
+use crate::update::Channel;
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
 /// are loaded without Easy Anti-Cheat running, and BDSM never starts that.
@@ -215,10 +216,10 @@ fn update(layout: &Layout, config: &Config, cli: &Cli, lock: &File) -> Option<Ex
     }
     let exe = std::env::current_exe().ok()?;
     update::clean_up(&exe);
-    if !config.check_updates {
+    if config.updates == Channel::Off {
         return None;
     }
-    match install_update(layout, &exe, lock) {
+    match install_update(layout, &exe, config.updates, lock) {
         Ok(code) => code,
         Err(error) => {
             tracing::warn!("no update: {error:#}");
@@ -227,10 +228,15 @@ fn update(layout: &Layout, config: &Config, cli: &Cli, lock: &File) -> Option<Ex
     }
 }
 
-fn install_update(layout: &Layout, exe: &Path, lock: &File) -> Result<Option<ExitCode>> {
+fn install_update(
+    layout: &Layout,
+    exe: &Path,
+    channel: Channel,
+    lock: &File,
+) -> Result<Option<ExitCode>> {
     let current = Version::parse(env!("CARGO_PKG_VERSION")).context("BDSM has no valid version")?;
-    let Some(new) = update::find(&web::get, &current)? else {
-        tracing::info!("BDSM is up to date");
+    let Some(new) = update::find(&web::get, &current, channel)? else {
+        tracing::info!(channel = channel.as_str(), "BDSM is up to date");
         return Ok(None);
     };
     let version = &new.version;
@@ -341,7 +347,7 @@ fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
             Change::HostPort(port),
             format!("port {} is used from the next start", port.get()),
         ),
-        Request::SetCheckUpdates { enabled } => (Change::CheckUpdates(enabled), "saved".to_owned()),
+        Request::SetUpdates { channel } => (Change::Updates(channel), "saved".to_owned()),
         Request::CheckPort => return check_port(Config::load(config)?.host_port),
     };
     config::save(config, &change)?;

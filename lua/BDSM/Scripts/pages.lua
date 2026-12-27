@@ -29,6 +29,7 @@ pages.actions = {}
 
 local STATUS = { on = "ON", off = "OFF", new = "NEW - OFF" }
 local CHECK_ATTEMPTS = 200
+local CHANNELS = { "off", "stable", "beta" }
 
 local function display(value)
     if type(value) == "boolean" then return value and "ON" or "OFF" end
@@ -263,15 +264,18 @@ local function network_page(session)
 end
 
 local function about_page(session)
-    local function change_updates(done)
-        local new = not session.check_updates
-        save(session, "check_updates", new, { action = "set-check-updates", enabled = new }, done)
+    local function channel(step)
+        return function(done)
+            local new = neighbour(CHANNELS, session.updates, step)
+            save(session, "updates", new, { action = "set-updates", channel = new }, done)
+        end
     end
     local rows = {
         { label = "BDSM", value = session.version },
         { label = "Made for Bodycam", value = session.game },
         { label = "Your game build", value = session.build },
-        { label = "Look for updates at every start", value = display(session.check_updates), press = change_updates },
+        { label = "Updates", value = session.updates:upper(), less = channel(-1), more = channel(1) },
+        { text = "Looked for at every start, and only installed after asking you.", dim = true },
         { heading = "Console commands" },
     }
     for _, line in ipairs(pages.commands) do rows[#rows + 1] = { text = line } end

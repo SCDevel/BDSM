@@ -14,6 +14,7 @@ use crate::config::HostPort;
 use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
+use crate::update::Channel;
 
 /// Larger than any real request.
 const MAX_SIZE: u64 = 4096;
@@ -53,10 +54,10 @@ pub enum Request {
         /// The new port.
         port: HostPort,
     },
-    /// Save whether to look for a new version at every start.
-    SetCheckUpdates {
-        /// Whether to look.
-        enabled: bool,
+    /// Save which new versions to offer.
+    SetUpdates {
+        /// The new channel.
+        channel: Channel,
     },
     /// Check whether friends can reach the port for hosting.
     CheckPort,

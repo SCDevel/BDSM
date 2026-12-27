@@ -96,7 +96,7 @@ same(mods.step({ type = "toggle", value = false }, 1), true)
 local pages = require("pages")
 local session = {
     version = "9.4.0", game = "0.9.4", build = "1", menu_key = "F7", console_key = "F10", host_port = 1024, running_port = 7777,
-    check_updates = true,
+    updates = "stable",
     local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
 }
 local function page(title, state)
@@ -135,9 +135,11 @@ row(page("HOSTING"), "UDP").more(function() end)
 same(session.host_port, 1025)
 same(saved[#saved].action, "set-host-port")
 
-row(page("ABOUT"), "updates").press(function() end)
-same(session.check_updates, false)
-same(saved[#saved].action, "set-check-updates")
+row(page("ABOUT"), "Updates").more(function() end)
+same(session.updates, "beta")
+same(saved[#saved].action .. saved[#saved].channel, "set-updatesbeta")
+row(page("ABOUT"), "Updates").more(function() end)
+same(row(page("ABOUT"), "Updates").value, "OFF")
 
 -- Any key or mouse button can be chosen.
 local keys = require("keys")

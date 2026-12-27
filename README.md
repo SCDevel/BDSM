@@ -29,7 +29,7 @@ chmod +x run-proton.sh
 
 BDSM keeps everything next to itself: settings in `bdsm.toml`, your mods in `mods/`, and the rest, with separate saves, in `data/`. To uninstall it, delete the folder.
 
-It asks GitHub for a new version at every start, and installs one only after you agree. You can turn that off in the menu, under ABOUT.
+At every start it looks for a new version on the [releases page](https://github.com/SCDevel/BDSM/releases), its only source, and installs one only after you agree. In the menu, under ABOUT, you can choose which: stable, beta or off.
 
 ## Play
 

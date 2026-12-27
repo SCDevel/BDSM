@@ -25,6 +25,40 @@ const SCRIPT: &str = "run-proton.sh";
 const MAX_LIST: usize = 4 << 20;
 const MAX_FILE: usize = 200 << 20;
 
+/// Which versions BDSM offers to install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    /// Only full versions.
+    Stable,
+    /// Betas too.
+    Beta,
+    /// None; GitHub isn't asked.
+    Off,
+}
+
+impl Channel {
+    /// The channel of the installed version, used until the player chooses one.
+    #[must_use]
+    pub const fn installed() -> Self {
+        if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+            Self::Stable
+        } else {
+            Self::Beta
+        }
+    }
+
+    /// Returns the name used in the settings.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Downloads a web address, up to a number of bytes.
 pub type Fetch<'a> = &'a dyn Fn(&str, usize) -> io::Result<Vec<u8>>;
 
@@ -81,19 +115,25 @@ pub struct Update {
     script_hash: Option<String>,
 }
 
-/// Looks for the newest version after `current`. Betas are only offered to
-/// players who already use one.
+/// Looks for the newest version after `current` on the releases page.
 ///
 /// # Errors
 ///
 /// Returns [`UpdateError`] if GitHub can't be reached or answers strangely.
-pub fn find(fetch: Fetch, current: &Version) -> Result<Option<Update>, UpdateError> {
+pub fn find(
+    fetch: Fetch,
+    current: &Version,
+    channel: Channel,
+) -> Result<Option<Update>, UpdateError> {
+    if channel == Channel::Off {
+        return Ok(None);
+    }
     let list = fetch(RELEASES, MAX_LIST)
         .map_err(|error| UpdateError::Download("the list of releases".to_owned(), error))?;
     let releases: Vec<Release> = serde_json::from_slice(&list)?;
     Ok(releases
         .into_iter()
-        .filter_map(|release| usable(release, !current.pre.is_empty()))
+        .filter_map(|release| usable(release, channel == Channel::Beta))
         .filter(|update| update.version > *current)
         .max_by(|a, b| a.version.cmp(&b.version)))
 }
@@ -262,13 +302,13 @@ mod tests {
         )
     }
 
-    fn newest(current: &str, releases: &[String]) -> Option<String> {
+    fn newest(channel: Channel, current: &str, releases: &[String]) -> Option<String> {
         let list = format!("[{}]", releases.join(","));
         let fetch = move |url: &str, _: usize| {
             assert_eq!(url, RELEASES);
             Ok(list.clone().into_bytes())
         };
-        find(&fetch, &Version::parse(current).unwrap())
+        find(&fetch, &Version::parse(current).unwrap(), channel)
             .unwrap()
             .map(|update| update.version.to_string())
     }
@@ -280,28 +320,33 @@ mod tests {
             release("v9.4.0-beta.10", true),
             release("nonsense", false),
         ];
-        assert_eq!(
-            newest("9.4.0-beta.1", &all).as_deref(),
-            Some("9.4.0-beta.10")
-        );
-        assert_eq!(newest("9.4.0-beta.10", &all), None);
-        // Betas are not for players with a full version.
-        assert_eq!(newest("9.3.7", &all), None);
+        let beta = |current, list| newest(Channel::Beta, current, list);
+        let stable = |current, list| newest(Channel::Stable, current, list);
+        assert_eq!(beta("9.4.0-beta.1", &all).as_deref(), Some("9.4.0-beta.10"));
+        assert_eq!(beta("9.4.0-beta.10", &all), None);
+        assert_eq!(stable("9.4.0-beta.1", &all), None);
 
         let full = [release("v9.4.0", false), release("v9.5.0-beta.1", true)];
-        assert_eq!(newest("9.3.7", &full).as_deref(), Some("9.4.0"));
-        assert_eq!(newest("9.4.0", &full), None);
-        assert_eq!(
-            newest("9.4.0-beta.10", &full[..1]).as_deref(),
-            Some("9.4.0")
-        );
+        assert_eq!(stable("9.4.0-beta.10", &full).as_deref(), Some("9.4.0"));
+        assert_eq!(stable("9.4.0", &full), None);
+        assert_eq!(beta("9.4.0", &full).as_deref(), Some("9.5.0-beta.1"));
+    }
+
+    #[test]
+    fn nothing_is_asked_when_updates_are_off() {
+        let fetch = |_: &str, _: usize| panic!("asked GitHub");
+        let found = find(&fetch, &Version::new(9, 4, 0), Channel::Off).unwrap();
+        assert_eq!(found, None);
     }
 
     #[test]
     fn releases_without_a_checked_exe_are_skipped() {
         let bare = r#"{"tag_name":"v9.9.0","assets":[{"name":"BDSM.exe","digest":null}]}"#;
         let draft = release("v9.9.1", false).replacen('{', r#"{"draft":true,"#, 1);
-        assert_eq!(newest("9.4.0", &[bare.to_owned(), draft]), None);
+        assert_eq!(
+            newest(Channel::Beta, "9.4.0", &[bare.to_owned(), draft]),
+            None
+        );
     }
 
     fn server(url: &str, _limit: usize) -> io::Result<Vec<u8>> {
@@ -317,7 +362,9 @@ mod tests {
         let exe = root.path().join(EXE);
         std::fs::write(&exe, "old exe").unwrap();
         std::fs::write(root.path().join(SCRIPT), "old script").unwrap();
-        let update = find(&server, &Version::new(9, 4, 0)).unwrap().unwrap();
+        let update = find(&server, &Version::new(9, 4, 0), Channel::Stable)
+            .unwrap()
+            .unwrap();
         (root, exe, update)
     }
 

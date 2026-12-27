@@ -8,7 +8,7 @@ First beta, for Bodycam 0.9.4 (build 27627648).
 - Private games by direct connection.
 - UE4SS mods from the `mods` folder, with options.
 - A BDSM tab in the game's tablet, and `bdsm` commands in the console.
-- Asks before updating itself.
+- Updates itself after asking, from the releases page: stable, beta or off.
 
 **Please test:** Bodycam on Windows, and games over the internet. Neither has been tried yet. Report what works and what doesn't under Issues, with `data/run/bdsm.log` and `data/ue4ss/UE4SS.log`.
 
