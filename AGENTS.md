@@ -12,7 +12,7 @@
 - ship only BDSM.exe and run-proton.sh
 - version = game version + release: 9.4.x for game 0.9.4
 - a version change in Cargo.toml on main publishes a release: ask first, update CHANGELOG.md
-- Do not push to github with confirmation from user.
+- Do not push to github without confirmation from user.
 - when creating a release do not use the full changelog, only section from latest (relevent) release.
 - keep CHANGELOG.md up to date.
 - no secrets in the repo

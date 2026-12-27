@@ -26,13 +26,20 @@ function net.lobby()
     open("/Game/Map/Lobby/Lobby", "")
 end
 
--- Tells the game's analytics library to store and send nothing. BDSM blocks its
--- server, so its events pile up, and the game can crash while closing when the
--- library is still busy with them.
+-- Ends the session of the game's analytics library early. BDSM blocks its server,
+-- so its events pile up, and the game can crash while closing when the library
+-- is still busy with them. Only a session that is handled manually can be ended,
+-- and the library's own thread needs a moment to notice that.
+local ANALYTICS_DELAY = 3000 -- milliseconds
 function net.stop_analytics()
     local analytics = FindFirstOf("GameAnalytics")
     if not analytics:IsValid() then error("not found") end
-    analytics:SetEnabledEventSubmission(false)
+    analytics:SetEnabledManualSessionHandling(true)
+    ExecuteInGameThreadWithDelay(ANALYTICS_DELAY, function()
+        if not analytics:IsValid() then return end
+        analytics:EndSession()
+        analytics:SetEnabledEventSubmission(false)
+    end)
 end
 
 function net.quit()
