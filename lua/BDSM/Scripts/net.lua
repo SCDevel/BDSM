@@ -26,6 +26,15 @@ function net.lobby()
     open("/Game/Map/Lobby/Lobby", "")
 end
 
+-- Tells the game's analytics library to store and send nothing. BDSM blocks its
+-- server, so its events pile up, and the game can crash while closing when the
+-- library is still busy with them.
+function net.stop_analytics()
+    local analytics = FindFirstOf("GameAnalytics")
+    if not analytics:IsValid() then error("not found") end
+    analytics:SetEnabledEventSubmission(false)
+end
+
 function net.quit()
     UEHelpers.GetKismetSystemLibrary():QuitGame(
         UEHelpers.GetWorld(), UEHelpers.GetPlayerController(), 0, false)

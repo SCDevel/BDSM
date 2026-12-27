@@ -14,9 +14,8 @@ console_key = "F10"
 host_port = 7777
 
 # Which new versions of BDSM to look for at every start, on its releases page:
-# "stable", "beta" or "off". When left out, it follows the version you have.
-# Nothing is installed without asking you.
-# updates = "stable"
+# "off", "stable" or "beta". Nothing is installed without asking you.
+updates = "off"
 
 # Internet hosts that mods may use, besides Steam. For example: ["example.com"]
 # Epic and analytics hosts are always blocked.

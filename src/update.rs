@@ -26,28 +26,19 @@ const MAX_LIST: usize = 4 << 20;
 const MAX_FILE: usize = 200 << 20;
 
 /// Which versions BDSM offers to install.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Channel {
     /// Only full versions.
     Stable,
     /// Betas too.
     Beta,
-    /// None; GitHub isn't asked.
+    /// None; GitHub isn't asked. Used until the player chooses another.
+    #[default]
     Off,
 }
 
 impl Channel {
-    /// The channel of the installed version, used until the player chooses one.
-    #[must_use]
-    pub const fn installed() -> Self {
-        if env!("CARGO_PKG_VERSION_PRE").is_empty() {
-            Self::Stable
-        } else {
-            Self::Beta
-        }
-    }
-
     /// Returns the name used in the settings.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

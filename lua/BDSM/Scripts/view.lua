@@ -7,12 +7,14 @@ local pages = require("pages")
 
 local view = {}
 
--- As light as the top of the game's LOADOUT page, measured on a screenshot.
-local BACKGROUND = { R = 0.033, G = 0.033, B = 0.033, A = 1.0 }
+-- A little darker than the top of the game's LOADOUT page (0.033).
+local BACKGROUND = { R = 0.022, G = 0.022, B = 0.022, A = 1.0 }
 local ROW = { R = 0.065, G = 0.065, B = 0.068, A = 1.0 }
 local TITLE_ROW = { R = 0.115, G = 0.115, B = 0.12, A = 1.0 }
 local BUTTON = { R = 0.14, G = 0.14, B = 0.15, A = 1.0 }
 local ACCENT = { R = 0.55, G = 0.02, B = 0.02, A = 1.0 }
+local GREEN = { R = 0.03, G = 0.36, B = 0.06, A = 1.0 }
+local GREY = { R = 0.09, G = 0.09, B = 0.095, A = 1.0 }
 local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
 local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
 
@@ -78,6 +80,40 @@ function View:button(content, color, run, size)
     return button
 end
 
+function View:bar(width, height, color)
+    local bar = create("SizeBox", self.tree)
+    bar:SetWidthOverride(width)
+    if height then bar:SetHeightOverride(height) end
+    local fill = create("Border", self.tree)
+    fill:SetBrushColor(color)
+    bar:SetContent(fill)
+    return bar
+end
+
+-- A box to press. The tick is drawn from two bars, because it isn't known
+-- whether the game's font has one.
+function View:check_box(ticked, active, run)
+    local button = create("Button", self.tree)
+    local box = create("Overlay", self.tree)
+    local function add(bar, x, y, angle)
+        local slot = box:AddChildToOverlay(bar)
+        slot:SetHorizontalAlignment(CENTER)
+        slot:SetVerticalAlignment(CENTER)
+        bar:SetRenderTranslation({ X = x, Y = y })
+        bar:SetRenderTransformAngle(angle)
+    end
+    add(self:bar(30.0, 30.0, active and GREEN or GREY), 0.0, 0.0, 0.0)
+    if ticked then
+        add(self:bar(12.0, 4.0, WHITE), -6.0, 4.0, 45.0)
+        add(self:bar(22.0, 4.0, WHITE), 3.0, 0.0, -49.4)
+    end
+    button:AddChild(box)
+    button:SetBackgroundColor(DIM)
+    button.OnClicked:Add(button, FName(CLICKED))
+    handlers[button:GetAddress()] = run
+    return button
+end
+
 -- Runs a row's action when its button is pressed.
 function View:action(run)
     return function()
@@ -137,18 +173,22 @@ function View:row(row, first)
         slot:SetPadding(margin(6, 0))
         return slot
     end
-    local function add_button(content, run)
-        local button = self:button("  " .. content .. "  ", BUTTON, self:action(run), size)
+    local function add_pressable(button)
         self.row_buttons[#self.row_buttons + 1] = button:GetAddress()
         add(button)
         return button
+    end
+    local function add_button(content, run)
+        return add_pressable(self:button("  " .. content .. "  ", BUTTON, self:action(run), size))
     end
     add(self:text(row.label, size)):SetSize(FILL)
     if row.fold then add_button(row.fold, row.unfold) end
     if row.input then add(self:input(row)) end
     if row.less then add_button("-", row.less) end
-    if row.value and (row.button or not row.press) then add(self:text(row.value, size)) end
-    if row.press then
+    if row.value and (row.button or row.ticked ~= nil or not row.press) then add(self:text(row.value, size)) end
+    if row.ticked ~= nil then
+        add_pressable(self:check_box(row.ticked, row.active, self:action(row.press)))
+    elseif row.press then
         local button = add_button(row.button or row.value, row.press)
         if row.cancel then cancel_button = button:GetAddress() end
     end
@@ -157,12 +197,7 @@ function View:row(row, first)
 
     -- A red bar on the left marks the start of a mod.
     local marked = create("HorizontalBox", self.tree)
-    local bar = create("SizeBox", self.tree)
-    bar:SetWidthOverride(8.0)
-    local fill = create("Border", self.tree)
-    fill:SetBrushColor(ACCENT)
-    bar:SetContent(fill)
-    marked:AddChildToHorizontalBox(bar)
+    marked:AddChildToHorizontalBox(self:bar(8.0, nil, ACCENT))
     marked:AddChildToHorizontalBox(border):SetSize(FILL)
     return marked
 end

@@ -6,6 +6,8 @@
 --   text      a paragraph; `dim` for side notes
 -- and optionally:
 --   press     what the button does; it shows `button`, or else the value
+--   ticked    true or false makes the button a box with or without a tick
+--   active    true if the box is green
 --   less, more   the buttons around the value
 --   input     name of the text field on the right; its text is in `state`
 --   cancel    true if the button stops waiting for a key
@@ -27,7 +29,6 @@ local pages = {}
 pages.commands = {}
 pages.actions = {}
 
-local STATUS = { on = "ON", off = "OFF", new = "NEW - OFF" }
 local CHECK_ATTEMPTS = 200
 local CHANNELS = { "off", "stable", "beta" }
 
@@ -73,13 +74,18 @@ local function option_row(mod, option, state)
         row.child = true
         return row
     end
-    local row = { label = option.name, value = display(option.value), child = true }
     if option.type == "toggle" then
-        row.press = change(1)
-    else
-        row.less, row.more = change(-1), change(1)
+        return {
+            label = option.name,
+            ticked = option.value,
+            active = option.value and mod.running,
+            press = change(1),
+            child = true,
+        }
     end
-    return row
+    return {
+        label = option.name, value = display(option.value), less = change(-1), more = change(1), child = true,
+    }
 end
 
 -- Returns the item `step` places after the current one, going around.
@@ -159,7 +165,9 @@ local function mods_page(session, state)
                 done("")
             end,
             label = mod.name .. "  " .. mod.version,
-            value = STATUS[mod.status],
+            value = mod.status == "new" and "NEW" or nil,
+            ticked = mod.status == "on",
+            active = mod.running,
             press = function(done)
                 mods.enable(mod, mod.status ~= "on", function(_, message) done(message) end)
             end,
@@ -169,7 +177,7 @@ local function mods_page(session, state)
         end
     end
     if #session.mods > 0 then
-        rows[#rows + 1] = { text = "Turning a mod on or off counts from the next start.", dim = true }
+        rows[#rows + 1] = { text = "Green mods are running now. Ticked mods run from the next start.", dim = true }
     end
     if #session.broken > 0 then rows[#rows + 1] = { heading = "Can't be used" } end
     for _, broken in ipairs(session.broken) do

@@ -106,7 +106,9 @@ end)
 
 local running = 0
 for _, mod in ipairs(session.mods) do
-    if mod.status == "on" then running = running + 1 end
+    -- The menu changes the status for the next start; this run keeps its mods.
+    mod.running = mod.status == "on"
+    if mod.running then running = running + 1 end
 end
 print(("[BDSM] version %s, game build %s, %d of %d mod(s) on\n"):format(
     session.version, session.build, running, #session.mods))

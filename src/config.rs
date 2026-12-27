@@ -126,7 +126,7 @@ impl TryFrom<RawConfig> for Config {
             menu_key: raw.menu_key.unwrap_or_else(KeyName::menu),
             console_key: raw.console_key.unwrap_or_else(KeyName::console),
             host_port: raw.host_port.unwrap_or_default(),
-            updates: raw.updates.unwrap_or_else(Channel::installed),
+            updates: raw.updates.unwrap_or_default(),
             mods: raw.mods,
         })
     }
@@ -359,6 +359,14 @@ mod tests {
         assert_eq!(config.menu_key.as_str(), "G");
         assert_eq!(config.host_port.get(), 9000);
         assert_eq!(config.mods.len(), 1);
+    }
+
+    #[test]
+    fn updates_are_off_until_chosen() {
+        for text in ["", TEMPLATE] {
+            let config: Config = toml::from_str(text).unwrap();
+            assert_eq!(config.updates, Channel::Off, "{text}");
+        }
     }
 
     #[test]

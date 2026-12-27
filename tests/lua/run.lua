@@ -96,7 +96,7 @@ same(mods.step({ type = "toggle", value = false }, 1), true)
 local pages = require("pages")
 local session = {
     version = "9.4.0", game = "0.9.4", build = "1", menu_key = "F7", console_key = "F10", host_port = 1024, running_port = 7777,
-    updates = "stable",
+    updates = "off",
     local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
 }
 local function page(title, state)
@@ -117,9 +117,26 @@ for _, item in ipairs(pages.list) do
 end
 hud.name, hud.version, hud.status, size.name, colour.name = "HUD", "1", "new", "Size", "Colour"
 session.mods, session.broken = { hud }, { { folder = "x", problem = "bad" } }
-same(row(page("MODS"), "HUD").value, "NEW - OFF")
-row(page("MODS"), "HUD").press(function() end)
-same(row(page("MODS"), "HUD").value, "ON")
+local function box(rows, label)
+    local item = row(rows, label)
+    return tostring(item.value) .. (item.ticked and " ticked" or " empty") .. (item.active and " green" or " grey")
+end
+local function press_hud() row(page("MODS"), "HUD").press(function() end) end
+hud.running = false
+same(box(page("MODS"), "HUD"), "NEW empty grey")
+press_hud()
+same(box(page("MODS"), "HUD"), "nil ticked grey")
+-- After a restart it runs, and stays green when it is turned off.
+hud.running = true
+same(box(page("MODS"), "HUD"), "nil ticked green")
+press_hud()
+same(box(page("MODS"), "HUD"), "nil empty green")
+press_hud()
+local radar = { key = "radar", name = "Radar", type = "toggle", value = false }
+hud.options[3] = radar
+same(box(page("MODS", { unfolded = { hud = true } }), "Radar"), "nil empty grey")
+row(page("MODS", { unfolded = { hud = true } }), "Radar").press(function() end)
+same(box(page("MODS", { unfolded = { hud = true } }), "Radar"), "nil ticked green")
 size.value = 1.0
 local folded = {}
 same(pcall(row, page("MODS", folded), "Size"), false)
@@ -136,8 +153,10 @@ same(session.host_port, 1025)
 same(saved[#saved].action, "set-host-port")
 
 row(page("ABOUT"), "Updates").more(function() end)
+same(session.updates, "stable")
+same(saved[#saved].action .. saved[#saved].channel, "set-updatesstable")
+row(page("ABOUT"), "Updates").more(function() end)
 same(session.updates, "beta")
-same(saved[#saved].action .. saved[#saved].channel, "set-updatesbeta")
 row(page("ABOUT"), "Updates").more(function() end)
 same(row(page("ABOUT"), "Updates").value, "OFF")
 

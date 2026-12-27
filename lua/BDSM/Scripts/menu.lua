@@ -23,7 +23,7 @@ local START_MAP, LOBBY_MAP = "/LobbyHost.", "/Lobby/Lobby."
 -- The game tries to sign in when it starts. Leaving during that is untested.
 local FIRST_DELAY, DELAY = 3000, 200 -- milliseconds
 
-local TAB_BAR_HEIGHT = 114 -- where the game's LOADOUT page starts, measured on screenshots
+local TAB_BAR_HEIGHT = 118 -- just below where the game's LOADOUT page starts, measured on screenshots
 local COLLAPSED = 1
 local SHOWN = 4 -- visible, but clicks on empty space pass through
 
@@ -306,6 +306,7 @@ local function arrive(attempts)
     local first = ready ~= nil
     if ready then guarded("setting up", ready) end
     ready = nil
+    guarded("turning off analytics", net.stop_analytics)
     state.at_start, state.in_lobby = map_is(START_MAP), map_is(LOBBY_MAP)
     if not state.at_start then return guarded("checking the hosted game", check_hosting) end
     state.travelling = nil
