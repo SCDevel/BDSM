@@ -1,0 +1,7 @@
+/target
+/dist
+# Created next to BDSM.exe when it runs.
+/data
+/mods
+/bdsm.toml
+*.log

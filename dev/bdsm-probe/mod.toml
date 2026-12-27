@@ -1,0 +1,4 @@
+id = "bdsm-probe"
+name = "BDSM probe (development only)"
+version = "0.1.0"
+side = "client"

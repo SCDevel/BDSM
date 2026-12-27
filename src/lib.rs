@@ -1,0 +1,321 @@
+//! BDSM (BoDycam Scripting/Multiplayer) starts Bodycam in an isolated modding
+//! environment: no anti-cheat, no official servers, separate saves, and UE4SS
+//! for mods. The game's own files are never changed.
+
+pub mod bundle;
+pub mod cli;
+pub mod config;
+pub mod game;
+pub mod launch;
+pub mod mods;
+pub mod profile;
+pub mod session;
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context as _, Result, bail, ensure};
+use bdsm_guard::policy::HostRule;
+
+use crate::cli::Cli;
+use crate::config::Config;
+use crate::game::{APP_ID, Installation, KNOWN_BUILD};
+use crate::launch::LaunchPlan;
+use crate::profile::Prepared;
+
+/// Leaves out the game's two anti-cheat plugins. The game closes itself if they
+/// are loaded without Easy Anti-Cheat running, and BDSM never starts that.
+const NO_ANTI_CHEAT: &str = "-DisablePlugins=BodycamEac,BodycamEacEos";
+
+/// Files and folders next to `BDSM.exe`.
+#[derive(Debug, Clone)]
+struct Layout {
+    root: PathBuf,
+}
+
+impl Layout {
+    fn of_this_program() -> Result<Self> {
+        let exe = std::env::current_exe().context("could not find BDSM's own folder")?;
+        let root = exe.parent().context("BDSM has no parent folder")?;
+        Ok(Self {
+            root: root.to_owned(),
+        })
+    }
+
+    fn config(&self) -> PathBuf {
+        self.root.join("bdsm.toml")
+    }
+
+    fn mods(&self) -> PathBuf {
+        self.root.join("mods")
+    }
+
+    /// Everything players normally don't need to open.
+    fn data(&self) -> PathBuf {
+        self.root.join("data")
+    }
+
+    fn profile(&self) -> PathBuf {
+        self.data().join("profile")
+    }
+
+    /// Files rewritten at every start, and logs.
+    fn run(&self) -> PathBuf {
+        self.data().join("run")
+    }
+
+    fn shader_cache(&self) -> PathBuf {
+        self.data().join("shader-cache")
+    }
+
+    fn guard(&self) -> PathBuf {
+        self.data().join(bdsm_guard::DLL_NAME)
+    }
+
+    fn ue4ss(&self) -> PathBuf {
+        self.data().join("ue4ss").join("UE4SS.dll")
+    }
+}
+
+/// Returns the path of BDSM's log file.
+///
+/// # Errors
+///
+/// Returns an error if the location of `BDSM.exe` is unknown.
+pub fn log_path() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    Ok(exe.with_file_name("data").join("run").join("bdsm.log"))
+}
+
+/// Runs BDSM: checks everything, starts the game and waits until it closes.
+///
+/// # Errors
+///
+/// Returns an error if the game, a mod or a setting has a problem, or if the
+/// game could not be started with the network guard active.
+pub fn run(cli: &Cli) -> Result<ExitCode> {
+    let layout = Layout::of_this_program()?;
+    ensure!(
+        readable_by_lua(&layout.root),
+        "mods can't open files in {}, because of special letters in its name. Move BDSM to another folder, for example C:\\Games\\BDSM",
+        layout.root.display()
+    );
+    let config = Config::load(&layout.config())?;
+
+    let game = match cli.game_dir.as_ref().or(config.game_dir.as_ref()) {
+        Some(folder) => Installation::open(folder)?,
+        None => Installation::find(&game::steam_folders())?,
+    };
+    let build = game.build.as_deref().unwrap_or("unknown");
+    tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
+    if build != KNOWN_BUILD {
+        tracing::warn!(
+            build,
+            tested = KNOWN_BUILD,
+            "BDSM was not tested with this game build"
+        );
+    }
+
+    std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
+    let mods = mods::load_all(&layout.mods(), &config.disabled_mods)?;
+    for item in &mods {
+        let manifest = &item.manifest;
+        tracing::info!(
+            id = %manifest.id,
+            version = manifest.version.as_str(),
+            side = ?manifest.side,
+            enabled = item.enabled,
+            "found mod"
+        );
+    }
+    let lock = lock(&layout)?;
+    let written = bundle::unpack(&layout.data())?;
+    if written > 0 {
+        tracing::info!(files = written, "unpacked BDSM's files");
+    }
+    for file in [layout.guard(), layout.ue4ss()] {
+        ensure!(file.is_file(), "{} is missing", file.display());
+    }
+    if cli.check {
+        tracing::info!("everything looks fine");
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let prepared = profile::prepare(&layout.profile(), game.normal_saved_dir().as_deref())?;
+    match prepared {
+        Prepared::Copied => tracing::info!("copied your saves and settings into BDSM's profile"),
+        Prepared::Empty => tracing::info!("no normal saves found; starting with an empty profile"),
+        Prepared::Existing => {}
+    }
+    std::fs::create_dir_all(layout.shader_cache())
+        .context("could not create the shader cache folder")?;
+    let session = session::to_lua(build, config.host_key, &mods);
+    write_file(&layout.run().join("session.lua"), &session)?;
+    write_file(
+        &layout.mods().join("mods.txt"),
+        &mods::ue4ss_mod_list(&mods),
+    )?;
+
+    let plan = plan(&layout, &game.exe, &config.allowed_hosts, &cli.game_args);
+    let mut child = launch::start(&plan)?;
+    tracing::info!("Bodycam is running with the network guard active");
+    let status = child.wait().context("could not wait for the game")?;
+    tracing::info!(%status, "Bodycam closed");
+    drop(lock);
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Returns whether Lua mods can open files under `path`.
+///
+/// Lua only handles letters that belong to the computer's language setting.
+#[cfg(windows)]
+fn readable_by_lua(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Globalization::{CP_ACP, WC_NO_BEST_FIT_CHARS, WideCharToMultiByte};
+
+    let text: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let Ok(length) = i32::try_from(text.len()) else {
+        return false;
+    };
+    let mut replaced = 0;
+    // SAFETY: `text` has `length` units, and a zero output size only asks for the
+    // needed size, so nothing is written except `replaced`.
+    let size = unsafe {
+        WideCharToMultiByte(
+            CP_ACP,
+            WC_NO_BEST_FIT_CHARS,
+            text.as_ptr(),
+            length,
+            null_mut(),
+            0,
+            null(),
+            &raw mut replaced,
+        )
+    };
+    // Computers set to UTF-8 can't report replaced letters, and need none.
+    size > 0 && replaced == 0
+}
+
+#[cfg(not(windows))]
+fn readable_by_lua(_path: &Path) -> bool {
+    true
+}
+
+/// Makes sure only one game uses this folder's saves. Released on exit.
+fn lock(layout: &Layout) -> Result<File> {
+    std::fs::create_dir_all(layout.run()).context("could not create the run folder")?;
+    let path = layout.run().join("lock");
+    let file = File::create(&path).with_context(|| format!("could not open {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => bail!(
+            "BDSM is already running from this folder. Close Bodycam first, or use a copy of the folder for a second player"
+        ),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("could not lock {}", path.display()))
+        }
+    }
+}
+
+fn plan(
+    layout: &Layout,
+    game_exe: &Path,
+    allowed_hosts: &[HostRule],
+    game_args: &[String],
+) -> LaunchPlan {
+    // Quoted, because Unreal may end a plain value at `,` or `)`. It expects a
+    // folder to end with a separator; a backslash would escape the quote.
+    let mut user_dir = OsString::from("-UserDir=\"");
+    user_dir.push(layout.profile());
+    user_dir.push("/\"");
+    let args = std::iter::once(OsString::from(NO_ANTI_CHEAT))
+        .chain(game_args.iter().map(OsString::from))
+        .collect();
+
+    let hosts: Vec<_> = allowed_hosts.iter().map(HostRule::as_str).collect();
+    let app_id = OsString::from(APP_ID.to_string());
+    let env = BTreeMap::from([
+        // Tells Steam's library which game this is, as Steam itself would.
+        ("SteamAppId".into(), app_id.clone()),
+        ("SteamGameId".into(), app_id),
+        (bdsm_guard::ENV_ALLOWED_HOSTS.into(), hosts.join(";").into()),
+        (
+            bdsm_guard::ENV_LOG.into(),
+            layout.run().join("guard.log").into(),
+        ),
+        ("BDSM_RUN_DIR".into(), layout.run().into()),
+        // Relative to the run folder, where the game starts. UE4SS reads this
+        // before any game code runs, and may misread non-English letters.
+        (
+            "UE4SS_MODS_PATHS".into(),
+            ["..", "..", "mods"].iter().collect::<PathBuf>().into(),
+        ),
+        // Proton's graphics layer otherwise writes its cache next to the game.
+        (
+            "VKD3D_SHADER_CACHE_PATH".into(),
+            layout.shader_cache().into(),
+        ),
+    ]);
+    LaunchPlan {
+        exe: game_exe.to_owned(),
+        args,
+        raw_args: user_dir,
+        env,
+        working_dir: layout.run(),
+        guard: layout.guard(),
+        libraries: vec![layout.ue4ss()],
+    }
+}
+
+fn write_file(path: &Path, text: &str) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)
+            .with_context(|| format!("could not create {}", folder.display()))?;
+    }
+    std::fs::write(path, text).with_context(|| format!("could not write {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_start_from_the_same_folder_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            root: root.path().to_owned(),
+        };
+        let first = lock(&layout).unwrap();
+        assert!(lock(&layout).is_err());
+        drop(first);
+        assert!(lock(&layout).is_ok());
+    }
+
+    #[test]
+    fn every_launch_is_guarded_and_leaves_out_the_anti_cheat() {
+        let layout = Layout {
+            root: PathBuf::from("bdsm"),
+        };
+        let plan = plan(
+            &layout,
+            Path::new("game.exe"),
+            &[],
+            &["-windowed".to_owned()],
+        );
+
+        assert_eq!(plan.guard, layout.guard());
+        assert_eq!(plan.args[0], NO_ANTI_CHEAT);
+        assert_eq!(plan.args[1], "-windowed");
+        let user_dir = plan.raw_args.to_string_lossy();
+        assert!(user_dir.starts_with("-UserDir=\"") && user_dir.ends_with("profile/\""));
+        assert_eq!(plan.env[&OsString::from("SteamAppId")], "2406770");
+    }
+}

@@ -1,0 +1,59 @@
+-- Names of the game modes and maps that ship with Bodycam (build 27627648).
+
+local maps = {}
+
+local MODES = {
+    tdm = { folder = "TeamDeathmatch", prefix = "TDM" },
+    dm = { folder = "DeathMatch", prefix = "DM" },
+    gg = { folder = "GunGame", prefix = "GG" },
+    hp = { folder = "Hardpoint", prefix = "HP" },
+    vs = { folder = "Versus", prefix = "VS" },
+    bb = { folder = "BodyBomb", prefix = "BB" },
+    wm = { folder = "Wingman", prefix = "WM" },
+    zb = { folder = "Zombie", prefix = "ZB" },
+}
+
+local TRENCHES = "Main_Trenches_Level_Design"
+
+-- Map name -> modes that have it.
+local MAPS = {
+    Airsoft = "tdm dm gg hp vs bb wm",
+    Asylum = "zb",
+    BombHouse = "tdm dm gg hp vs bb",
+    CQB = "tdm dm gg hp vs",
+    Hospital = "tdm dm gg hp vs bb",
+    Paintball = "tdm dm gg hp vs bb wm",
+    PublicPool = "tdm dm gg hp vs bb wm",
+    Rome = "tdm dm gg vs bb wm",
+    RussianBuilding = "tdm dm gg hp vs bb wm",
+    TheBackrooms = "tdm dm gg vs",
+    Trenches = "tdm dm hp vs zb",
+    Village = "zb",
+    WornHouse = "tdm dm gg hp vs wm",
+}
+
+-- Returns the package path of a map, or nil and what is wrong.
+function maps.find(mode_name, map_name)
+    local mode = MODES[mode_name:lower()]
+    if not mode then return nil, "unknown mode '" .. mode_name .. "'" end
+    for name, modes in pairs(MAPS) do
+        if name:lower() == map_name:lower() then
+            if not (" " .. modes .. " "):find(" " .. mode_name:lower() .. " ", 1, true) then
+                return nil, name .. " has no " .. mode_name:lower() .. " version (it has: " .. modes .. ")"
+            end
+            local file = name == "Trenches" and TRENCHES or name
+            return "/Game/GM_Maps/" .. mode.folder .. "/" .. mode.prefix .. "_" .. file
+        end
+    end
+    return nil, "unknown map '" .. map_name .. "'"
+end
+
+-- Returns one line of text per map, in alphabetical order.
+function maps.list()
+    local lines = {}
+    for name, modes in pairs(MAPS) do lines[#lines + 1] = name .. ": " .. modes end
+    table.sort(lines)
+    return lines
+end
+
+return maps
