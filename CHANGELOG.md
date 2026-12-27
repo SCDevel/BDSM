@@ -1,5 +1,8 @@
 # Changes
 
+## Put new changes below this line (for next release).
+
+
 ## 9.4.0-beta.1
 
 First beta, for Bodycam 0.9.4 (build 27627648).
