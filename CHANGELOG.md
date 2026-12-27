@@ -6,7 +6,7 @@ First beta, for Bodycam 0.9.4 (build 27627648).
 
 - Starts Bodycam without anti-cheat and cut off from the official servers, with separate saves. Your game files are not changed.
 - Private games by direct connection.
-- UE4SS mods from the `mods` folder, with options.
+- UE4SS mods from the `mods` folder, with options. New mods stay off until you turn them on.
 - A BDSM tab in the game's tablet, and `bdsm` commands in the console.
 - Updates itself after asking, from the releases page: stable, beta or off.
 
