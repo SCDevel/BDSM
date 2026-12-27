@@ -1,0 +1,28 @@
+id = "example-mod"
+name = "Example mod"
+version = "1.0.0"
+side = "client"      # only affects the player who has it; leave out if everyone needs it
+
+[options.greeting]
+name = "Greeting"
+type = "toggle"
+default = true
+
+[options.speed]
+name = "Speed"
+type = "number"
+default = 1.0
+min = 0.5
+max = 2.0
+step = 0.1
+
+[options.colour]
+name = "Colour"
+type = "choice"
+default = "red"
+choices = ["red", "green", "blue"]
+
+[options.wave_key]
+name = "Wave"
+type = "key"
+default = "G"

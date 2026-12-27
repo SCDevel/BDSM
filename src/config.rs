@@ -9,6 +9,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
+use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
 
@@ -46,7 +47,7 @@ pub enum ConfigError {
 }
 
 /// Validated settings.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(try_from = "RawConfig")]
 pub struct Config {
     /// Bodycam's install folder, when it should not be searched for.
@@ -54,7 +55,11 @@ pub struct Config {
     /// Hosts allowed besides Steam.
     pub allowed_hosts: Vec<HostRule>,
     /// Key that opens BDSM's menu in the game.
-    pub menu_key: FunctionKey,
+    pub menu_key: KeyName,
+    /// Key that opens the console in the game.
+    pub console_key: KeyName,
+    /// UDP port for hosting.
+    pub host_port: HostPort,
     /// What the player chose for each mod.
     pub mods: BTreeMap<ModId, ModSettings>,
 }
@@ -76,6 +81,12 @@ pub enum Change {
     Enabled(ModId, bool),
     /// Sets an option of a mod.
     Option(ModId, String, OptionValue),
+    /// Sets the key that opens the menu.
+    MenuKey(KeyName),
+    /// Sets the key that opens the console.
+    ConsoleKey(KeyName),
+    /// Sets the port for hosting.
+    HostPort(HostPort),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -83,7 +94,9 @@ pub enum Change {
 struct RawConfig {
     game_dir: Option<PathBuf>,
     allowed_hosts: Vec<String>,
-    menu_key: Option<String>,
+    menu_key: Option<KeyName>,
+    console_key: Option<KeyName>,
+    host_port: Option<HostPort>,
     mods: BTreeMap<ModId, ModSettings>,
 }
 
@@ -91,8 +104,6 @@ struct RawConfig {
 enum SettingError {
     #[error("allowed_hosts: {0}")]
     Host(#[from] HostRuleError),
-    #[error("menu_key: `{0}` is not one of F1 to F12")]
-    Key(String),
 }
 
 impl TryFrom<RawConfig> for Config {
@@ -106,10 +117,9 @@ impl TryFrom<RawConfig> for Config {
                 .iter()
                 .map(|host| host.parse())
                 .collect::<Result<_, _>>()?,
-            menu_key: match raw.menu_key {
-                Some(key) => FunctionKey::from_name(&key).ok_or(SettingError::Key(key))?,
-                None => FunctionKey::default(),
-            },
+            menu_key: raw.menu_key.unwrap_or_else(KeyName::menu),
+            console_key: raw.console_key.unwrap_or_else(KeyName::console),
+            host_port: raw.host_port.unwrap_or_default(),
             mods: raw.mods,
         })
     }
@@ -151,21 +161,34 @@ pub fn save(path: &Path, change: &Change) -> Result<(), ConfigError> {
 }
 
 fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
-    let mods = table(document.as_table_mut(), "mods")?;
+    let root = document.as_table_mut();
     match change {
         Change::Enabled(id, enabled) => {
-            table(mods, id.as_str())?.insert("enabled", value(*enabled));
+            table(table(root, "mods")?, id.as_str())?.insert("enabled", value(*enabled));
         }
         Change::Option(id, key, new) => {
             let new = match new {
                 OptionValue::Toggle(on) => value(*on),
                 OptionValue::Number(number) => value(*number),
-                OptionValue::Choice(choice) => value(choice),
+                OptionValue::Text(text) => value(text),
             };
+            let mods = table(root, "mods")?;
             table(table(mods, id.as_str())?, "options")?.insert(key, new);
         }
+        Change::MenuKey(key) => set(root, "menu_key", key.as_str()),
+        Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
+        Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
     }
     Some(())
+}
+
+/// Sets a value, and keeps a comment behind the old one.
+fn set(root: &mut Table, key: &str, new: impl Into<toml_edit::Value>) {
+    let mut new = new.into();
+    if let Some(old) = root.get(key).and_then(Item::as_value) {
+        *new.decor_mut() = old.decor().clone();
+    }
+    root.insert(key, Item::Value(new));
 }
 
 /// Returns a table inside another one, and adds it when missing.
@@ -212,26 +235,36 @@ fn write(path: &Path, text: &str) -> Result<(), ConfigError> {
         })
 }
 
-/// One of the keys F1 to F12.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FunctionKey(u8);
+/// A UDP port for hosting. Lower ports are reserved for the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "u16")]
+pub struct HostPort(u16);
 
-impl FunctionKey {
-    fn from_name(name: &str) -> Option<Self> {
-        let number = name.strip_prefix(['F', 'f'])?.parse().ok()?;
-        (1..=12).contains(&number).then_some(Self(number))
+impl HostPort {
+    /// Lowest allowed port.
+    pub const MIN: u16 = 1024;
+
+    /// Returns the port number.
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
     }
 }
 
-impl Default for FunctionKey {
+impl Default for HostPort {
     fn default() -> Self {
-        Self(7)
+        Self(7777)
     }
 }
 
-impl std::fmt::Display for FunctionKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "F{}", self.0)
+impl TryFrom<u16> for HostPort {
+    type Error = String;
+
+    fn try_from(port: u16) -> Result<Self, Self::Error> {
+        if port < Self::MIN {
+            return Err(format!("the port must be {} to 65535", Self::MIN));
+        }
+        Ok(Self(port))
     }
 }
 
@@ -252,7 +285,7 @@ mod tests {
         let path = folder.path().join("bdsm.toml");
         let config = Config::load(&path).unwrap();
         assert!(config.allowed_hosts.is_empty() && config.mods.is_empty());
-        assert_eq!(config.menu_key.to_string(), "F7");
+        assert_eq!(config.menu_key, KeyName::menu());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), TEMPLATE);
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
@@ -264,7 +297,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.allowed_hosts[0].as_str(), "example.com");
-        assert_eq!(config.menu_key.to_string(), "F9");
+        assert_eq!(config.menu_key.as_str(), "F9");
         let hud = &config.mods[&"hud".parse().unwrap()];
         assert_eq!(hud.enabled, Some(true));
         assert_eq!(hud.options["size"], OptionValue::Number(2.0));
@@ -279,7 +312,7 @@ mod tests {
             Change::Option(
                 hud.clone(),
                 "text".into(),
-                OptionValue::Choice("a \"b\"\n[mods.x]".into()),
+                OptionValue::Text("a \"b\"\n[mods.x]".into()),
             ),
         ];
         for start in [
@@ -302,9 +335,22 @@ mod tests {
             assert_eq!(config.mods[&hud].options["size"], OptionValue::Number(1.5));
             assert_eq!(
                 config.mods[&hud].options["text"],
-                OptionValue::Choice("a \"b\"\n[mods.x]".into())
+                OptionValue::Text("a \"b\"\n[mods.x]".into())
             );
         }
+    }
+
+    #[test]
+    fn menu_key_and_port_are_replaced_in_place() {
+        let (_folder, path) = file("menu_key = \"F9\" # keep\n\n[mods.hud]\nenabled = true\n");
+        save(&path, &Change::MenuKey("G".to_owned().try_into().unwrap())).unwrap();
+        save(&path, &Change::HostPort(HostPort(9000))).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("menu_key = \"G\" # keep\n"), "{text}");
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.menu_key.as_str(), "G");
+        assert_eq!(config.host_port.get(), 9000);
+        assert_eq!(config.mods.len(), 1);
     }
 
     #[test]
@@ -320,8 +366,10 @@ mod tests {
         for text in [
             "allowed_hosts = [\"api.epicgames.dev\"]",
             "allow_hosts = [\"example.com\"]",
-            "menu_key = \"F13\"",
-            "menu_key = \"Q\"",
+            "menu_key = \"\"",
+            "console_key = \"left mouse\"",
+            "host_port = 80",
+            "host_port = 65536",
             "[mods.Bad]\nenabled = true",
             "[mods.hud]\nenabeld = true",
         ] {

@@ -3,6 +3,8 @@
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::keys::KeyName;
+
 /// Steps between the lowest and highest number when a mod doesn't say.
 const DEFAULT_STEPS: f64 = 20.0;
 
@@ -29,8 +31,8 @@ pub enum OptionValue {
     Toggle(bool),
     /// A number.
     Number(f64),
-    /// One of the option's choices.
-    Choice(String),
+    /// One of the option's choices, or the name of a key.
+    Text(String),
 }
 
 /// What a player can set an option to.
@@ -49,6 +51,8 @@ pub enum OptionKind {
     },
     /// One of these texts.
     Choice(Vec<String>),
+    /// A key or mouse button.
+    Key,
 }
 
 /// An option of a mod.
@@ -81,6 +85,10 @@ enum RawOption {
         name: String,
         default: String,
         choices: Vec<String>,
+    },
+    Key {
+        name: String,
+        default: String,
     },
 }
 
@@ -120,7 +128,12 @@ impl TryFrom<RawOption> for ModOption {
             } => Self {
                 name,
                 kind: OptionKind::Choice(choices),
-                default: OptionValue::Choice(default),
+                default: OptionValue::Text(default),
+            },
+            RawOption::Key { name, default } => Self {
+                name,
+                kind: OptionKind::Key,
+                default: OptionValue::Text(default),
             },
         };
         if option.accepts(&option.default) {
@@ -140,7 +153,8 @@ impl ModOption {
             (OptionKind::Number { min, max, .. }, OptionValue::Number(number)) => {
                 (min..=max).contains(&number)
             }
-            (OptionKind::Choice(choices), OptionValue::Choice(choice)) => choices.contains(choice),
+            (OptionKind::Choice(choices), OptionValue::Text(choice)) => choices.contains(choice),
+            (OptionKind::Key, OptionValue::Text(name)) => KeyName::is_valid(name),
             _ => false,
         }
     }
@@ -190,7 +204,7 @@ mod tests {
         let speed: ModOption = toml::from_str(SPEED).unwrap();
         let saved = OptionValue::Number(2.0);
         assert_eq!(speed.value(Some(&saved)), &saved);
-        for bad in [OptionValue::Number(9.0), OptionValue::Choice("x".into())] {
+        for bad in [OptionValue::Number(9.0), OptionValue::Text("x".into())] {
             assert_eq!(speed.value(Some(&bad)), &OptionValue::Number(1.0));
         }
         assert_eq!(speed.value(None), &OptionValue::Number(1.0));
@@ -207,6 +221,7 @@ mod tests {
             "name = \"A\"\ntype = \"choice\"\ndefault = \"x\"\nchoices = [\"y\"]",
             "name = \"A\"\ntype = \"toggle\"\ndefault = 1",
             "name = \"A\"\ntype = \"toggle\"\ndefault = true\nmin = 1",
+            "name = \"A\"\ntype = \"key\"\ndefault = \"left mouse\"",
             "name = \"A\"\ntype = \"colour\"\ndefault = 1",
         ] {
             assert!(toml::from_str::<ModOption>(text).is_err(), "{text}");

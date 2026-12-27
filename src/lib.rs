@@ -7,9 +7,11 @@ pub mod cli;
 pub mod config;
 pub mod dialog;
 pub mod game;
+pub mod keys;
 pub mod launch;
 pub mod mods;
 pub mod options;
+pub mod ports;
 pub mod profile;
 pub mod requests;
 pub mod session;
@@ -21,14 +23,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode, ExitStatus};
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use bdsm_guard::policy::HostRule;
 
 use crate::cli::Cli;
-use crate::config::{Change, Config};
+use crate::config::{Change, Config, HostPort};
 use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
 use crate::mods::Mods;
+use crate::ports::Outside;
 use crate::profile::Prepared;
 use crate::requests::{Request, Requests};
 
@@ -161,7 +164,7 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     }
     std::fs::create_dir_all(layout.shader_cache())
         .context("could not create the shader cache folder")?;
-    let session = session::to_lua(build, &config, &mods);
+    let session = session::to_lua(build, &config, &mods, ports::local_address());
     write_file(&layout.run().join("session.lua"), &session)?;
     write_file(
         &layout.mods().join("mods.txt"),
@@ -171,7 +174,7 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let requests =
         Requests::open(layout.requests()).context("could not prepare the requests folder")?;
 
-    let plan = plan(&layout, &game.exe, &config.allowed_hosts, &cli.game_args);
+    let plan = plan(&layout, &game.exe, &config, &cli.game_args);
     let mut child = launch::start(&plan)?;
     tracing::info!("Bodycam is running with the network guard active");
     let status = serve(&mut child, &requests, &layout.config(), &mods)
@@ -252,9 +255,38 @@ fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
             );
             (Change::Option(id, key, value), "saved".to_owned())
         }
+        Request::SetMenuKey { key } => (Change::MenuKey(key), "saved".to_owned()),
+        Request::SetConsoleKey { key } => (Change::ConsoleKey(key), "saved".to_owned()),
+        Request::SetHostPort { port } => (
+            Change::HostPort(port),
+            format!("port {} is used from the next start", port.get()),
+        ),
+        Request::CheckPort => return check_port(Config::load(config)?.host_port),
     };
     config::save(config, &change)?;
     Ok(message)
+}
+
+/// Checks the port for hosting and describes the result.
+fn check_port(port: HostPort) -> Result<String> {
+    let port = port.get();
+    let outside = ports::check(port, ports::SERVERS).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AddrInUse => {
+            anyhow!("port {port} is in use; if you are hosting, run \"bdsm leave\" first")
+        }
+        _ => anyhow!(error).context("could not check the port"),
+    })?;
+    Ok(match outside {
+        Outside::Reachable(ip) => {
+            format!("Port {port} is open. Friends can join with: bdsm join {ip}:{port}")
+        }
+        Outside::NotReached(ip) => format!(
+            "Nothing arrived at port {port} of your public address {ip}. Forward UDP port {port} in your router and allow it in your firewall. The test servers can also be wrong."
+        ),
+        Outside::NoServer => {
+            "No test server answered, so the port could not be checked.".to_owned()
+        }
+    })
 }
 
 /// Returns whether Lua mods can open files under `path`.
@@ -310,22 +342,19 @@ fn lock(layout: &Layout) -> Result<File> {
     }
 }
 
-fn plan(
-    layout: &Layout,
-    game_exe: &Path,
-    allowed_hosts: &[HostRule],
-    game_args: &[String],
-) -> LaunchPlan {
+fn plan(layout: &Layout, game_exe: &Path, config: &Config, game_args: &[String]) -> LaunchPlan {
     // Quoted, because Unreal may end a plain value at `,` or `)`. It expects a
     // folder to end with a separator; a backslash would escape the quote.
     let mut user_dir = OsString::from("-UserDir=\"");
     user_dir.push(layout.profile());
     user_dir.push("/\"");
-    let args = std::iter::once(OsString::from(NO_ANTI_CHEAT))
+    let port = format!("-port={}", config.host_port.get());
+    let args = [NO_ANTI_CHEAT.into(), port.into()]
+        .into_iter()
         .chain(game_args.iter().map(OsString::from))
         .collect();
 
-    let hosts: Vec<_> = allowed_hosts.iter().map(HostRule::as_str).collect();
+    let hosts: Vec<_> = config.allowed_hosts.iter().map(HostRule::as_str).collect();
     let app_id = OsString::from(APP_ID.to_string());
     let env = BTreeMap::from([
         // Tells Steam's library which game this is, as Steam itself would.
@@ -423,13 +452,14 @@ mod tests {
         let plan = plan(
             &layout,
             Path::new("game.exe"),
-            &[],
+            &toml::from_str("").unwrap(),
             &["-windowed".to_owned()],
         );
 
         assert_eq!(plan.guard, layout.guard());
         assert_eq!(plan.args[0], NO_ANTI_CHEAT);
-        assert_eq!(plan.args[1], "-windowed");
+        assert_eq!(plan.args[1], "-port=7777");
+        assert_eq!(plan.args[2], "-windowed");
         let user_dir = plan.raw_args.to_string_lossy();
         assert!(user_dir.starts_with("-UserDir=\"") && user_dir.ends_with("profile/\""));
         assert_eq!(plan.env[&OsString::from("SteamAppId")], "2406770");

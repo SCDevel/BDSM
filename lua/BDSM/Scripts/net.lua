@@ -20,8 +20,15 @@ function net.join(address)
     open(address, "")
 end
 
-function net.leave()
-    open("/Game/Map/LobbyHost/LobbyHost", "")
+-- Opens the main lobby. The game only goes there after signing in to Epic, but
+-- the map itself doesn't need that.
+function net.lobby()
+    open("/Game/Map/Lobby/Lobby", "")
+end
+
+function net.quit()
+    UEHelpers.GetKismetSystemLibrary():QuitGame(
+        UEHelpers.GetWorld(), UEHelpers.GetPlayerController(), 0, false)
 end
 
 return net

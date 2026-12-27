@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::config::HostPort;
+use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
 
@@ -36,6 +38,23 @@ pub enum Request {
         /// Its new value.
         value: OptionValue,
     },
+    /// Save the key that opens the menu.
+    SetMenuKey {
+        /// The new key.
+        key: KeyName,
+    },
+    /// Save the key that opens the console.
+    SetConsoleKey {
+        /// The new key.
+        key: KeyName,
+    },
+    /// Save the port for hosting.
+    SetHostPort {
+        /// The new port.
+        port: HostPort,
+    },
+    /// Check whether friends can reach the port for hosting.
+    CheckPort,
 }
 
 /// The folder used for requests and replies.
@@ -153,6 +172,7 @@ mod tests {
             "action = \"allow-host\"\nhost = \"example.com\"",
             "action = \"enable-mod\"\nid = \"../x\"\nenabled = true",
             "action = \"enable-mod\"\nid = \"hud\"\nenabled = true\nextra = 1",
+            "action = \"set-host-port\"\nport = 80",
             &"#".repeat(5000),
         ] {
             let (seen, reply) = answer(&requests, text);

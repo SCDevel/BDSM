@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::net::Ipv4Addr;
 
 use crate::config::{Config, ModSettings};
+use crate::game::KNOWN_VERSION;
 use crate::mods::{InstalledMod, Mods, Side, Status};
 use crate::options::{ModOption, OptionKind, OptionValue};
 
@@ -12,12 +14,27 @@ pub const PROTOCOL: u32 = 1;
 
 /// Builds the Lua file describing this run.
 #[must_use]
-pub fn to_lua(build: &str, config: &Config, mods: &Mods) -> String {
+pub fn to_lua(
+    build: &str,
+    config: &Config,
+    mods: &Mods,
+    local_address: Option<Ipv4Addr>,
+) -> String {
+    let hosts: Vec<_> = config
+        .allowed_hosts
+        .iter()
+        .map(|host| quote(host.as_str()))
+        .collect();
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  menu_key = {},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  local_address = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
-        quote(&config.menu_key.to_string()),
+        quote(KNOWN_VERSION),
+        quote(config.menu_key.as_str()),
+        quote(config.console_key.as_str()),
+        config.host_port.get(),
+        local_address.map_or("nil".to_owned(), |ip| quote(&ip.to_string())),
+        hosts.join(", "),
     );
     let unset = ModSettings::default();
     for item in &mods.installed {
@@ -78,11 +95,12 @@ fn option_to_lua(option: &ModOption, value: &OptionValue) -> String {
             let choices: Vec<_> = choices.iter().map(|choice| quote(choice)).collect();
             format!("type = \"choice\", choices = {{ {} }}", choices.join(", "))
         }
+        OptionKind::Key => "type = \"key\"".to_owned(),
     };
     let value = match value {
         OptionValue::Toggle(on) => on.to_string(),
         OptionValue::Number(number) => format!("{number:?}"),
-        OptionValue::Choice(choice) => quote(choice),
+        OptionValue::Text(text) => quote(text),
     };
     format!("name = {}, {kind}, value = {value}", quote(&option.name))
 }
@@ -151,11 +169,16 @@ mod tests {
                 problem: ModError::NoCode("x".parse().unwrap()),
             }],
         };
-        let config = toml::from_str("[mods.gun.options]\nspeed = 1.5\nstyle = \"gone\"").unwrap();
-        let lua = to_lua("27627648", &config, &mods);
+        let config = toml::from_str(
+            "allowed_hosts = [\"example.com\"]\n[mods.gun.options]\nspeed = 1.5\nstyle = \"gone\"",
+        )
+        .unwrap();
+        let lua = to_lua("27627648", &config, &mods, Some(Ipv4Addr::LOCALHOST));
         for part in [
             r#"name = "A \034gun\034\092 \093\093 \195\169""#,
             r#"status = "on""#,
+            r#"local_address = "127.0.0.1""#,
+            r#"allowed_hosts = { "example.com" }"#,
             "required = true",
             r#"{ key = "speed", name = "Speed", type = "number", min = 0.0, max = 2.0, step = 0.1, value = 1.5 }"#,
             r#"choices = { "a", "b" }, value = "a" }"#,

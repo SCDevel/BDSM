@@ -31,6 +31,21 @@ ModRef = {
     GetSharedVariable = function(_, name) return shared[name] end,
     SetSharedVariable = function(_, name, value) shared[name] = value end,
 }
+Key = { F7 = 1, F8 = 2, F10 = 3, G = 4, XBUTTON_ONE = 5, LEFT_MOUSE_BUTTON = 6, ESCAPE = 7 }
+ModifierKey = { SHIFT = 16, CONTROL = 17, ALT = 18 }
+-- Like UE4SS, this only finds a key when exactly the registered keys are held.
+local binds, held_binds = {}, {}
+function RegisterKeyBind(code, held, run)
+    if not run then
+        if binds[code] then error("bound twice") end
+        binds[code] = held
+    else
+        held_binds[code .. "|" .. table.concat(held, "+")] = run
+    end
+end
+function ExecuteInGameThread(run) run() end
+local limits = {}
+function ExecuteInGameThreadWithDelay(_, run) limits[#limits + 1] = run end
 function LoopInGameThreadWithDelay(_, run) timers[#timers + 1] = run end
 local BDSM, launcher, mods = require("BDSM"), require("launcher"), require("mods")
 
@@ -76,5 +91,197 @@ same(mods.step(colour, -1), "blue")
 colour.value = "blue"
 same(mods.step(colour, 1), "red")
 same(mods.step({ type = "toggle", value = false }, 1), true)
+
+-- Every page can be drawn, and its buttons do what they say.
+local pages = require("pages")
+local session = {
+    version = "9.4.0", game = "0.9.4", build = "1", menu_key = "F7", console_key = "F10", host_port = 1024, running_port = 7777,
+    local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
+}
+local function page(title, state)
+    for _, item in ipairs(pages.list) do
+        if item.title == title then return item.rows(session, state or {}) end
+    end
+end
+local function row(rows, label)
+    for _, item in ipairs(rows) do
+        if (item.label or ""):find(label, 1, true) then return item end
+    end
+    error("no row " .. label)
+end
+for _, item in ipairs(pages.list) do
+    for _, line in ipairs(item.rows(session, {})) do
+        same(type(line.text or line.label or line.heading), "string")
+    end
+end
+hud.name, hud.version, hud.status, size.name, colour.name = "HUD", "1", "new", "Size", "Colour"
+session.mods, session.broken = { hud }, { { folder = "x", problem = "bad" } }
+same(row(page("MODS"), "HUD").value, "NEW - OFF")
+row(page("MODS"), "HUD").press(function() end)
+same(row(page("MODS"), "HUD").value, "ON")
+size.value = 1.0
+local folded = {}
+same(pcall(row, page("MODS", folded), "Size"), false)
+row(page("MODS", folded), "HUD").unfold(function() end)
+row(page("MODS", folded), "Size").more(function() end)
+same(row(page("MODS", folded), "Size").value, "1.1")
+row(page("MODS", folded), "HUD").unfold(function() end)
+same(pcall(row, page("MODS", folded), "Size"), false)
+
+row(page("HOSTING"), "UDP").less(function() end)
+same(session.host_port, 1024)
+row(page("HOSTING"), "UDP").more(function() end)
+same(session.host_port, 1025)
+same(saved[#saved].action, "set-host-port")
+
+-- Any key or mouse button can be chosen.
+local keys = require("keys")
+local now = 0
+os.clock = function() return now end
+keys.start()
+local opened, console = 0, nil
+local function open() opened = opened + 1 end
+pages.actions.use_menu_key = function(name) return keys.assign(session.menu_key, name, open) end
+pages.actions.use_console_key = function(name)
+    console = keys.engine_name(name)
+    return console ~= nil
+end
+same(keys.assign("F7", "F7", open), true)
+same(keys.assign("F7", "NOPE", open), false)
+binds[Key.F7]()
+same(opened, 1)
+local choosing, message = {}, nil
+local function choose(label, name)
+    row(page("CONTROLS", choosing), label).press(function(text) message = text end)
+    same(row(page("CONTROLS", choosing), label).value, "PRESS A KEY...")
+    same(keys.is_choosing(), true)
+    now = now + 1
+    binds[Key[name]]()
+end
+choose("menu", "XBUTTON_ONE")
+same(session.menu_key, "XBUTTON_ONE")
+same(row(page("CONTROLS", choosing), "menu").value, "MOUSE 4")
+same(opened, 1)
+binds[Key.F7]()
+same(opened, 1)
+binds[Key.XBUTTON_ONE]()
+same(opened, 2)
+same(keys.is_choosing(), false)
+choose("menu", "ESCAPE")
+same(session.menu_key, "XBUTTON_ONE")
+choose("menu", "F10")
+same(message, "F10 is already used.")
+choose("menu", "LEFT_MOUSE_BUTTON")
+limits[#limits]()
+same(message, "The left mouse button is needed for the menu.")
+same(session.menu_key, "XBUTTON_ONE")
+choose("console", "G")
+same(session.console_key .. console, "GG")
+
+-- Together with Ctrl, Shift or Alt. Those alone count only when no other key follows.
+local SHIFT = BDSM.MODIFIERS.LEFT_SHIFT
+local function choose_held(label, code)
+    row(page("CONTROLS", choosing), label).press(function(text) message = text end)
+    held_binds[SHIFT .. "|16"]()
+    same(choosing.waiting_for_key ~= nil, true)
+    if code then held_binds[code .. "|16"]() end
+    limits[#limits]()
+end
+choose_held("menu", Key.F8)
+same(session.menu_key, "SHIFT+F8")
+same(row(page("CONTROLS", choosing), "menu").value, "SHIFT + F8")
+opened = 0
+binds[Key.F8]()
+same(opened, 0)
+held_binds[Key.F8 .. "|16"]()
+same(opened, 1)
+choose_held("console", Key.F8)
+same(session.console_key, "G")
+choose_held("menu")
+same(session.menu_key, "LEFT_SHIFT")
+held_binds[SHIFT .. "|16"]()
+same(opened, 2)
+choose("menu", "XBUTTON_ONE")
+-- A plain key also counts while Shift is held.
+held_binds[Key.XBUTTON_ONE .. "|16"]()
+same(opened, 3)
+
+-- The button that cancels wins over choosing the left mouse button.
+choose("menu", "LEFT_MOUSE_BUTTON")
+row(page("CONTROLS", choosing), "menu").press()
+same(message, "")
+limits[#limits]()
+same(session.menu_key, "XBUTTON_ONE")
+-- With Shift held, the click is meant as a key. The click on SET never counts.
+row(page("CONTROLS", choosing), "menu").press(function(text) message = text end)
+local waiting = #limits
+binds[Key.LEFT_MOUSE_BUTTON]()
+same(#limits, waiting)
+now = now + 1
+held_binds[Key.LEFT_MOUSE_BUTTON .. "|16"]()
+row(page("CONTROLS", choosing), "menu").press()
+limits[#limits]()
+same(session.menu_key, "SHIFT+LEFT_MOUSE_BUTTON")
+row(page("CONTROLS", choosing), "menu").press(function() end)
+limits[#limits]()
+same(choosing.waiting_for_key, nil)
+same(keys.engine_name("NUM_ONE") .. keys.engine_name("OEM_THREE"), "NumPadOneTilde")
+same(keys.engine_name("BROWSER_BACK"), nil)
+
+-- A mod's key follows the menu.
+binds = {}
+local waved = 0
+session.mods = {}
+BDSM.session = function()
+    return { mods = { { id = "wave", options = { { key = "key", type = "key", value = "G" } } } } }
+end
+BDSM.on_key("wave", "key", function() waved = waved + 1 end)
+binds[Key.G]() -- too early
+same(waved, 0)
+limits[#limits]()
+binds[Key.G]()
+shared[BDSM.variable("wave", "key")] = "F8"
+timers[#timers]()
+limits[#limits]()
+binds[Key.G]()
+binds[Key.F8]()
+same(waved, 2)
+shared[BDSM.variable("wave", "key")] = "CONTROL+G"
+timers[#timers]()
+limits[#limits]()
+binds[Key.G]()
+same(waved, 2)
+held_binds[Key.G .. "|17"]()
+same(waved, 3)
+
+-- Hosting and joining from the menu.
+local went
+pages.actions.host = function(map) went = map end
+pages.actions.join = function(target) went = target end
+local play = { in_lobby = true, mode = "wm", map = "Asylum" }
+local function play_row(label, place)
+    return row(pages.list[1].rows(session, play, place or "screen"), label)
+end
+same(play_row("Map").value, "Airsoft")
+play_row("Mode").more(function() end)
+same(play_row("Mode").value .. play_row("Map").value, "ZombieAsylum")
+play_row("Anyone").press(function() end)
+same(went, "/Game/GM_Maps/Zombie/ZB_Asylum")
+play.join_address = " 10.0.0.1 "
+play_row("Address").press(function() end)
+same(went, "10.0.0.1:7777")
+play.join_address = "nope"
+play_row("Address").press(function(text) message = text end)
+same(message:find("not an address", 1, true) ~= nil, true)
+same(pcall(play_row, "Address", "tablet"), false)
+same(play_row("Join by address", "tablet").button, "TYPE ADDRESS")
+same(pcall(play_row, "main lobby"), false)
+play.in_lobby = false
+same(play_row("main lobby").button, "LEAVE")
+
+local state = {}
+row(page("HOSTING", state), "check").press(function() end)
+same(state.checking, false)
+same(state.result, "saved")
 
 print("lua tests ok")

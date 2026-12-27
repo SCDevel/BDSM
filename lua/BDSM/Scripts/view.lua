@@ -1,0 +1,267 @@
+-- Draws the menu's pages with the engine's own widgets. The same view is used
+-- inside the tablet and on the screen.
+
+local UEHelpers = require("UEHelpers")
+local keys = require("keys")
+local pages = require("pages")
+
+local view = {}
+
+-- As light as the top of the game's LOADOUT page, measured on a screenshot.
+local BACKGROUND = { R = 0.033, G = 0.033, B = 0.033, A = 1.0 }
+local ROW = { R = 0.065, G = 0.065, B = 0.068, A = 1.0 }
+local TITLE_ROW = { R = 0.115, G = 0.115, B = 0.12, A = 1.0 }
+local BUTTON = { R = 0.14, G = 0.14, B = 0.15, A = 1.0 }
+local ACCENT = { R = 0.55, G = 0.02, B = 0.02, A = 1.0 }
+local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
+local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
+
+local FILL = { SizeRule = 1, Value = 1.0 }
+local CENTER = 2
+local TEXT_SIZE, TITLE_SIZE, CHILD_SIZE = 22, 26, 20
+local INDENT = 56
+
+-- Buttons can only call engine functions, so each one calls this harmless
+-- function on itself, and the hook below finds out which button it was.
+local CLICKED = "InvalidateLayoutAndVolatility"
+local handlers = {}
+local cancel_button -- the only button that works while a key is being chosen
+
+RegisterHook("/Script/UMG.Widget:" .. CLICKED, function(self)
+    local address = self:get():GetAddress()
+    local run = handlers[address]
+    -- Later, because the action may remove the button that is being pressed.
+    if run and (address == cancel_button or not keys.is_choosing()) then ExecuteInGameThreadWithDelay(1, run) end
+end)
+
+local created = 0
+local function create(class, tree)
+    created = created + 1
+    local widget = StaticConstructObject(
+        StaticFindObject("/Script/UMG." .. class), tree, FName("BDSM_" .. class .. "_" .. created))
+    if not widget:IsValid() then error("could not create a " .. class) end
+    return widget
+end
+
+local function margin(horizontal, vertical)
+    return { Left = horizontal, Top = vertical, Right = horizontal, Bottom = vertical }
+end
+
+-- Keeps a mod and its settings together, and mods apart.
+local function row_margin(row, first)
+    return {
+        Left = row.child and INDENT or 0,
+        Top = first and 4 or row.title and 30 or row.child and 2 or 4,
+        Right = 0,
+        Bottom = row.child and 2 or 4,
+    }
+end
+
+local View = {}
+View.__index = View
+
+function View:text(content, size, color)
+    local text = create("TextBlock", self.tree)
+    text:SetText(FText(content))
+    if self.font_source:IsValid() then text:SetFont(self.font_source.Font) end
+    text.Font.Size = size or TEXT_SIZE
+    text:SetColorAndOpacity({ SpecifiedColor = color or WHITE, ColorUseRule = 0 })
+    return text
+end
+
+function View:button(content, color, run, size)
+    local button = create("Button", self.tree)
+    button:AddChild(self:text(content, size))
+    button:SetBackgroundColor(color)
+    button.OnClicked:Add(button, FName(CLICKED))
+    handlers[button:GetAddress()] = run
+    return button
+end
+
+-- Runs a row's action when its button is pressed.
+function View:action(run)
+    return function()
+        if not self:is_valid() then return end
+        self:read_inputs()
+        local ok, problem = pcall(run, function(message)
+            if self:is_valid() then self:show(message) end
+        end)
+        if not ok then
+            print("[BDSM] menu: " .. tostring(problem) .. "\n")
+            self:show("That failed; see data/ue4ss/UE4SS.log")
+        end
+    end
+end
+
+function View:input(row)
+    local box = create("SizeBox", self.tree)
+    box:SetWidthOverride(420.0)
+    local input = create("EditableTextBox", self.tree)
+    input:SetText(FText(self.state[row.input] or ""))
+    input:SetHintText(FText(row.hint or ""))
+    box:SetContent(input)
+    self.inputs[row.input] = input
+    return box
+end
+
+-- Remembers what was typed, because redrawing replaces the text fields.
+function View:read_inputs()
+    for name, input in pairs(self.inputs) do
+        if input:IsValid() then self.state[name] = input:GetText():ToString() end
+    end
+end
+
+function View:is_typing()
+    for _, input in pairs(self.inputs) do
+        if input:IsValid() and (input:HasKeyboardFocus() or input:HasFocusedDescendants()) then return true end
+    end
+    return false
+end
+
+function View:row(row, first)
+    if row.heading then return self:text((first and "" or "\n") .. row.heading, TEXT_SIZE, ACCENT) end
+    if row.text then
+        local text = self:text(row.text, row.child and CHILD_SIZE or TEXT_SIZE, row.dim and DIM or WHITE)
+        text:SetAutoWrapText(true)
+        return text
+    end
+    local size = row.title and TITLE_SIZE or row.child and CHILD_SIZE or TEXT_SIZE
+    local border = create("Border", self.tree)
+    border:SetBrushColor(row.title and TITLE_ROW or ROW)
+    border:SetPadding(margin(16, row.child and 4 or 8))
+    local line = create("HorizontalBox", self.tree)
+    border:SetContent(line)
+    local function add(widget)
+        local slot = line:AddChildToHorizontalBox(widget)
+        slot:SetVerticalAlignment(CENTER)
+        slot:SetPadding(margin(6, 0))
+        return slot
+    end
+    local function add_button(content, run)
+        local button = self:button("  " .. content .. "  ", BUTTON, self:action(run), size)
+        self.row_buttons[#self.row_buttons + 1] = button:GetAddress()
+        add(button)
+        return button
+    end
+    add(self:text(row.label, size)):SetSize(FILL)
+    if row.fold then add_button(row.fold, row.unfold) end
+    if row.input then add(self:input(row)) end
+    if row.less then add_button("-", row.less) end
+    if row.value and (row.button or not row.press) then add(self:text(row.value, size)) end
+    if row.press then
+        local button = add_button(row.button or row.value, row.press)
+        if row.cancel then cancel_button = button:GetAddress() end
+    end
+    if row.more then add_button("+", row.more) end
+    if not row.title then return border end
+
+    -- A red bar on the left marks the start of a mod.
+    local marked = create("HorizontalBox", self.tree)
+    local bar = create("SizeBox", self.tree)
+    bar:SetWidthOverride(8.0)
+    local fill = create("Border", self.tree)
+    fill:SetBrushColor(ACCENT)
+    bar:SetContent(fill)
+    marked:AddChildToHorizontalBox(bar)
+    marked:AddChildToHorizontalBox(border):SetSize(FILL)
+    return marked
+end
+
+-- Redraws the current page, with a message below it.
+function View:show(message)
+    for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
+    self.row_buttons = {}
+    self:read_inputs()
+    self.inputs = {}
+    for index, button in ipairs(self.tabs) do
+        button:SetBackgroundColor(index == self.page and ACCENT or BUTTON)
+    end
+    local offset = self.content:GetScrollOffset()
+    cancel_button = nil
+    self.content:ClearChildren()
+    for index, row in ipairs(pages.list[self.page].rows(self.session, self.state, self.place)) do
+        self.content:AddChild(self:row(row, index == 1)):SetPadding(row_margin(row, index == 1))
+    end
+    self.content:SetScrollOffset(offset)
+    self.message:SetText(FText(message or ""))
+end
+
+function View:select(page)
+    self.page = page
+    self:show()
+    self.content:ScrollToStart()
+end
+
+function View:is_valid()
+    return self.widget:IsValid() and self.content:IsValid()
+end
+
+-- Forgets the buttons of a view that is no longer used.
+function View:drop()
+    for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
+    for _, address in ipairs(self.tab_buttons) do handlers[address] = nil end
+end
+
+-- Builds the view. `place` is "tablet" or "screen", `font_source` is a text of
+-- the game whose font is used, and `close`, if given, adds a button for that.
+function view.create(session, state, place, font_source, close)
+    local library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local widget = library:Create(
+        UEHelpers.GetWorld(), StaticFindObject("/Script/UMG.UserWidget"), UEHelpers.GetPlayerController())
+    if not widget:IsValid() then error("could not create the menu") end
+    if not widget.WidgetTree:IsValid() then widget.WidgetTree = create("WidgetTree", widget) end
+    local self = setmetatable({
+        widget = widget,
+        tree = widget.WidgetTree,
+        session = session,
+        state = state,
+        place = place,
+        inputs = {},
+        font_source = font_source,
+        page = 1,
+        tabs = {},
+        tab_buttons = {},
+        row_buttons = {},
+    }, View)
+
+    local background = create("Border", self.tree)
+    background:SetBrushColor(BACKGROUND)
+    -- In the tablet, this lines up with the game's LOADOUT page.
+    background:SetPadding(place == "tablet" and { Left = 50, Top = 10, Right = 50, Bottom = 30 } or margin(40, 30))
+    self.tree.RootWidget = background
+    local columns = create("HorizontalBox", self.tree)
+    background:SetContent(columns)
+
+    local left = create("SizeBox", self.tree)
+    left:SetWidthOverride(300.0)
+    columns:AddChildToHorizontalBox(left)
+    local navigation = create("VerticalBox", self.tree)
+    left:SetContent(navigation)
+    local function add_tab(title, run)
+        local button = self:button(title, BUTTON, run)
+        self.tab_buttons[#self.tab_buttons + 1] = button:GetAddress()
+        navigation:AddChildToVerticalBox(button):SetPadding(margin(0, 4))
+        return button
+    end
+    for index, page in ipairs(pages.list) do
+        self.tabs[index] = add_tab(page.title, function()
+            if self:is_valid() then self:select(index) end
+        end)
+    end
+    if close then add_tab("CLOSE", close) end
+
+    local right = create("VerticalBox", self.tree)
+    local slot = columns:AddChildToHorizontalBox(right)
+    slot:SetSize(FILL)
+    slot:SetPadding({ Left = 40, Top = 0, Right = 0, Bottom = 0 })
+    self.content = create("ScrollBox", self.tree)
+    right:AddChildToVerticalBox(self.content):SetSize(FILL)
+    self.message = self:text("", TEXT_SIZE, WHITE)
+    self.message:SetAutoWrapText(true)
+    right:AddChildToVerticalBox(self.message)
+
+    self:show()
+    return self
+end
+
+return view

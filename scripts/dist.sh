@@ -58,5 +58,9 @@ cp "target/$TARGET/release/bdsm_guard.dll" "$bundle/"
 BDSM_BUNDLE=$PWD/$bundle "${build[@]}" --release --package bdsm --locked --target "$TARGET"
 
 mkdir -p "$out"
-cp "target/$TARGET/release/BDSM.exe" scripts/run-proton.sh "$out/"
+# Replaced instead of overwritten, so a running copy keeps its own files.
+for file in "target/$TARGET/release/BDSM.exe" scripts/run-proton.sh; do
+    cp "$file" "$out/.new"
+    mv -f "$out/.new" "$out/$(basename "$file")"
+done
 echo "ready: $out"

@@ -2,6 +2,9 @@
 
 local maps = {}
 
+-- In the order of the menu.
+maps.MODES = { "tdm", "dm", "gg", "hp", "vs", "bb", "wm", "zb" }
+
 local MODES = {
     tdm = { folder = "TeamDeathmatch", prefix = "TDM" },
     dm = { folder = "DeathMatch", prefix = "DM" },
@@ -46,6 +49,21 @@ function maps.find(mode_name, map_name)
         end
     end
     return nil, "unknown map '" .. map_name .. "'"
+end
+
+-- Returns the name of a mode, such as "Team Deathmatch".
+function maps.mode_name(mode)
+    return (MODES[mode].folder:gsub("(%l)(%u)", "%1 %2"))
+end
+
+-- Returns the names of the maps that have a mode, in alphabetical order.
+function maps.with_mode(mode)
+    local names = {}
+    for name, modes in pairs(MAPS) do
+        if (" " .. modes .. " "):find(" " .. mode .. " ", 1, true) then names[#names + 1] = name end
+    end
+    table.sort(names)
+    return names
 end
 
 -- Returns one line of text per map, in alphabetical order.

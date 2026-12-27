@@ -31,8 +31,9 @@ local function read(path)
     return text
 end
 
--- Sends a request. `done(ok, message)` is called on the game thread.
-function launcher.send(request, done)
+-- Sends a request. `done(ok, message)` is called on the game thread. `limit` is
+-- how often to look for the reply before giving up.
+function launcher.send(request, done, limit)
     count = count + 1
     local path = os.getenv("BDSM_RUN_DIR") .. "\\requests\\" .. count
     local file, problem = io.open(path .. ".part", "wb")
@@ -50,7 +51,7 @@ function launcher.send(request, done)
         if reply then
             local result, message = reply:match("^(%a+)\n(.*)$")
             done(result == "ok", message or reply)
-        elseif attempts == ATTEMPTS then
+        elseif attempts == (limit or ATTEMPTS) then
             done(false, "BDSM.exe did not answer; is it still running?")
         else
             ExecuteInGameThreadWithDelay(INTERVAL, check)

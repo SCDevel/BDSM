@@ -1,0 +1,285 @@
+-- What the menu shows: one page per sub-tab, as a list of rows.
+--
+-- A row has one of these texts:
+--   label     in a box, with `value` and buttons on the right
+--   heading   above a group of rows
+--   text      a paragraph; `dim` for side notes
+-- and optionally:
+--   press     what the button does; it shows `button`, or else the value
+--   less, more   the buttons around the value
+--   input     name of the text field on the right; its text is in `state`
+--   cancel    true if the button stops waiting for a key
+--   fold      text of a button that shows or hides more rows, by calling `unfold`
+--   title     true for the first row of a mod
+--   child     true for rows that belong to the mod above
+-- Actions get `done(message)`, which shows the message and redraws.
+
+local address = require("address")
+local keys = require("keys")
+local launcher = require("launcher")
+local maps = require("maps")
+local mods = require("mods")
+
+local pages = {}
+
+-- Filled in by main.lua: the console commands, and host, join,
+-- type_address, leave and quit.
+pages.commands = {}
+pages.actions = {}
+
+local STATUS = { on = "ON", off = "OFF", new = "NEW - OFF" }
+local CHECK_ATTEMPTS = 200
+
+local function display(value)
+    if type(value) == "boolean" then return value and "ON" or "OFF" end
+    if type(value) == "number" then return ("%.6g"):format(value) end
+    return tostring(value)
+end
+
+-- A row whose key is set by pressing it. `assign(name, done)` saves the key.
+local function key_row(state, id, label, current, assign)
+    if state.waiting_for_key == id then
+        return { label = label, value = "PRESS A KEY...", button = "CANCEL", cancel = true, press = keys.cancel }
+    end
+    return {
+        label = label,
+        value = keys.display(current),
+        button = "SET",
+        press = function(done)
+            state.waiting_for_key = id
+            keys.capture(function(name)
+                state.waiting_for_key = nil
+                if not name then return done("") end
+                assign(name, done)
+            end)
+            done("Press a key or mouse button, alone or with Ctrl, Shift or Alt held.")
+        end,
+    }
+end
+
+local function option_row(mod, option, state)
+    local function change(direction)
+        return function(done)
+            mods.set(mod, option, mods.step(option, direction), function(ok, message)
+                done(ok and "" or message)
+            end)
+        end
+    end
+    if option.type == "key" then
+        local row = key_row(state, mod.id .. "." .. option.key, option.name, option.value, function(name, done)
+            mods.set(mod, option, name, function(ok, message) done(ok and "" or message) end)
+        end)
+        row.child = true
+        return row
+    end
+    local row = { label = option.name, value = display(option.value), child = true }
+    if option.type == "toggle" then
+        row.press = change(1)
+    else
+        row.less, row.more = change(-1), change(1)
+    end
+    return row
+end
+
+-- Returns the item `step` places after the current one, going around.
+local function neighbour(list, current, step)
+    for index, item in ipairs(list) do
+        if item == current then return list[(index - 1 + step) % #list + 1] end
+    end
+    return list[1]
+end
+
+local function play_page(_, state, place)
+    state.mode = state.mode or maps.MODES[1]
+    local names = maps.with_mode(state.mode)
+    state.map = neighbour(names, state.map, 0)
+    local function mode(step)
+        return function(done)
+            state.mode = neighbour(maps.MODES, state.mode, step)
+            done("")
+        end
+    end
+    local function map(step)
+        return function(done)
+            state.map = neighbour(names, state.map, step)
+            done("")
+        end
+    end
+    local rows = {
+        { heading = "Host a game" },
+        { label = "Mode", value = maps.mode_name(state.mode), less = mode(-1), more = mode(1) },
+        { label = "Map", value = state.map, less = map(-1), more = map(1) },
+        {
+            label = "Anyone who can reach your address can join",
+            button = "HOST",
+            press = function(done) pages.actions.host(maps.find(state.mode, state.map), done) end,
+        },
+        { heading = "Join a game" },
+    }
+    if state.notice then rows[#rows + 1] = { text = state.notice } end
+    -- The tablet gets no typed text.
+    if place == "screen" then
+        rows[#rows + 1] = {
+            label = "Address",
+            input = "join_address",
+            hint = "192.168.1.20:7777",
+            button = "JOIN",
+            press = function(done)
+                local target, problem = address.parse((state.join_address or ""):match("^%s*(.-)%s*$"))
+                if not target then return done(problem) end
+                state.notice = nil
+                pages.actions.join(target, done)
+            end,
+        }
+    else
+        rows[#rows + 1] = { label = "Join by address", button = "TYPE ADDRESS", press = pages.actions.type_address }
+    end
+    rows[#rows + 1] = { heading = "This game" }
+    if not state.in_lobby then
+        rows[#rows + 1] = { label = "Back to the main lobby", button = "LEAVE", press = pages.actions.leave }
+    end
+    rows[#rows + 1] = { label = "Close Bodycam", button = "QUIT", press = pages.actions.quit }
+    return rows
+end
+
+local function mods_page(session, state)
+    local rows = {}
+    if #session.mods == 0 and #session.broken == 0 then
+        return { { text = "No mods yet. Put a mod's folder into the mods folder next to BDSM.exe." } }
+    end
+    state.unfolded = state.unfolded or {}
+    for _, mod in ipairs(session.mods) do
+        local unfolded = state.unfolded[mod.id]
+        rows[#rows + 1] = {
+            title = true,
+            fold = #mod.options > 0 and (unfolded and "HIDE SETTINGS" or "SETTINGS") or nil,
+            unfold = function(done)
+                state.unfolded[mod.id] = not unfolded
+                done("")
+            end,
+            label = mod.name .. "  " .. mod.version,
+            value = STATUS[mod.status],
+            press = function(done)
+                mods.enable(mod, mod.status ~= "on", function(_, message) done(message) end)
+            end,
+        }
+        if unfolded then
+            for _, option in ipairs(mod.options) do rows[#rows + 1] = option_row(mod, option, state) end
+        end
+    end
+    if #session.mods > 0 then
+        rows[#rows + 1] = { text = "Turning a mod on or off counts from the next start.", dim = true }
+    end
+    if #session.broken > 0 then rows[#rows + 1] = { heading = "Can't be used" } end
+    for _, broken in ipairs(session.broken) do
+        rows[#rows + 1] = { title = true, label = broken.folder, value = "ERROR" }
+        rows[#rows + 1] = { text = broken.problem, dim = true, child = true }
+    end
+    return rows
+end
+
+-- Saves a setting and keeps it for the menu when that worked.
+local function save(session, key, value, request, done)
+    launcher.send(request, function(ok, message)
+        if ok then session[key] = value end
+        done(message)
+    end)
+end
+
+local function hosting_page(session, state)
+    local function port(change)
+        return function(done)
+            local new = math.max(1024, math.min(65535, session.host_port + change))
+            save(session, "host_port", new, { action = "set-host-port", port = new }, done)
+        end
+    end
+    local rows = {
+        { label = "UDP port", value = display(session.host_port), less = port(-1), more = port(1) },
+        { text = "A new port counts from the next start.", dim = true },
+        { heading = "Friends on your network" },
+        { text = session.local_address
+            and ("bdsm join " .. session.local_address .. ":" .. session.running_port)
+            or "This computer has no network address." },
+        { heading = "Friends on the internet" },
+        { text = "Forward the UDP port in your router to this computer, then check it here before you host." },
+        {
+            label = "Port check",
+            value = state.checking and "CHECKING..." or "CHECK",
+            press = function(done)
+                if state.checking then return end
+                state.checking, state.result = true, nil
+                done("")
+                launcher.send({ action = "check-port" }, function(_, message)
+                    state.checking, state.result = false, message
+                    done("")
+                end, CHECK_ATTEMPTS)
+            end,
+        },
+    }
+    if state.result then rows[#rows + 1] = { text = state.result } end
+    rows[#rows + 1] = {
+        text = "The check asks public STUN servers (sipgate, Nextcloud, FreeSWITCH). They see your public IP address.",
+        dim = true,
+    }
+    return rows
+end
+
+local function controls_page(session, state)
+    -- `use(name)` switches to the key and returns whether that worked.
+    local function control(id, label, action, use)
+        return key_row(state, id, label, session[id], function(name, done)
+            if name == "LEFT_MOUSE_BUTTON" then return done("The left mouse button is needed for the menu.") end
+            local other = id == "menu_key" and "console_key" or "menu_key"
+            if name == session[other] then return done(keys.display(name) .. " is already used.") end
+            if id == "console_key" and name:find("+", 1, true) then
+                return done("The game only takes a single key for the console.")
+            end
+            if not use(name) then return done(keys.display(name) .. " can't be used for this.") end
+            save(session, id, name, { action = action, key = name }, done)
+        end)
+    end
+    return {
+        control("menu_key", "Open this menu", "set-menu-key", pages.actions.use_menu_key),
+        control("console_key", "Open the console", "set-console-key", pages.actions.use_console_key),
+        { text = "The key left of 1 opens the console too.", dim = true },
+        { text = "Mods show their own keys on the MODS page.", dim = true },
+    }
+end
+
+local function network_page(session)
+    local rows = {
+        { label = "Official servers and Epic", value = "BLOCKED" },
+        { label = "Analytics", value = "BLOCKED" },
+        { label = "Steam", value = "ALLOWED" },
+    }
+    for _, host in ipairs(session.allowed_hosts) do
+        rows[#rows + 1] = { label = host, value = "ALLOWED" }
+    end
+    rows[#rows + 1] = {
+        text = "More hosts for mods can only be added in bdsm.toml, so that mods can't allow them here.",
+        dim = true,
+    }
+    return rows
+end
+
+local function about_page(session)
+    local rows = {
+        { label = "BDSM", value = session.version },
+        { label = "Made for Bodycam", value = session.game },
+        { label = "Your game build", value = session.build },
+        { heading = "Console commands" },
+    }
+    for _, line in ipairs(pages.commands) do rows[#rows + 1] = { text = line } end
+    return rows
+end
+
+pages.list = {
+    { title = "PLAY", rows = play_page },
+    { title = "MODS", rows = mods_page },
+    { title = "HOSTING", rows = hosting_page },
+    { title = "CONTROLS", rows = controls_page },
+    { title = "NETWORK", rows = network_page },
+    { title = "ABOUT", rows = about_page },
+}
+
+return pages
