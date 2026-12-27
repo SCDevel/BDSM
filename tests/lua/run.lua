@@ -427,8 +427,13 @@ local steam_helpers = {
     end,
     BreakSteamID = function(_, id) return text(id.id) end,
 }
-function StaticFindObject() return steam_helpers end
-function FindFirstOf() return steam_friends end
+function StaticFindObject(path)
+    if path:find("SteamUtilities", 1, true) then return steam_helpers end
+    return {
+        GetSteamFriends = function() return steam_friends end,
+        GetSteamUser = function() return { IsValid = function() return true end } end,
+    }
+end
 local steam = require("steam")
 local invited
 steam.start(function(id) invited = id end)

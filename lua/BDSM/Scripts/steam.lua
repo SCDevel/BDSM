@@ -28,7 +28,9 @@ local function catch(_, id)
     if use then use(id:get()) end
 end
 
-local function helpers() return StaticFindObject(PLUGIN .. "Default__SteamUtilities") end
+local function default(class) return StaticFindObject(PLUGIN .. "Default__" .. class) end
+
+local function helpers() return default("SteamUtilities") end
 
 local function to_text(id)
     local text = helpers():BreakSteamID(id):ToString()
@@ -36,8 +38,9 @@ local function to_text(id)
     return text
 end
 
+-- The plugin only makes these objects when they are asked for.
 local function api()
-    local friends = FindFirstOf("SteamProFriends")
+    local friends = default("SteamProFriends"):GetSteamFriends()
     if not friends:IsValid() then error("Steam's friends are not available") end
     return friends
 end
@@ -62,7 +65,7 @@ local function with_friend(id, run)
 end
 
 function steam.available()
-    return helpers():IsSteamAvailable() and StaticFindObject(PLUGIN .. "Default__SteamProUser"):BLoggedOn()
+    return helpers():IsSteamAvailable() and default("SteamProUser"):BLoggedOn()
 end
 
 -- Returns friends who are online, those with a game first.
@@ -109,7 +112,7 @@ end
 -- Starts reporting accepted invites. Call again after a map change: Steam's
 -- objects may not exist yet, or may be new ones.
 function steam.listen()
-    local friends, user = api(), FindFirstOf("SteamProUser")
+    local friends, user = api(), default("SteamProUser"):GetSteamUser()
     if not user:IsValid() then error("Steam's user is not available") end
     if bound[friends:GetAddress()] then return end
     friends.GameRichPresenceJoinRequested:Add(user, FName(INVITED))
