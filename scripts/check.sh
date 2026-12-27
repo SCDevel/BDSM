@@ -12,7 +12,7 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
 style() {
-    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua && bash -n scripts/*.sh
+    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua && bash -n scripts/*.sh && scripts/check-files.sh
 }
 native() {
     cargo clippy --quiet --workspace --all-targets --locked -- -D warnings &&
@@ -21,10 +21,13 @@ native() {
 windows() {
     local flags=(--quiet --workspace --all-targets --locked --target "$TARGET" --target-dir target/xw)
     cargo xwin clippy "${flags[@]}" -- -D warnings && cargo xwin build "${flags[@]}" || return 1
-    local tests
-    tests=$(find target/xw/$TARGET/debug -name 'guarded_launch-*.exe' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2)
-    timeout 60 wine "$tests" &&
-        timeout 60 wine "$tests" --ignored --exact steam_and_listed_hosts_are_reachable
+    # Prints the newest build of a test program.
+    newest() { find target/xw/$TARGET/debug -name "$1-*.exe" -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2; }
+    local launch
+    launch=$(newest guarded_launch)
+    timeout 60 wine "$(newest bdsm)" &&
+        timeout 60 wine "$launch" &&
+        timeout 60 wine "$launch" --ignored --exact steam_and_listed_hosts_are_reachable
 }
 
 declare -A jobs

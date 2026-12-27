@@ -26,13 +26,14 @@ pub fn to_lua(
         .map(|host| quote(host.as_str()))
         .collect();
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  local_address = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  check_updates = {},\n  local_address = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
         quote(KNOWN_VERSION),
         quote(config.menu_key.as_str()),
         quote(config.console_key.as_str()),
         config.host_port.get(),
+        config.check_updates,
         local_address.map_or("nil".to_owned(), |ip| quote(&ip.to_string())),
         hosts.join(", "),
     );

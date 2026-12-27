@@ -15,6 +15,8 @@ pub mod ports;
 pub mod profile;
 pub mod requests;
 pub mod session;
+pub mod update;
+pub mod web;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -25,6 +27,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use bdsm_guard::policy::HostRule;
+use semver::Version;
 
 use crate::cli::Cli;
 use crate::config::{Change, Config, HostPort};
@@ -88,6 +91,11 @@ impl Layout {
         self.data().join("shader-cache")
     }
 
+    /// Created by a new version to show that it works.
+    fn update_marker(&self) -> PathBuf {
+        self.run().join("updated")
+    }
+
     fn guard(&self) -> PathBuf {
         self.data().join(bdsm_guard::DLL_NAME)
     }
@@ -121,6 +129,10 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
         layout.root.display()
     );
     let config = Config::load(&layout.config())?;
+    let lock = lock(&layout)?;
+    if let Some(code) = update(&layout, &config, cli, &lock) {
+        return Ok(code);
+    }
 
     let game = match cli.game_dir.as_ref().or(config.game_dir.as_ref()) {
         Some(folder) => Installation::open(folder)?,
@@ -131,7 +143,6 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
     let mods = mods::load_all(&layout.mods(), &config.mods)?;
     log_mods(&mods);
-    let lock = lock(&layout)?;
     let written = bundle::unpack(&layout.data())?;
     if written > 0 {
         tracing::info!(files = written, "unpacked BDSM's files");
@@ -186,6 +197,75 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Offers a newer version of BDSM. Returns an exit code if that one ran instead.
+///
+/// Problems are only reported, because the installed version still works.
+fn update(layout: &Layout, config: &Config, cli: &Cli, lock: &File) -> Option<ExitCode> {
+    if !bundle::is_packed() || cli.check {
+        return None;
+    }
+    if std::env::var_os(update::ENV_UPDATED).is_some() {
+        if let Err(error) = File::create(layout.update_marker()) {
+            tracing::warn!(%error, "could not confirm the update");
+        }
+        tracing::info!(version = env!("CARGO_PKG_VERSION"), "updated");
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    update::clean_up(&exe);
+    if !config.check_updates {
+        return None;
+    }
+    match install_update(layout, &exe, lock) {
+        Ok(code) => code,
+        Err(error) => {
+            tracing::warn!("no update: {error:#}");
+            None
+        }
+    }
+}
+
+fn install_update(layout: &Layout, exe: &Path, lock: &File) -> Result<Option<ExitCode>> {
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).context("BDSM has no valid version")?;
+    let Some(new) = update::find(&web::get, &current)? else {
+        tracing::info!("BDSM is up to date");
+        return Ok(None);
+    };
+    let version = &new.version;
+    if !dialog::ask(&format!(
+        "BDSM {version} is available, for Bodycam 0.{}.{}. You have {current}.\n\nUpdate now?",
+        version.major, version.minor
+    )) {
+        tracing::info!(%version, "the player skipped the update");
+        return Ok(None);
+    }
+    tracing::info!(%version, "updating");
+    let result = new.install(&web::get, exe).and_then(|installed| {
+        // The new version locks the folder itself.
+        if let Err(error) = lock.unlock() {
+            tracing::warn!(%error, "could not unlock the folder");
+        }
+        let result = installed.run(std::env::args_os().skip(1), &layout.update_marker());
+        if result.is_err()
+            && let Err(error) = lock.try_lock()
+        {
+            tracing::warn!(%error, "could not lock the folder again");
+        }
+        result
+    });
+    match result {
+        Ok(status) if status.success() => Ok(Some(ExitCode::SUCCESS)),
+        Ok(_) => Ok(Some(ExitCode::FAILURE)),
+        Err(error) => {
+            let error = anyhow!(error);
+            dialog::error(&format!(
+                "The update failed: {error:#}.\n\nBDSM {current} starts now."
+            ));
+            Err(error)
+        }
+    }
 }
 
 fn log_mods(mods: &Mods) {
@@ -261,6 +341,7 @@ fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
             Change::HostPort(port),
             format!("port {} is used from the next start", port.get()),
         ),
+        Request::SetCheckUpdates { enabled } => (Change::CheckUpdates(enabled), "saved".to_owned()),
         Request::CheckPort => return check_port(Config::load(config)?.host_port),
     };
     config::save(config, &change)?;

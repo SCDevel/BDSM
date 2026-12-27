@@ -1,11 +1,86 @@
 # BDSM
 
-**BoDycam Scripting/Multiplayer** starts Bodycam in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games between players.
-
-**In development; there is no release yet.** Launching and direct IP games work. The mod menu, settings and updates are being built.
+**BoDycam Scripting/Multiplayer** starts [Bodycam](https://store.steampowered.com/app/2406770/) in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games by direct connection.
 
 - Anti-cheat is off, and the official servers are always unreachable. You can't use BDSM for official matchmaking.
-- Your game files are never changed, and your normal saves are only copied.
+- Your game files are never changed. Your normal saves are only copied.
+- Made for Bodycam 0.9.4. Other versions start after a warning.
+
+**This is a beta.** Please report problems under [Issues](https://github.com/SCDevel/BDSM/issues), with `data/run/bdsm.log` and `data/ue4ss/UE4SS.log`.
+
+## No game files
+
+This project does not contain any files of Bodycam: no code, no assets, no keys. That goes for this repository and for every download. You need your own copy of the game, installed through Steam; BDSM finds it and starts it from there. A check refuses anything but BDSM's own files and UE4SS in every build.
+
+BDSM is not affiliated with Bodycam's developers.
+
+## Install
+
+Download the files from [Releases](https://github.com/SCDevel/BDSM/releases) into a new folder, outside the game's folder. Steam must be running and signed in.
+
+**Linux** (main platform): download `BDSM.exe` and `run-proton.sh`. You need GE-Proton, or any Proton installed in Steam.
+
+```
+chmod +x run-proton.sh
+./run-proton.sh
+```
+
+**Windows**: download `BDSM.exe` and start it. It isn't signed, so Windows may warn about it.
+
+BDSM keeps everything next to itself: settings in `bdsm.toml`, your mods in `mods/`, and the rest, with separate saves, in `data/`. To uninstall it, delete the folder.
+
+It asks GitHub for a new version at every start, and installs one only after you agree. You can turn that off in the menu, under ABOUT.
+
+## Play
+
+The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with F7. The console opens with F10 and knows these commands:
+
+| Command | |
+|---|---|
+| `bdsm host <mode> <map>` | host a game, for example `bdsm host tdm airsoft` |
+| `bdsm join <ip>[:port]` | join a game |
+| `bdsm leave` | go back to the main lobby |
+| `bdsm maps` | list maps and their modes |
+| `bdsm settings` | open the menu |
+| `bdsm help` | list the commands |
+
+To host for friends on the internet, forward the UDP port (7777 by default) in your router to your computer, and allow it in your firewall. The menu shows your address and can check the port, under HOSTING. Hosted games have no password: anyone who can reach your address can join.
+
+Not working yet: Steam invites, and `.pak` mods.
+
+## Mods
+
+Put a mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
+
+A mod is a UE4SS Lua or C++ mod with a `mod.toml`. The folder has the same name as the `id`:
+
+```
+mods/my-mod/mod.toml
+mods/my-mod/Scripts/main.lua
+```
+
+```toml
+id = "my-mod"
+name = "My mod"
+version = "1.0.0"
+
+[options.speed]          # shown in the menu
+name = "Speed"
+type = "number"          # or "toggle", "choice", "key"
+default = 1.0
+min = 0.5
+max = 2.0
+step = 0.1
+```
+
+```lua
+local options = require("BDSM").options("my-mod", function(key, value)
+    print(key .. " is now " .. tostring(value) .. "\n")
+end)
+print("speed: " .. options.speed .. "\n")
+```
+
+[dev/example-mod](dev/example-mod) shows every kind of option. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
 
 ## Building
 
@@ -16,4 +91,6 @@ scripts/check.sh    # lints and tests
 scripts/dist.sh     # builds dist/BDSM/
 ```
 
-BDSM is not affiliated with Bodycam's developers. MIT licence, see [LICENSE](LICENSE).
+A new version in `Cargo.toml` on `main` makes a release, with the text from [CHANGELOG.md](CHANGELOG.md). The first two numbers follow the game: 9.4.x is for Bodycam 0.9.4.
+
+MIT licence, see [LICENSE](LICENSE). The licences of UE4SS and the libraries used are unpacked to `data/licences/`.

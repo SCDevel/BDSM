@@ -1,0 +1,72 @@
+name: Release
+
+# Publishes a release when the version in Cargo.toml changes on main. A version
+# such as 9.4.0-beta.1 becomes a pre-release.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.compare.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: compare
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version() { sed -nE '/^\[workspace\.package\]/,/^\[workspace\.dep/s/^version = "([0-9A-Za-z.-]+)"$/\1/p'; }
+          old=$(git show "$BEFORE:Cargo.toml" | version)
+          new=$(version <Cargo.toml)
+          [[ -n $old && -n $new ]] || { echo "no version found"; exit 1; }
+          echo "before: $old, now: $new"
+          [[ $old != "$new" ]] || exit 0
+          if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then
+            echo "v$new exists already"; exit 1
+          fi
+          scripts/release-notes.sh "$new" >/dev/null
+          echo "new=$new" >>"$GITHUB_OUTPUT"
+
+  checks:
+    needs: version
+    if: needs.version.outputs.new != ''
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [version, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: BDSM
+          path: files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.new }}
+        run: |
+          scripts/release-notes.sh "$VERSION" >notes.md
+          kind=(--latest)
+          [[ $VERSION == *-* ]] && kind=(--prerelease)
+          gh release create "v$VERSION" files/BDSM.exe files/run-proton.sh \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "BDSM $VERSION" --notes-file notes.md "${kind[@]}"

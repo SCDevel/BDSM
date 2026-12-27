@@ -5,6 +5,12 @@ pub fn error(message: &str) {
     platform::error(message);
 }
 
+/// Asks a question, and returns whether the answer is yes.
+#[must_use]
+pub fn ask(question: &str) -> bool {
+    platform::ask(question)
+}
+
 /// Asks to continue or cancel, and returns whether to continue.
 #[must_use]
 pub fn confirm(message: &str) -> bool {
@@ -14,13 +20,17 @@ pub fn confirm(message: &str) -> bool {
 #[cfg(windows)]
 mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDOK, MB_ICONERROR, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND, MESSAGEBOX_RESULT,
-        MESSAGEBOX_STYLE, MessageBoxW,
+        IDOK, IDYES, MB_ICONERROR, MB_ICONQUESTION, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND,
+        MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW,
     };
     use windows_sys::w;
 
     pub fn error(message: &str) {
         show(message, MB_ICONERROR);
+    }
+
+    pub fn ask(question: &str) -> bool {
+        show(question, MB_YESNO | MB_ICONQUESTION) == IDYES
     }
 
     pub fn confirm(message: &str) -> bool {
@@ -45,6 +55,10 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     pub fn error(_message: &str) {}
+
+    pub fn ask(_question: &str) -> bool {
+        false
+    }
 
     pub fn confirm(_message: &str) -> bool {
         true

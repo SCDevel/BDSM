@@ -53,6 +53,11 @@ pub enum Request {
         /// The new port.
         port: HostPort,
     },
+    /// Save whether to look for a new version at every start.
+    SetCheckUpdates {
+        /// Whether to look.
+        enabled: bool,
+    },
     /// Check whether friends can reach the port for hosting.
     CheckPort,
 }

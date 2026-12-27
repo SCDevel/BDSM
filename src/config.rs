@@ -60,6 +60,8 @@ pub struct Config {
     pub console_key: KeyName,
     /// UDP port for hosting.
     pub host_port: HostPort,
+    /// Whether to look for a new version at every start.
+    pub check_updates: bool,
     /// What the player chose for each mod.
     pub mods: BTreeMap<ModId, ModSettings>,
 }
@@ -87,6 +89,8 @@ pub enum Change {
     ConsoleKey(KeyName),
     /// Sets the port for hosting.
     HostPort(HostPort),
+    /// Sets whether to look for a new version at every start.
+    CheckUpdates(bool),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -97,6 +101,7 @@ struct RawConfig {
     menu_key: Option<KeyName>,
     console_key: Option<KeyName>,
     host_port: Option<HostPort>,
+    check_updates: Option<bool>,
     mods: BTreeMap<ModId, ModSettings>,
 }
 
@@ -120,6 +125,7 @@ impl TryFrom<RawConfig> for Config {
             menu_key: raw.menu_key.unwrap_or_else(KeyName::menu),
             console_key: raw.console_key.unwrap_or_else(KeyName::console),
             host_port: raw.host_port.unwrap_or_default(),
+            check_updates: raw.check_updates.unwrap_or(true),
             mods: raw.mods,
         })
     }
@@ -178,6 +184,7 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
         Change::MenuKey(key) => set(root, "menu_key", key.as_str()),
         Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
+        Change::CheckUpdates(on) => set(root, "check_updates", *on),
     }
     Some(())
 }

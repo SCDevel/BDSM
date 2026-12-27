@@ -31,6 +31,12 @@ pub enum BundleError {
     },
 }
 
+/// Returns whether this is a release build, with everything packed into it.
+#[must_use]
+pub const fn is_packed() -> bool {
+    ARCHIVE.is_some()
+}
+
 /// Brings the files in `folder` in line with this version of BDSM.
 ///
 /// Missing and changed files are written again; others stay untouched. Returns

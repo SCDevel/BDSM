@@ -1,0 +1,17 @@
+# Changes
+
+## 9.4.0-beta.1
+
+First beta, for Bodycam 0.9.4 (build 27627648).
+
+- Starts Bodycam without anti-cheat and cut off from the official servers, with separate saves. Your game files are not changed.
+- Private games by direct connection.
+- UE4SS mods from the `mods` folder, with options.
+- A BDSM tab in the game's tablet, and `bdsm` commands in the console.
+- Asks before updating itself.
+
+**Please test:** Bodycam on Windows, and games over the internet. Neither has been tried yet. Report what works and what doesn't under Issues, with `data/run/bdsm.log` and `data/ue4ss/UE4SS.log`.
+
+**Known limits:** no Steam invites yet, and hosting over the internet needs a forwarded UDP port (7777).
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files.

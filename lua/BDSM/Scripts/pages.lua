@@ -263,10 +263,15 @@ local function network_page(session)
 end
 
 local function about_page(session)
+    local function change_updates(done)
+        local new = not session.check_updates
+        save(session, "check_updates", new, { action = "set-check-updates", enabled = new }, done)
+    end
     local rows = {
         { label = "BDSM", value = session.version },
         { label = "Made for Bodycam", value = session.game },
         { label = "Your game build", value = session.build },
+        { label = "Look for updates at every start", value = display(session.check_updates), press = change_updates },
         { heading = "Console commands" },
     }
     for _, line in ipairs(pages.commands) do rows[#rows + 1] = { text = line } end

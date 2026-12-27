@@ -282,9 +282,11 @@ mod tests {
 
     #[test]
     fn version_of_bdsm_follows_the_game() {
-        let own = env!("CARGO_PKG_VERSION");
-        let (game, _release) = own.rsplit_once('.').unwrap();
-        assert_eq!(format!("0.{game}"), KNOWN_VERSION);
+        let (major, minor) = (
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR"),
+        );
+        assert_eq!(format!("0.{major}.{minor}"), KNOWN_VERSION);
     }
 
     #[test]

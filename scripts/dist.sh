@@ -55,6 +55,7 @@ done >"$bundle/licences/Rust-crates.txt"
 
 "${build[@]}" --release --package bdsm-guard --locked --target "$TARGET"
 cp "target/$TARGET/release/bdsm_guard.dll" "$bundle/"
+scripts/check-files.sh "$bundle"
 BDSM_BUNDLE=$PWD/$bundle "${build[@]}" --release --package bdsm --locked --target "$TARGET"
 
 mkdir -p "$out"
