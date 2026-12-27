@@ -4,6 +4,8 @@
 # Works on Linux (through cargo-xwin) and in Git Bash on Windows. Player files
 # in an existing dist/BDSM/ are kept.
 set -euo pipefail
+# Shows on GitHub which command failed.
+trap '[[ -z ${GITHUB_ACTIONS:-} ]] || echo "::error::line $LINENO: $BASH_COMMAND"' ERR
 
 readonly UE4SS_VERSION=v4.0.0
 readonly UE4SS_SHA256=251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45
@@ -27,7 +29,12 @@ echo "$UE4SS_SHA256  $zip" | sha256sum --check --quiet
 # UE4SS is loaded by BDSM.exe, so its dwmapi.dll proxy is left out.
 rm -rf "$bundle"
 mkdir -p "$bundle/licences"
-unzip -q "$zip" 'ue4ss/*' -d "$bundle"
+if command -v unzip >/dev/null; then
+    unzip -q "$zip" 'ue4ss/*' -d "$bundle"
+else
+    # Windows has its own program for this; Git Bash's tar can't read zip files.
+    "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$zip" -C "$bundle" ue4ss
+fi
 mods=$bundle/ue4ss/Mods
 # BPModLoaderMod uses a folder inside the game, and Keybinds can write developer
 # dumps there. BDSM must not change the game's folder.
