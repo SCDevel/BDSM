@@ -6,7 +6,6 @@
 
 - Anti-cheat is off, and the official servers are always unreachable. You can't use BDSM for official matchmaking.
 - Your game files are never changed, and your normal saves are only copied.
-- Bodycam's licence agreement forbids unauthorised mods and allows bans. Use BDSM at your own risk.
 
 ## Building
 
