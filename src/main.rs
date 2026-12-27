@@ -15,7 +15,7 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(error) => {
             tracing::error!("{error:#}");
-            show_error(&format!("{error:#}"));
+            bdsm::dialog::error(&format!("{error:#}"));
             ExitCode::FAILURE
         }
     }
@@ -43,26 +43,4 @@ fn open_log() -> std::io::Result<File> {
         std::fs::create_dir_all(folder)?;
     }
     File::create(path)
-}
-
-#[cfg(windows)]
-fn show_error(message: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
-    use windows_sys::w;
-
-    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: both strings are nul-terminated, and no owner window is needed.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            w!("BDSM could not start Bodycam"),
-            MB_OK | MB_ICONERROR,
-        )
-    };
-}
-
-#[cfg(not(windows))]
-fn show_error(_message: &str) {
-    // The log already printed the error to the terminal.
 }

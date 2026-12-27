@@ -1,0 +1,172 @@
+//! Requests from the game's menu to BDSM, which keeps running next to the game.
+//!
+//! The game writes `<number>.request` files into one folder, and BDSM answers
+//! each with a `<number>.reply`. Mods can write these files too, so a request
+//! can only do what the menu offers.
+
+use std::fs::File;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::mods::ModId;
+use crate::options::OptionValue;
+
+/// Larger than any real request.
+const MAX_SIZE: u64 = 4096;
+
+/// Something the player did in the menu.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Request {
+    /// Turn a mod on or off, starting with the next launch.
+    EnableMod {
+        /// The mod.
+        id: ModId,
+        /// Whether it should be started.
+        enabled: bool,
+    },
+    /// Save an option of a mod.
+    SetOption {
+        /// The mod.
+        id: ModId,
+        /// The option.
+        key: String,
+        /// Its new value.
+        value: OptionValue,
+    },
+}
+
+/// The folder used for requests and replies.
+#[derive(Debug)]
+pub struct Requests {
+    folder: PathBuf,
+}
+
+impl Requests {
+    /// Opens the folder and removes what an earlier run left there.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the folder can't be created or emptied.
+    pub fn open(folder: PathBuf) -> std::io::Result<Self> {
+        std::fs::create_dir_all(&folder)?;
+        for entry in std::fs::read_dir(&folder)? {
+            std::fs::remove_file(entry?.path())?;
+        }
+        Ok(Self { folder })
+    }
+
+    /// Answers all waiting requests, oldest first.
+    ///
+    /// The result of `handle` is shown to the player.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the folder can't be read or a reply can't be written.
+    pub fn answer(
+        &self,
+        mut handle: impl FnMut(Request) -> anyhow::Result<String>,
+    ) -> std::io::Result<()> {
+        let mut waiting: Vec<(u32, PathBuf)> = std::fs::read_dir(&self.folder)?
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let name = path.file_name()?.to_str()?;
+                let number = name.strip_suffix(".request")?.parse().ok()?;
+                Some((number, path))
+            })
+            .collect();
+        waiting.sort();
+        for (number, path) in waiting {
+            let request = read(&path);
+            // Removed first, so a request is never carried out twice.
+            std::fs::remove_file(&path)?;
+            let result = request.and_then(&mut handle);
+            let (ok, message) = match result {
+                Ok(message) => (true, message),
+                Err(error) => (false, format!("{error:#}")),
+            };
+            tracing::info!(ok, "menu: {message}");
+            let new = self.folder.join(format!("{number}.new"));
+            std::fs::write(
+                &new,
+                format!("{}\n{message}", if ok { "ok" } else { "error" }),
+            )?;
+            std::fs::rename(&new, self.folder.join(format!("{number}.reply")))?;
+        }
+        Ok(())
+    }
+}
+
+fn read(path: &Path) -> anyhow::Result<Request> {
+    let mut text = String::new();
+    File::open(path)?
+        .take(MAX_SIZE + 1)
+        .read_to_string(&mut text)?;
+    anyhow::ensure!(text.len() as u64 <= MAX_SIZE, "the request is too long");
+    Ok(toml::from_str(&text)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(requests: &Requests, text: &str) -> (Vec<Request>, String) {
+        std::fs::write(requests.folder.join("7.request"), text).unwrap();
+        let mut seen = Vec::new();
+        requests
+            .answer(|request| {
+                seen.push(request);
+                Ok("saved".to_owned())
+            })
+            .unwrap();
+        let reply = std::fs::read_to_string(requests.folder.join("7.reply")).unwrap();
+        assert!(!requests.folder.join("7.request").exists());
+        (seen, reply)
+    }
+
+    #[test]
+    fn requests_are_carried_out_once_and_answered() {
+        let folder = tempfile::tempdir().unwrap();
+        let requests = Requests::open(folder.path().join("requests")).unwrap();
+        let (seen, reply) = answer(
+            &requests,
+            "action = \"set-option\"\nid = \"hud\"\nkey = \"size\"\nvalue = 2",
+        );
+        let expected = Request::SetOption {
+            id: "hud".parse().unwrap(),
+            key: "size".to_owned(),
+            value: OptionValue::Number(2.0),
+        };
+        assert_eq!(seen, [expected]);
+        assert_eq!(reply, "ok\nsaved");
+        requests.answer(|_| panic!("answered twice")).unwrap();
+    }
+
+    #[test]
+    fn bad_requests_are_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let requests = Requests::open(folder.path().to_owned()).unwrap();
+        for text in [
+            "",
+            "action = \"allow-host\"\nhost = \"example.com\"",
+            "action = \"enable-mod\"\nid = \"../x\"\nenabled = true",
+            "action = \"enable-mod\"\nid = \"hud\"\nenabled = true\nextra = 1",
+            &"#".repeat(5000),
+        ] {
+            let (seen, reply) = answer(&requests, text);
+            assert!(seen.is_empty(), "{text}");
+            assert!(reply.starts_with("error\n"), "{reply}");
+        }
+    }
+
+    #[test]
+    fn leftovers_are_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("1.request"), "").unwrap();
+        let requests = Requests::open(folder.path().to_owned()).unwrap();
+        requests.answer(|_| panic!("old request")).unwrap();
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+}

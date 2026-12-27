@@ -36,6 +36,7 @@ for name in BPModLoaderMod BPML_GenericFunctions Keybinds; do
     grep -q "^$name : 0" "$mods/mods.txt"
 done
 cp -r lua/BDSM "$mods/BDSM"
+cp -r lua/shared/BDSM "$mods/shared/BDSM"
 
 cp LICENSE "$bundle/licences/BDSM.txt"
 mv "$bundle/ue4ss/LICENSE" "$bundle/licences/UE4SS.txt"

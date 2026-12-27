@@ -8,7 +8,11 @@ use thiserror::Error;
 /// Bodycam's Steam App ID.
 pub const APP_ID: u32 = 2_406_770;
 
-/// Game build BDSM was developed against.
+/// Game version this BDSM was made for. BDSM's own version starts with its last
+/// two numbers: 9.4.0 is the first BDSM for Bodycam 0.9.4.
+pub const KNOWN_VERSION: &str = "0.9.4";
+
+/// Steam's build number of that version.
 pub const KNOWN_BUILD: &str = "27627648";
 
 /// The real game, relative to the install folder. `Bodycam.exe` next to it is
@@ -274,6 +278,13 @@ mod tests {
         )
         .unwrap();
         (root, steam)
+    }
+
+    #[test]
+    fn version_of_bdsm_follows_the_game() {
+        let own = env!("CARGO_PKG_VERSION");
+        let (game, _release) = own.rsplit_once('.').unwrap();
+        assert_eq!(format!("0.{game}"), KNOWN_VERSION);
     }
 
     #[test]

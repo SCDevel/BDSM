@@ -5,30 +5,39 @@
 pub mod bundle;
 pub mod cli;
 pub mod config;
+pub mod dialog;
 pub mod game;
 pub mod launch;
 pub mod mods;
+pub mod options;
 pub mod profile;
+pub mod requests;
 pub mod session;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Child, ExitCode, ExitStatus};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use bdsm_guard::policy::HostRule;
 
 use crate::cli::Cli;
-use crate::config::Config;
-use crate::game::{APP_ID, Installation, KNOWN_BUILD};
+use crate::config::{Change, Config};
+use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
+use crate::mods::Mods;
 use crate::profile::Prepared;
+use crate::requests::{Request, Requests};
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
 /// are loaded without Easy Anti-Cheat running, and BDSM never starts that.
 const NO_ANTI_CHEAT: &str = "-DisablePlugins=BodycamEac,BodycamEacEos";
+
+/// How often BDSM looks for requests from the game's menu.
+const MENU_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Files and folders next to `BDSM.exe`.
 #[derive(Debug, Clone)]
@@ -65,6 +74,11 @@ impl Layout {
     /// Files rewritten at every start, and logs.
     fn run(&self) -> PathBuf {
         self.data().join("run")
+    }
+
+    /// Messages between the game's menu and BDSM.
+    fn requests(&self) -> PathBuf {
+        self.run().join("requests")
     }
 
     fn shader_cache(&self) -> PathBuf {
@@ -111,26 +125,9 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     };
     let build = game.build.as_deref().unwrap_or("unknown");
     tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
-    if build != KNOWN_BUILD {
-        tracing::warn!(
-            build,
-            tested = KNOWN_BUILD,
-            "BDSM was not tested with this game build"
-        );
-    }
-
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
-    let mods = mods::load_all(&layout.mods(), &config.disabled_mods)?;
-    for item in &mods {
-        let manifest = &item.manifest;
-        tracing::info!(
-            id = %manifest.id,
-            version = manifest.version.as_str(),
-            side = ?manifest.side,
-            enabled = item.enabled,
-            "found mod"
-        );
-    }
+    let mods = mods::load_all(&layout.mods(), &config.mods)?;
+    log_mods(&mods);
     let lock = lock(&layout)?;
     let written = bundle::unpack(&layout.data())?;
     if written > 0 {
@@ -139,8 +136,20 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     for file in [layout.guard(), layout.ue4ss()] {
         ensure!(file.is_file(), "{} is missing", file.display());
     }
+    let known = build == KNOWN_BUILD;
+    if !known {
+        tracing::warn!(
+            build,
+            tested = KNOWN_BUILD,
+            "this game build was not tested"
+        );
+    }
     if cli.check {
         tracing::info!("everything looks fine");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !known && !dialog::confirm(&wrong_build_message(build)) {
+        tracing::info!("cancelled by the player");
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -152,17 +161,21 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     }
     std::fs::create_dir_all(layout.shader_cache())
         .context("could not create the shader cache folder")?;
-    let session = session::to_lua(build, config.host_key, &mods);
+    let session = session::to_lua(build, &config, &mods);
     write_file(&layout.run().join("session.lua"), &session)?;
     write_file(
         &layout.mods().join("mods.txt"),
-        &mods::ue4ss_mod_list(&mods),
+        &mods::ue4ss_mod_list(&mods.installed),
     )?;
+
+    let requests =
+        Requests::open(layout.requests()).context("could not prepare the requests folder")?;
 
     let plan = plan(&layout, &game.exe, &config.allowed_hosts, &cli.game_args);
     let mut child = launch::start(&plan)?;
     tracing::info!("Bodycam is running with the network guard active");
-    let status = child.wait().context("could not wait for the game")?;
+    let status = serve(&mut child, &requests, &layout.config(), &mods)
+        .context("could not wait for the game")?;
     tracing::info!(%status, "Bodycam closed");
     drop(lock);
     Ok(if status.success() {
@@ -170,6 +183,78 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn log_mods(mods: &Mods) {
+    for item in &mods.installed {
+        let manifest = &item.manifest;
+        tracing::info!(
+            id = %manifest.id,
+            version = manifest.version.as_str(),
+            side = ?manifest.side,
+            status = ?item.status,
+            "found mod"
+        );
+    }
+    for item in &mods.broken {
+        let problem: &dyn std::error::Error = &item.problem;
+        tracing::warn!(folder = item.folder, problem, "this mod can't be used");
+    }
+}
+
+fn wrong_build_message(build: &str) -> String {
+    format!(
+        "BDSM {} was made for Bodycam {KNOWN_VERSION} (build {KNOWN_BUILD}), but you have build {build}.\n\nMods, hosting or joining may not work. Look for a newer BDSM.\n\nStart anyway?",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Answers the game's menu until the game closes.
+fn serve(
+    child: &mut Child,
+    requests: &Requests,
+    config: &Path,
+    mods: &Mods,
+) -> std::io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if let Err(error) = requests.answer(|request| carry_out(request, config, mods)) {
+            tracing::warn!(%error, "could not answer the menu");
+        }
+        std::thread::sleep(MENU_INTERVAL);
+    }
+}
+
+/// Carries out a request and returns what to tell the player.
+fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
+    let find = |id| {
+        mods.get(id)
+            .with_context(|| format!("there is no mod `{id}`"))
+    };
+    let (change, message) = match request {
+        Request::EnableMod { id, enabled } => {
+            let name = &find(&id)?.manifest.name;
+            let state = if enabled { "on" } else { "off" };
+            let message = format!("{name} is {state} from the next start");
+            (Change::Enabled(id, enabled), message)
+        }
+        Request::SetOption { id, key, value } => {
+            let options = &find(&id)?.manifest.options;
+            let option = options
+                .get(&key)
+                .with_context(|| format!("mod `{id}` has no option `{key}`"))?;
+            ensure!(
+                option.accepts(&value),
+                "{} can't have that value",
+                option.name
+            );
+            (Change::Option(id, key, value), "saved".to_owned())
+        }
+    };
+    config::save(config, &change)?;
+    Ok(message)
 }
 
 /// Returns whether Lua mods can open files under `path`.
@@ -297,6 +382,37 @@ mod tests {
         assert!(lock(&layout).is_err());
         drop(first);
         assert!(lock(&layout).is_ok());
+    }
+
+    #[test]
+    fn menu_can_only_change_what_exists() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("bdsm.toml");
+        let folder = root.path().join("mods/hud");
+        std::fs::create_dir_all(folder.join("Scripts")).unwrap();
+        std::fs::write(
+            folder.join("mod.toml"),
+            "id = \"hud\"\nname = \"HUD\"\nversion = \"1\"\n[options.size]\nname = \"Size\"\ntype = \"number\"\ndefault = 1\nmin = 0\nmax = 2",
+        )
+        .unwrap();
+        let mods = mods::load_all(&root.path().join("mods"), &BTreeMap::new()).unwrap();
+        let ask = |text: &str| carry_out(toml::from_str(text).unwrap(), &config, &mods);
+
+        for bad in [
+            "action = \"enable-mod\"\nid = \"nope\"\nenabled = true",
+            "action = \"set-option\"\nid = \"hud\"\nkey = \"nope\"\nvalue = 1",
+            "action = \"set-option\"\nid = \"hud\"\nkey = \"size\"\nvalue = 3",
+        ] {
+            assert!(ask(bad).is_err(), "{bad}");
+        }
+        assert!(!config.exists());
+
+        ask("action = \"set-option\"\nid = \"hud\"\nkey = \"size\"\nvalue = 2").unwrap();
+        let message = ask("action = \"enable-mod\"\nid = \"hud\"\nenabled = true").unwrap();
+        assert_eq!(message, "HUD is on from the next start");
+        let saved = &Config::load(&config).unwrap().mods[&"hud".parse().unwrap()];
+        assert_eq!(saved.enabled, Some(true));
+        assert_eq!(saved.options["size"], options::OptionValue::Number(2.0));
     }
 
     #[test]

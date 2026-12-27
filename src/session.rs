@@ -1,66 +1,167 @@
-//! The facts the in-game Lua mod needs to compare two players' setups.
+//! The file that tells the game's side of BDSM about this run.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::config::FunctionKey;
-use crate::mods::{InstalledMod, Side};
+use crate::config::{Config, ModSettings};
+use crate::mods::{InstalledMod, Mods, Side, Status};
+use crate::options::{ModOption, OptionKind, OptionValue};
 
 /// Version of the comparison between players. Raise it when its meaning changes.
 pub const PROTOCOL: u32 = 1;
 
 /// Builds the Lua file describing this run.
-///
-/// Every inserted value is either a number or limited to characters that need no
-/// escaping: build IDs are digits, IDs and versions are validated on load.
 #[must_use]
-pub fn to_lua(build: &str, host_key: FunctionKey, mods: &[InstalledMod]) -> String {
+pub fn to_lua(build: &str, config: &Config, mods: &Mods) -> String {
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  build = \"{build}\",\n  host_key = \"{host_key}\",\n  required = {{\n"
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  menu_key = {},\n  mods = {{\n",
+        quote(env!("CARGO_PKG_VERSION")),
+        quote(build),
+        quote(&config.menu_key.to_string()),
     );
-    let required = mods
-        .iter()
-        .filter(|item| item.enabled && item.manifest.side == Side::Required);
-    for item in required {
+    let unset = ModSettings::default();
+    for item in &mods.installed {
+        let settings = config.mods.get(&item.manifest.id).unwrap_or(&unset);
+        add_mod(&mut text, item, &settings.options);
+    }
+    text.push_str("  },\n  broken = {\n");
+    for item in &mods.broken {
+        let problem = error_text(&item.problem);
         // Writing to a String can't fail.
         let _ = writeln!(
             text,
-            "    {{ id = \"{}\", version = \"{}\", hash = \"{}\" }},",
-            item.manifest.id,
-            item.manifest.version.as_str(),
-            item.hash
+            "    {{ folder = {}, problem = {} }},",
+            quote(&item.folder),
+            quote(&problem)
         );
     }
     text.push_str("  },\n}\n");
     text
 }
 
+fn add_mod(text: &mut String, item: &InstalledMod, saved: &BTreeMap<String, OptionValue>) {
+    let manifest = &item.manifest;
+    let status = match item.status {
+        Status::New => "new",
+        Status::Off => "off",
+        Status::On => "on",
+    };
+    // Writing to a String can't fail.
+    let _ = writeln!(
+        text,
+        "    {{ id = {}, name = {}, version = {}, hash = {}, required = {}, status = \"{status}\", options = {{",
+        quote(manifest.id.as_str()),
+        quote(&manifest.name),
+        quote(manifest.version.as_str()),
+        quote(&item.hash),
+        manifest.side == Side::Required,
+    );
+    for (key, option) in &manifest.options {
+        let _ = writeln!(
+            text,
+            "      {{ key = {}, {} }},",
+            quote(key),
+            option_to_lua(option, option.value(saved.get(key)))
+        );
+    }
+    text.push_str("    } },\n");
+}
+
+fn option_to_lua(option: &ModOption, value: &OptionValue) -> String {
+    let kind = match &option.kind {
+        OptionKind::Toggle => "type = \"toggle\"".to_owned(),
+        // Debug output keeps the decimal point, so Lua also sees a float.
+        OptionKind::Number { min, max, step } => {
+            format!("type = \"number\", min = {min:?}, max = {max:?}, step = {step:?}")
+        }
+        OptionKind::Choice(choices) => {
+            let choices: Vec<_> = choices.iter().map(|choice| quote(choice)).collect();
+            format!("type = \"choice\", choices = {{ {} }}", choices.join(", "))
+        }
+    };
+    let value = match value {
+        OptionValue::Toggle(on) => on.to_string(),
+        OptionValue::Number(number) => format!("{number:?}"),
+        OptionValue::Choice(choice) => quote(choice),
+    };
+    format!("name = {}, {kind}, value = {value}", quote(&option.name))
+}
+
+/// Writes text as a Lua string. Everything unusual becomes a numeric escape, so
+/// a mod's texts can never become code.
+fn quote(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b" .,:;-_+/()'`!?".contains(&byte) {
+            quoted.push(char::from(byte));
+        } else {
+            // Writing to a String can't fail.
+            let _ = write!(quoted, "\\{byte:03}");
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// Joins an error and its causes, like the log does.
+fn error_text(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let _ = write!(text, ": {error}");
+        cause = error.source();
+    }
+    text.trim_end().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn installed(id: &str, side: &str, enabled: bool) -> InstalledMod {
-        let manifest = toml::from_str(&format!(
-            "id = \"{id}\"\nname = \"A \\\"quoted\\\" name\"\nversion = \"1.0\"\nside = \"{side}\""
-        ))
-        .unwrap();
-        InstalledMod {
-            manifest,
-            hash: "abc".to_owned(),
-            enabled,
-        }
-    }
+    use crate::mods::{BrokenMod, ModError};
 
     #[test]
-    fn only_enabled_required_mods_are_listed() {
-        let mods = [
-            installed("gun", "required", true),
-            installed("hud", "client", true),
-            installed("off", "required", false),
-        ];
-        let lua = to_lua("27627648", FunctionKey::default(), &mods);
-        assert!(lua.contains(r#"{ id = "gun", version = "1.0", hash = "abc" }"#));
-        assert!(!lua.contains("hud"));
-        assert!(!lua.contains("off"));
-        assert!(!lua.contains("quoted"));
+    fn mods_options_and_problems_are_listed() {
+        let manifest = toml::from_str(
+            r#"
+            id = "gun"
+            name = 'A "gun"\ ]] é'
+            version = "1.0"
+            [options.speed]
+            name = "Speed"
+            type = "number"
+            default = 1
+            min = 0
+            max = 2
+            [options.style]
+            name = "Style"
+            type = "choice"
+            default = "a"
+            choices = ["a", "b"]
+            "#,
+        )
+        .unwrap();
+        let mods = Mods {
+            installed: vec![InstalledMod {
+                manifest,
+                hash: "abc".to_owned(),
+                status: Status::On,
+            }],
+            broken: vec![BrokenMod {
+                folder: "x".to_owned(),
+                problem: ModError::NoCode("x".parse().unwrap()),
+            }],
+        };
+        let config = toml::from_str("[mods.gun.options]\nspeed = 1.5\nstyle = \"gone\"").unwrap();
+        let lua = to_lua("27627648", &config, &mods);
+        for part in [
+            r#"name = "A \034gun\034\092 \093\093 \195\169""#,
+            r#"status = "on""#,
+            "required = true",
+            r#"{ key = "speed", name = "Speed", type = "number", min = 0.0, max = 2.0, step = 0.1, value = 1.5 }"#,
+            r#"choices = { "a", "b" }, value = "a" }"#,
+            r#"{ folder = "x", problem = "mod `x` has neither a Scripts nor a dlls folder" }"#,
+        ] {
+            assert!(lua.contains(part), "{part} is missing in:\n{lua}");
+        }
     }
 }

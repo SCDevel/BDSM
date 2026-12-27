@@ -1,15 +1,11 @@
 -- BDSM's own in-game mod: hosting and joining private games.
 
-local RUN_DIR = os.getenv("BDSM_RUN_DIR")
-if not RUN_DIR then
-    error("BDSM_RUN_DIR is not set; start the game with BDSM.exe")
-end
-
+local BDSM = require("BDSM")
 local address = require("address")
 local maps = require("maps")
 local net = require("net")
 
-local session = dofile(RUN_DIR .. "\\session.lua")
+local session = BDSM.session()
 
 local USAGE = {
     "bdsm host <mode> <map>    host a game, for example: bdsm host tdm airsoft",
@@ -60,4 +56,9 @@ RegisterConsoleCommandHandler("bdsm", function(_, parts, output)
     return true
 end)
 
-print(string.format("[BDSM] game build %s, %d required mod(s)\n", session.build, #session.required))
+local running = 0
+for _, mod in ipairs(session.mods) do
+    if mod.status == "on" then running = running + 1 end
+end
+print(("[BDSM] version %s, game build %s, %d of %d mod(s) on\n"):format(
+    session.version, session.build, running, #session.mods))

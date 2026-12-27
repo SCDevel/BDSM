@@ -1,0 +1,11 @@
+# BDSM settings. BDSM reads this file when it starts.
+
+# Bodycam's folder. Only needed if BDSM can't find it.
+# game_dir = 'D:\SteamLibrary\steamapps\common\Bodycam'
+
+# Key that opens BDSM's menu in the game: F1 to F12.
+menu_key = "F7"
+
+# Internet hosts that mods may use, besides Steam. For example: ["example.com"]
+# Epic and analytics hosts are always blocked.
+allowed_hosts = []

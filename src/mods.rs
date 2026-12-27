@@ -1,15 +1,23 @@
 //! Mods in the `mods/` folder and their `mod.toml` manifests.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
+use crate::config::ModSettings;
+use crate::options::{ModOption, OptionError, check_key};
+
 /// Name of the manifest file in each mod folder.
 pub const MANIFEST: &str = "mod.toml";
+
+/// UE4SS starts every mod that has this file, whatever BDSM's list says.
+const FORCE_START: &str = "enabled.txt";
 
 /// Names already used by BDSM or UE4SS.
 const RESERVED_IDS: &[&str] = &["bdsm", "shared"];
@@ -54,9 +62,14 @@ pub enum ModError {
     /// There is nothing for UE4SS to run.
     #[error("mod `{0}` has neither a Scripts nor a dlls folder")]
     NoCode(ModId),
-    /// UE4SS would start a disabled mod anyway.
-    #[error("mod `{0}` is disabled, but UE4SS would still start it; delete its enabled.txt")]
-    ForcedOn(ModId),
+    /// UE4SS would start the mod even when it is off.
+    #[error("could not rename {path}, which starts the mod even when it is off")]
+    ForceStart {
+        /// The file that starts it.
+        path: PathBuf,
+        /// The underlying error.
+        source: std::io::Error,
+    },
 }
 
 /// Reasons a mod ID is refused.
@@ -162,6 +175,31 @@ pub struct Manifest {
     /// Who needs the mod. Required when left out.
     #[serde(default)]
     pub side: Side,
+    /// Settings the mod offers to players.
+    #[serde(default, deserialize_with = "options")]
+    pub options: BTreeMap<String, ModOption>,
+}
+
+fn options<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, ModOption>, D::Error> {
+    let options = BTreeMap::<String, ModOption>::deserialize(deserializer)?;
+    options
+        .keys()
+        .try_for_each(|key| check_key(key))
+        .map_err(|error: OptionError| serde::de::Error::custom(error))?;
+    Ok(options)
+}
+
+/// Whether a mod is started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Found for the first time. Stays off until the player decides.
+    New,
+    /// Turned off by the player.
+    Off,
+    /// Turned on by the player.
+    On,
 }
 
 /// An installed mod.
@@ -172,26 +210,76 @@ pub struct InstalledMod {
     /// Fingerprint of the mod's code.
     pub hash: String,
     /// Whether the mod is started.
-    pub enabled: bool,
+    pub status: Status,
 }
 
-/// Reads every mod in `folder`, sorted by ID.
+/// A folder in `mods/` that can't be used.
+#[derive(Debug)]
+pub struct BrokenMod {
+    /// Name of the folder.
+    pub folder: String,
+    /// What is wrong with it.
+    pub problem: ModError,
+}
+
+/// Everything in the `mods/` folder.
+#[derive(Debug, Default)]
+pub struct Mods {
+    /// Usable mods, sorted by ID.
+    pub installed: Vec<InstalledMod>,
+    /// Folders that never run, sorted by name.
+    pub broken: Vec<BrokenMod>,
+}
+
+impl Mods {
+    /// Returns the usable mod with this ID.
+    #[must_use]
+    pub fn get(&self, id: &ModId) -> Option<&InstalledMod> {
+        self.installed.iter().find(|item| item.manifest.id == *id)
+    }
+}
+
+/// Reads every mod in `folder`.
+///
+/// Also makes sure that UE4SS can only start mods from BDSM's list.
 ///
 /// # Errors
 ///
-/// Returns [`ModError`] for the first mod that is broken, so that nothing runs
-/// without being part of the comparison between players.
-pub fn load_all(folder: &Path, disabled: &[ModId]) -> Result<Vec<InstalledMod>, ModError> {
-    let mut mods = sorted_entries(folder)?
-        .into_iter()
-        .filter(|path| path.is_dir())
-        .map(|path| load(&path, disabled))
-        .collect::<Result<Vec<_>, _>>()?;
-    mods.sort_by(|a, b| a.manifest.id.cmp(&b.manifest.id));
+/// Returns [`ModError`] if the folder can't be read, or if a mod could start
+/// although it is off. Other problems only make that mod a broken one.
+pub fn load_all(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Mods, ModError> {
+    let mut mods = Mods::default();
+    for path in sorted_entries(folder)? {
+        if !path.is_dir() {
+            continue;
+        }
+        prevent_forced_start(&path)?;
+        match load(&path, settings) {
+            Ok(item) => mods.installed.push(item),
+            Err(problem) => mods.broken.push(BrokenMod {
+                folder: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                problem,
+            }),
+        }
+    }
     Ok(mods)
 }
 
-fn load(folder: &Path, disabled: &[ModId]) -> Result<InstalledMod, ModError> {
+fn prevent_forced_start(folder: &Path) -> Result<(), ModError> {
+    let path = folder.join(FORCE_START);
+    match std::fs::rename(&path, folder.join("enabled.txt.off")) {
+        Err(source) if source.kind() != ErrorKind::NotFound => {
+            Err(ModError::ForceStart { path, source })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<InstalledMod, ModError> {
     let path = folder.join(MANIFEST);
     if !path.is_file() {
         return Err(ModError::MissingManifest(folder.to_owned()));
@@ -213,15 +301,16 @@ fn load(folder: &Path, disabled: &[ModId]) -> Result<InstalledMod, ModError> {
     if !folder.join("Scripts").is_dir() && !folder.join("dlls").is_dir() {
         return Err(ModError::NoCode(manifest.id));
     }
-    let enabled = !disabled.contains(&manifest.id);
-    if !enabled && folder.join("enabled.txt").exists() {
-        return Err(ModError::ForcedOn(manifest.id));
-    }
+    let status = match settings.get(&manifest.id).and_then(|item| item.enabled) {
+        None => Status::New,
+        Some(false) => Status::Off,
+        Some(true) => Status::On,
+    };
     let hash = hash_code(folder)?;
     Ok(InstalledMod {
         manifest,
         hash,
-        enabled,
+        status,
     })
 }
 
@@ -230,8 +319,9 @@ fn load(folder: &Path, disabled: &[ModId]) -> Result<InstalledMod, ModError> {
 pub fn ue4ss_mod_list(mods: &[InstalledMod]) -> String {
     let mut text = String::from("; Written by BDSM at every start. Edit bdsm.toml instead.\n");
     for item in mods {
+        let started = u8::from(item.status == Status::On);
         // Writing to a String can't fail.
-        let _ = writeln!(text, "{} : {}", item.manifest.id, u8::from(item.enabled));
+        let _ = writeln!(text, "{} : {started}", item.manifest.id);
     }
     text
 }
@@ -296,6 +386,10 @@ mod tests {
         path
     }
 
+    fn load(root: &Path) -> Mods {
+        load_all(root, &BTreeMap::new()).unwrap()
+    }
+
     fn manifest(id: &str) -> String {
         format!("id = \"{id}\"\nname = \"Test\"\nversion = \"1.0.0\"\n")
     }
@@ -310,7 +404,7 @@ mod tests {
             &(manifest("alpha") + "side = \"client\"\n"),
         );
 
-        let mods = load_all(root.path(), &[]).unwrap();
+        let mods = load(root.path()).installed;
 
         let ids: Vec<_> = mods.iter().map(|m| m.manifest.id.as_str()).collect();
         assert_eq!(ids, ["alpha", "zeta"]);
@@ -319,19 +413,22 @@ mod tests {
     }
 
     #[test]
-    fn folder_without_manifest_is_refused() {
+    fn broken_folders_are_reported_and_the_rest_still_works() {
         let root = tempfile::tempdir().unwrap();
+        add_mod(root.path(), "hud", &manifest("hud"));
+        add_mod(root.path(), "other", &manifest("name"));
         std::fs::create_dir_all(root.path().join("mystery/Scripts")).unwrap();
-        let result = load_all(root.path(), &[]);
-        assert!(matches!(result, Err(ModError::MissingManifest(_))));
-    }
 
-    #[test]
-    fn folder_name_must_match_the_id() {
-        let root = tempfile::tempdir().unwrap();
-        add_mod(root.path(), "other", &manifest("hud"));
-        let result = load_all(root.path(), &[]);
-        assert!(matches!(result, Err(ModError::WrongFolderName { .. })));
+        let mods = load(root.path());
+
+        assert_eq!(mods.installed.len(), 1);
+        let [mystery, other] = &mods.broken[..] else {
+            panic!("{:?}", mods.broken);
+        };
+        assert_eq!(mystery.folder, "mystery");
+        assert!(matches!(mystery.problem, ModError::MissingManifest(_)));
+        assert!(matches!(other.problem, ModError::WrongFolderName { .. }));
+        assert!(!ue4ss_mod_list(&mods.installed).contains("other"));
     }
 
     #[test]
@@ -343,37 +440,56 @@ mod tests {
 
     #[test]
     fn unknown_manifest_fields_are_refused() {
-        let text = manifest("hud") + "sied = \"client\"\n";
-        assert!(toml::from_str::<Manifest>(&text).is_err());
+        for line in [
+            "sied = \"client\"",
+            "[options.Bad-Key]\nname = \"A\"\ntype = \"toggle\"\ndefault = true",
+        ] {
+            assert!(toml::from_str::<Manifest>(&(manifest("hud") + line)).is_err());
+        }
     }
 
     #[test]
-    fn disabled_mod_is_listed_as_off() {
-        let root = tempfile::tempdir().unwrap();
-        add_mod(root.path(), "hud", &manifest("hud"));
-        let mods = load_all(root.path(), &["hud".parse().unwrap()]).unwrap();
-        assert!(ue4ss_mod_list(&mods).ends_with("hud : 0\n"));
-    }
-
-    #[test]
-    fn disabled_mod_with_enabled_txt_is_refused() {
+    fn mods_only_start_after_the_player_turned_them_on() {
         let root = tempfile::tempdir().unwrap();
         let path = add_mod(root.path(), "hud", &manifest("hud"));
-        std::fs::write(path.join("enabled.txt"), "").unwrap();
-        let result = load_all(root.path(), &["hud".parse().unwrap()]);
-        assert!(matches!(result, Err(ModError::ForcedOn(_))));
+        for (enabled, status, line) in [
+            (None, Status::New, "hud : 0\n"),
+            (Some(false), Status::Off, "hud : 0\n"),
+            (Some(true), Status::On, "hud : 1\n"),
+        ] {
+            std::fs::write(path.join(FORCE_START), "").unwrap();
+            let chosen = ModSettings {
+                enabled,
+                ..ModSettings::default()
+            };
+            let settings = BTreeMap::from([("hud".parse().unwrap(), chosen)]);
+            let mods = load_all(root.path(), &settings).unwrap().installed;
+            assert_eq!(mods[0].status, status);
+            assert!(ue4ss_mod_list(&mods).ends_with(line));
+            assert!(!path.join(FORCE_START).exists());
+        }
+    }
+
+    #[test]
+    fn broken_mods_can_not_start_themselves() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("mystery");
+        std::fs::create_dir_all(path.join("Scripts")).unwrap();
+        std::fs::write(path.join(FORCE_START), "").unwrap();
+        assert_eq!(load(root.path()).broken.len(), 1);
+        assert!(!path.join(FORCE_START).exists());
     }
 
     #[test]
     fn hash_follows_code_but_not_other_files() {
         let root = tempfile::tempdir().unwrap();
         let path = add_mod(root.path(), "hud", &manifest("hud"));
-        let first = load(&path, &[]).unwrap().hash;
+        let first = load(root.path()).installed[0].hash.clone();
 
         std::fs::write(path.join("settings.txt"), "changed").unwrap();
-        assert_eq!(load(&path, &[]).unwrap().hash, first);
+        assert_eq!(load(root.path()).installed[0].hash, first);
 
         std::fs::write(path.join("Scripts/main.lua"), "print('bye')").unwrap();
-        assert_ne!(load(&path, &[]).unwrap().hash, first);
+        assert_ne!(load(root.path()).installed[0].hash, first);
     }
 }
