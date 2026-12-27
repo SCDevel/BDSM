@@ -36,7 +36,7 @@ use crate::launch::LaunchPlan;
 use crate::mods::Mods;
 use crate::ports::Outside;
 use crate::profile::Prepared;
-use crate::requests::{Request, Requests};
+use crate::requests::{Answer, Request, Requests};
 use crate::update::Channel;
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
@@ -101,6 +101,10 @@ impl Layout {
         self.data().join(bdsm_guard::DLL_NAME)
     }
 
+    fn bundled_mods(&self) -> PathBuf {
+        self.data().join("ue4ss").join("Mods")
+    }
+
     fn ue4ss(&self) -> PathBuf {
         self.data().join("ue4ss").join("UE4SS.dll")
     }
@@ -148,6 +152,9 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     if written > 0 {
         tracing::info!(files = written, "unpacked BDSM's files");
     }
+    if bundle::is_packed() {
+        mods::check_names(&mods, &layout.bundled_mods())?;
+    }
     for file in [layout.guard(), layout.ue4ss()] {
         ensure!(file.is_file(), "{} is missing", file.display());
     }
@@ -189,8 +196,14 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let plan = plan(&layout, &game.exe, &config, &cli.game_args);
     let mut child = launch::start(&plan)?;
     tracing::info!("Bodycam is running with the network guard active");
-    let status = serve(&mut child, &requests, &layout.config(), &mods)
-        .context("could not wait for the game")?;
+    let status = serve(
+        &mut child,
+        &requests,
+        &layout.config(),
+        &mods,
+        config.host_port,
+    )
+    .context("could not wait for the game")?;
     tracing::info!(%status, "Bodycam closed");
     drop(lock);
     Ok(if status.success() {
@@ -304,12 +317,15 @@ fn serve(
     requests: &Requests,
     config: &Path,
     mods: &Mods,
+    running_port: HostPort,
 ) -> std::io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if let Err(error) = requests.answer(|request| carry_out(request, config, mods)) {
+        if let Err(error) =
+            requests.answer(|request| carry_out(request, config, mods, running_port))
+        {
             tracing::warn!(%error, "could not answer the menu");
         }
         std::thread::sleep(MENU_INTERVAL);
@@ -317,7 +333,14 @@ fn serve(
 }
 
 /// Carries out a request and returns what to tell the player.
-fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
+///
+/// `running_port` is the port that this run hosts on, whatever was saved since.
+fn carry_out(
+    request: Request,
+    config: &Path,
+    mods: &Mods,
+    running_port: HostPort,
+) -> Result<Answer> {
     let find = |id| {
         mods.get(id)
             .with_context(|| format!("there is no mod `{id}`"))
@@ -348,14 +371,20 @@ fn carry_out(request: Request, config: &Path, mods: &Mods) -> Result<String> {
             format!("port {} is used from the next start", port.get()),
         ),
         Request::SetUpdates { channel } => (Change::Updates(channel), "saved".to_owned()),
-        Request::CheckPort => return check_port(Config::load(config)?.host_port),
+        Request::CheckPort => {
+            let port = Config::load(config)?.host_port;
+            return Ok(Answer::Later(Box::new(move || {
+                check_port(port, running_port)
+            })));
+        }
     };
     config::save(config, &change)?;
-    Ok(message)
+    Ok(Answer::Now(message))
 }
 
 /// Checks the port for hosting and describes the result.
-fn check_port(port: HostPort) -> Result<String> {
+fn check_port(port: HostPort, running_port: HostPort) -> Result<String> {
+    let current = port == running_port;
     let port = port.get();
     let outside = ports::check(port, ports::SERVERS).map_err(|error| match error.kind() {
         std::io::ErrorKind::AddrInUse => {
@@ -364,9 +393,13 @@ fn check_port(port: HostPort) -> Result<String> {
         _ => anyhow!(error).context("could not check the port"),
     })?;
     Ok(match outside {
-        Outside::Reachable(ip) => {
+        Outside::Reachable(ip) if current => {
             format!("Port {port} is open. Friends can join with: bdsm join {ip}:{port}")
         }
+        Outside::Reachable(_) => format!(
+            "Port {port} is open. It is used from the next start; until then you host on port {}.",
+            running_port.get()
+        ),
         Outside::NotReached(ip) => format!(
             "Nothing arrived at port {port} of your public address {ip}. Forward UDP port {port} in your router and allow it in your firewall. The test servers can also be wrong."
         ),
@@ -512,7 +545,13 @@ mod tests {
         )
         .unwrap();
         let mods = mods::load_all(&root.path().join("mods"), &BTreeMap::new()).unwrap();
-        let ask = |text: &str| carry_out(toml::from_str(text).unwrap(), &config, &mods);
+        let ask = |text: &str| {
+            let request = toml::from_str(text).unwrap();
+            match carry_out(request, &config, &mods, HostPort::default())? {
+                Answer::Now(message) => Ok(message),
+                Answer::Later(_) => Err(anyhow!("not done yet")),
+            }
+        };
 
         for bad in [
             "action = \"enable-mod\"\nid = \"nope\"\nenabled = true",

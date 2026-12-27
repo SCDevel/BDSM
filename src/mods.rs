@@ -1,6 +1,6 @@
 //! Mods in the `mods/` folder and their `mod.toml` manifests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -69,6 +69,14 @@ pub enum ModError {
         path: PathBuf,
         /// The underlying error.
         source: std::io::Error,
+    },
+    /// UE4SS would start this folder in place of another mod.
+    #[error(
+        "the folder mods/{folder} has the name of another mod, so it could start although it is off. Remove or rename it"
+    )]
+    NameTaken {
+        /// Name of the folder.
+        folder: String,
     },
 }
 
@@ -269,6 +277,40 @@ pub fn load_all(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Resul
     Ok(mods)
 }
 
+/// Refuses folders that UE4SS would mistake for another mod.
+///
+/// UE4SS knows a mod by its folder name without the ending, and may take either
+/// folder when two have the same name. `bundled` holds the mods that come with
+/// BDSM.
+///
+/// # Errors
+///
+/// Returns [`ModError`] for the first such folder, or if `bundled` can't be read.
+pub fn check_names(mods: &Mods, bundled: &Path) -> Result<(), ModError> {
+    let known_as = |folder: &str| {
+        let path = Path::new(folder);
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        name.to_lowercase()
+    };
+    let mut taken: BTreeSet<String> = sorted_entries(bundled)?
+        .iter()
+        .filter(|path| path.is_dir())
+        .filter_map(|path| Some(known_as(path.file_name()?.to_str()?)))
+        // Holds libraries; UE4SS never starts it.
+        .filter(|name| name != "shared")
+        .collect();
+    let installed = mods.installed.iter().map(|item| item.manifest.id.as_str());
+    let broken = mods.broken.iter().map(|item| item.folder.as_str());
+    for folder in installed.chain(broken) {
+        if !taken.insert(known_as(folder)) {
+            return Err(ModError::NameTaken {
+                folder: folder.to_owned(),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn prevent_forced_start(folder: &Path) -> Result<(), ModError> {
     let path = folder.join(FORCE_START);
     match std::fs::rename(&path, folder.join("enabled.txt.off")) {
@@ -410,6 +452,29 @@ mod tests {
         assert_eq!(ids, ["alpha", "zeta"]);
         assert_eq!(mods[0].manifest.side, Side::Client);
         assert_eq!(mods[1].manifest.side, Side::Required);
+    }
+
+    #[test]
+    fn folders_cannot_pass_as_other_mods() {
+        let bundled = tempfile::tempdir().unwrap();
+        for name in ["BDSM", "Keybinds", "shared"] {
+            std::fs::create_dir(bundled.path().join(name)).unwrap();
+        }
+        for (folder, fine) in [
+            ("other", true),
+            ("shared", true),
+            ("BDSM", false),
+            ("keybinds", false),
+            ("Keybinds.old", false),
+            // The same name as the mod "hud" for UE4SS.
+            ("hud.backup", false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            add_mod(root.path(), "hud", &manifest("hud"));
+            std::fs::create_dir_all(root.path().join(folder).join("Scripts")).unwrap();
+            let result = check_names(&load(root.path()), bundled.path());
+            assert_eq!(result.is_ok(), fine, "{folder}");
+        }
     }
 
     #[test]

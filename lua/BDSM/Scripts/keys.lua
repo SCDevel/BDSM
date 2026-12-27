@@ -143,17 +143,19 @@ end
 function keys.is_choosing() return capture ~= nil end
 
 -- Changes which key opens the console. The engine looks this up at every press.
-function keys.set_console_key(old, new)
+-- It has several such keys; only UE4SS's F10 is replaced, or else one is added.
+local console_position
+function keys.set_console_key(name)
     local settings = StaticFindObject("/Script/Engine.Default__InputSettings")
     if not settings:IsValid() then return false end
     local list = settings.ConsoleKeys
-    local position = #list + 1
-    for index = 1, #list do
-        local name = list[index].KeyName:ToString()
-        if name == new then return true end
-        if name == old then position = index end
+    if not console_position then
+        console_position = #list + 1
+        for index = 1, #list do
+            if list[index].KeyName:ToString() == "F10" then console_position = index end
+        end
     end
-    list[position].KeyName = FName(new)
+    list[console_position].KeyName = FName(name)
     return true
 end
 

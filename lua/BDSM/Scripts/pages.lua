@@ -226,7 +226,8 @@ local function hosting_page(session, state)
 end
 
 local function controls_page(session, state)
-    -- `use(name)` switches to the key and returns whether that worked.
+    -- `use(name, old)` switches to the key and returns whether that worked. `old`
+    -- is the key used until now, if it isn't the one in `session`.
     local function control(id, label, action, use)
         return key_row(state, id, label, session[id], function(name, done)
             if name == "LEFT_MOUSE_BUTTON" then return done("The left mouse button is needed for the menu.") end
@@ -236,7 +237,15 @@ local function controls_page(session, state)
                 return done("The game only takes a single key for the console.")
             end
             if not use(name) then return done(keys.display(name) .. " can't be used for this.") end
-            save(session, id, name, { action = action, key = name }, done)
+            local old = session[id]
+            launcher.send({ action = action, key = name }, function(ok, reply)
+                if ok then
+                    session[id] = name
+                else
+                    use(old, name)
+                end
+                done(reply)
+            end)
         end)
     end
     return {

@@ -23,12 +23,15 @@ local USAGE = {
 
 local function host(map, say)
     say("hosting " .. map .. " on UDP port " .. session.running_port)
+    print("[BDSM] hosting " .. map .. " on UDP port " .. session.running_port .. "\n")
     menu.travelling()
+    menu.hosting()
     net.host(map)
 end
 
 local function join(target, say)
     say("joining " .. target .. "; this can take 20 seconds")
+    print("[BDSM] joining " .. target .. "\n")
     menu.travelling(target)
     net.join(target)
 end
@@ -89,14 +92,14 @@ pages.actions = {
     quit = net.quit,
     use_menu_key = menu.use_key,
     use_console_key = function(name)
-        local old, new = keys.engine_name(session.console_key), keys.engine_name(name)
-        return new ~= nil and keys.set_console_key(old, new)
+        local new = keys.engine_name(name)
+        return new ~= nil and keys.set_console_key(new)
     end,
 }
 menu.start(session, function()
     -- UE4SS has set F10 by now.
     local key = keys.engine_name(session.console_key)
-    if not key or not keys.set_console_key("F10", key) then
+    if not key or not keys.set_console_key(key) then
         print("[BDSM] the console key " .. session.console_key .. " can't be used; F10 still works\n")
     end
 end)

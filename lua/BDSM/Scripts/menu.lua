@@ -268,6 +268,19 @@ function menu.travelling(target)
     state.at_start, state.in_lobby = false, false
     state.joining = target
     state.travelling = true
+    state.hosting = nil
+end
+
+-- Call after `travelling` when hosting, to check that others can really join.
+function menu.hosting() state.hosting = true end
+
+local function check_hosting()
+    if not state.hosting then return end
+    state.hosting = nil
+    local driver = UEHelpers.GetWorld().NetDriver
+    if is_valid(driver) then return log("others can join this game") end
+    state.notice = "The game started, but nobody can join it. Try to host again."
+    log(state.notice)
 end
 
 function menu.go_to_lobby()
@@ -294,7 +307,7 @@ local function arrive(attempts)
     if ready then guarded("setting up", ready) end
     ready = nil
     state.at_start, state.in_lobby = map_is(START_MAP), map_is(LOBBY_MAP)
-    if not state.at_start then return end
+    if not state.at_start then return guarded("checking the hosted game", check_hosting) end
     state.travelling = nil
     -- The game comes back here when joining fails or the host is gone.
     if state.joining then
@@ -306,8 +319,8 @@ local function arrive(attempts)
     end)
 end
 
-function menu.use_key(name)
-    return keys.assign(session.menu_key, name, toggle)
+function menu.use_key(name, old)
+    return keys.assign(old or session.menu_key, name, toggle)
 end
 
 function menu.start(current_session, on_ready)

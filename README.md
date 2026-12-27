@@ -91,6 +91,6 @@ scripts/check.sh    # lints and tests
 scripts/dist.sh     # builds dist/BDSM/
 ```
 
-A new version in `Cargo.toml` on `main` makes a release, with the text from [CHANGELOG.md](CHANGELOG.md). The first two numbers follow the game: 9.4.x is for Bodycam 0.9.4.
+A new version in `Cargo.toml` on `main` makes a release, once [CHANGELOG.md](CHANGELOG.md) describes it. The first two numbers follow the game: 9.4.x is for Bodycam 0.9.4.
 
 MIT licence, see [LICENSE](LICENSE). The licences of UE4SS and the libraries used are unpacked to `data/licences/`.

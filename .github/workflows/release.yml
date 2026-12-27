@@ -1,11 +1,11 @@
 name: Release
 
-# Publishes a release when the version in Cargo.toml changes on main. A version
-# such as 9.4.0-beta.1 becomes a pre-release.
+# Publishes a release when Cargo.toml on main has a new version that CHANGELOG.md
+# describes. If that fails, the next push tries again. A version such as
+# 9.4.0-beta.1 becomes a pre-release.
 on:
   push:
     branches: [main]
-    paths: [Cargo.toml]
 
 permissions:
   contents: read
@@ -24,22 +24,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - id: compare
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
-          version() { sed -nE '/^\[workspace\.package\]/,/^\[workspace\.dep/s/^version = "([0-9A-Za-z.-]+)"$/\1/p'; }
-          old=$(git show "$BEFORE:Cargo.toml" | version)
-          new=$(version <Cargo.toml)
-          [[ -n $old && -n $new ]] || { echo "no version found"; exit 1; }
-          echo "before: $old, now: $new"
-          [[ $old != "$new" ]] || exit 0
-          if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then
-            echo "v$new exists already"; exit 1
+          version=$(sed -nE '/^\[workspace\.package\]/,/^\[workspace\.dep/s/^version = "([0-9A-Za-z.-]+)"$/\1/p' Cargo.toml)
+          [[ -n $version ]] || { echo "no version found"; exit 1; }
+          tag=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [[ -n $tag ]]; then
+            echo "v$version is released already"
+          elif ! scripts/release-notes.sh "$version" >/dev/null; then
+            echo "::notice::$version is not released, because CHANGELOG.md doesn't describe it"
+          else
+            echo "new=$version" >>"$GITHUB_OUTPUT"
           fi
-          scripts/release-notes.sh "$new" >/dev/null
-          echo "new=$new" >>"$GITHUB_OUTPUT"
 
   checks:
     needs: version

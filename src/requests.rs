@@ -63,6 +63,15 @@ pub enum Request {
     CheckPort,
 }
 
+/// What to tell the player, and when.
+pub enum Answer {
+    /// Right away.
+    Now(String),
+    /// When this is done. It runs on its own thread, so that it doesn't hold up
+    /// other requests.
+    Later(Box<dyn FnOnce() -> anyhow::Result<String> + Send>),
+}
+
 /// The folder used for requests and replies.
 #[derive(Debug)]
 pub struct Requests {
@@ -92,7 +101,7 @@ impl Requests {
     /// Returns an error if the folder can't be read or a reply can't be written.
     pub fn answer(
         &self,
-        mut handle: impl FnMut(Request) -> anyhow::Result<String>,
+        mut handle: impl FnMut(Request) -> anyhow::Result<Answer>,
     ) -> std::io::Result<()> {
         let mut waiting: Vec<(u32, PathBuf)> = std::fs::read_dir(&self.folder)?
             .filter_map(|entry| {
@@ -107,21 +116,36 @@ impl Requests {
             let request = read(&path);
             // Removed first, so a request is never carried out twice.
             std::fs::remove_file(&path)?;
-            let result = request.and_then(&mut handle);
-            let (ok, message) = match result {
-                Ok(message) => (true, message),
-                Err(error) => (false, format!("{error:#}")),
-            };
-            tracing::info!(ok, "menu: {message}");
-            let new = self.folder.join(format!("{number}.new"));
-            std::fs::write(
-                &new,
-                format!("{}\n{message}", if ok { "ok" } else { "error" }),
-            )?;
-            std::fs::rename(&new, self.folder.join(format!("{number}.reply")))?;
+            match request.and_then(&mut handle) {
+                Ok(Answer::Now(message)) => reply(&self.folder, number, Ok(message))?,
+                Ok(Answer::Later(work)) => {
+                    let folder = self.folder.clone();
+                    std::thread::spawn(move || {
+                        if let Err(error) = reply(&folder, number, work()) {
+                            tracing::warn!(%error, "could not answer the menu");
+                        }
+                    });
+                }
+                Err(error) => reply(&self.folder, number, Err(error))?,
+            }
         }
         Ok(())
     }
+}
+
+/// Writes a reply in one step, so the game never reads half of it.
+fn reply(folder: &Path, number: u32, result: anyhow::Result<String>) -> std::io::Result<()> {
+    let (ok, message) = match result {
+        Ok(message) => (true, message),
+        Err(error) => (false, format!("{error:#}")),
+    };
+    tracing::info!(ok, "menu: {message}");
+    let new = folder.join(format!("{number}.new"));
+    std::fs::write(
+        &new,
+        format!("{}\n{message}", if ok { "ok" } else { "error" }),
+    )?;
+    std::fs::rename(&new, folder.join(format!("{number}.reply")))
 }
 
 fn read(path: &Path) -> anyhow::Result<Request> {
@@ -143,7 +167,7 @@ mod tests {
         requests
             .answer(|request| {
                 seen.push(request);
-                Ok("saved".to_owned())
+                Ok(Answer::Now("saved".to_owned()))
             })
             .unwrap();
         let reply = std::fs::read_to_string(requests.folder.join("7.reply")).unwrap();
@@ -167,6 +191,46 @@ mod tests {
         assert_eq!(seen, [expected]);
         assert_eq!(reply, "ok\nsaved");
         requests.answer(|_| panic!("answered twice")).unwrap();
+    }
+
+    #[test]
+    fn slow_answers_do_not_hold_up_others() {
+        let folder = tempfile::tempdir().unwrap();
+        let requests = Requests::open(folder.path().to_owned()).unwrap();
+        let file = |name: &str| folder.path().join(name);
+        std::fs::write(file("1.request"), "action = \"check-port\"").unwrap();
+        std::fs::write(
+            file("2.request"),
+            "action = \"set-updates\"\nchannel = \"beta\"",
+        )
+        .unwrap();
+        let (finish, wait) = std::sync::mpsc::channel::<()>();
+        let mut wait = Some(wait);
+        requests
+            .answer(|request| {
+                if request != Request::CheckPort {
+                    return Ok(Answer::Now("saved".to_owned()));
+                }
+                let wait = wait.take().unwrap();
+                Ok(Answer::Later(Box::new(move || {
+                    wait.recv()?;
+                    Ok("open".to_owned())
+                })))
+            })
+            .unwrap();
+        assert!(file("2.reply").exists());
+        assert!(!file("1.reply").exists());
+        finish.send(()).unwrap();
+        for _ in 0..500 {
+            if file("1.reply").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(
+            std::fs::read_to_string(file("1.reply")).unwrap(),
+            "ok\nopen"
+        );
     }
 
     #[test]

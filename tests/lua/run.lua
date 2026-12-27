@@ -148,7 +148,7 @@ os.clock = function() return now end
 keys.start()
 local opened, console = 0, nil
 local function open() opened = opened + 1 end
-pages.actions.use_menu_key = function(name) return keys.assign(session.menu_key, name, open) end
+pages.actions.use_menu_key = function(name, old) return keys.assign(old or session.menu_key, name, open) end
 pages.actions.use_console_key = function(name)
     console = keys.engine_name(name)
     return console ~= nil
@@ -212,6 +212,31 @@ choose("menu", "XBUTTON_ONE")
 -- A plain key also counts while Shift is held.
 held_binds[Key.XBUTTON_ONE .. "|16"]()
 same(opened, 3)
+
+-- When saving fails, the old key stays in use.
+local send = launcher.send
+launcher.send = function(_, done) done(false, "no answer") end
+choose("menu", "F8")
+launcher.send = send
+same(message .. session.menu_key, "no answerXBUTTON_ONE")
+opened = 0
+binds[Key.F8]()
+same(opened, 0)
+binds[Key.XBUTTON_ONE]()
+same(opened, 1)
+
+-- The console keeps the game's own keys.
+local console_keys = {}
+for index, name in ipairs({ "Tilde", "F10" }) do
+    console_keys[index] = { KeyName = { ToString = function() return name end } }
+end
+function FName(name) return { ToString = function() return name end } end
+function StaticFindObject() return { IsValid = function() return true end, ConsoleKeys = console_keys } end
+local function console_list() return console_keys[1].KeyName:ToString() .. " " .. console_keys[2].KeyName:ToString() end
+same(keys.set_console_key("Tilde"), true)
+same(console_list(), "Tilde Tilde")
+keys.set_console_key("F9")
+same(console_list() .. #console_keys, "Tilde F92")
 
 -- The button that cancels wins over choosing the left mouse button.
 choose("menu", "LEFT_MOUSE_BUTTON")
