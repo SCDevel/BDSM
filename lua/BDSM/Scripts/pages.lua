@@ -24,12 +24,12 @@ local mods = require("mods")
 
 local pages = {}
 
--- Filled in by main.lua: the console commands, and host, join,
--- type_address, leave and quit.
+-- Filled in by main.lua: the console commands, and what the buttons do.
 pages.commands = {}
 pages.actions = {}
 
 local CHECK_ATTEMPTS = 200
+local FRIENDS_AGE = 5 -- seconds
 local CHANNELS = { "off", "stable", "beta" }
 
 local function display(value)
@@ -96,7 +96,7 @@ local function neighbour(list, current, step)
     return list[1]
 end
 
-local function play_page(_, state, place)
+local function play_page(session, state, place)
     state.mode = state.mode or maps.MODES[1]
     local names = maps.with_mode(state.mode)
     state.map = neighbour(names, state.map, 0)
@@ -112,14 +112,26 @@ local function play_page(_, state, place)
             done("")
         end
     end
+    local function connection(done)
+        session.with_steam = not session.with_steam
+        done("")
+    end
     local rows = {
         { heading = "Host a game" },
         { label = "Mode", value = maps.mode_name(state.mode), less = mode(-1), more = mode(1) },
         { label = "Map", value = state.map, less = map(-1), more = map(1) },
         {
-            label = "Anyone who can reach your address can join",
+            label = "Connection",
+            value = session.with_steam and "STEAM" or "DIRECT",
+            less = connection,
+            more = connection,
+        },
+        {
+            label = session.with_steam and "Your Steam friends can join" or "Anyone who can reach your address can join",
             button = "HOST",
-            press = function(done) pages.actions.host(maps.find(state.mode, state.map), done) end,
+            press = function(done)
+                pages.actions.host(maps.find(state.mode, state.map), session.with_steam, done)
+            end,
         },
         { heading = "Join a game" },
     }
@@ -146,6 +158,50 @@ local function play_page(_, state, place)
         rows[#rows + 1] = { label = "Back to the main lobby", button = "LEAVE", press = pages.actions.leave }
     end
     rows[#rows + 1] = { label = "Close Bodycam", button = "QUIT", press = pages.actions.quit }
+    return rows
+end
+
+local function friends_page(_, state)
+    local asked, available = pcall(pages.actions.steam_available)
+    if not asked or not available then
+        return { { text = "Steam is not signed in. Restart Steam and the game to play with friends." } }
+    end
+    -- Asking Steam for every friend is slow, so not on every redraw.
+    if not state.friends or os.time() - state.friends_at >= FRIENDS_AGE then
+        local ok, friends = pcall(pages.actions.friends)
+        if not ok then
+            print("[BDSM] steam: " .. tostring(friends) .. "\n")
+            return { { text = "Steam did not list your friends. Open this page again in a moment." } }
+        end
+        state.friends, state.friends_at = friends, os.time()
+    end
+    local hosting = state.published ~= nil
+    local rows = {
+        { label = "Friends online: " .. #state.friends, button = "REFRESH", press = function(done)
+            state.friends = nil
+            done("")
+        end },
+        { text = hosting and "Friends must have Bodycam open through BDSM before they accept your invite."
+            or "To invite friends, first host a game on the PLAY page with the connection STEAM.", dim = true },
+    }
+    if state.notice then rows[#rows + 1] = { text = state.notice } end
+    for _, friend in ipairs(state.friends) do
+        local row = { label = friend.name, value = friend.game and "HOSTING " .. (friend.game.map or "") or nil }
+        if friend.game then
+            row.button = "JOIN"
+            row.press = function(done)
+                state.notice = nil
+                pages.actions.join_friend(friend.id, done, done)
+            end
+        elseif hosting then
+            row.button = "INVITE"
+            row.press = function(done)
+                done(pages.actions.invite(friend.id) and "Invited " .. friend.name .. "."
+                    or "Steam did not send the invite.")
+            end
+        end
+        rows[#rows + 1] = row
+    end
     return rows
 end
 
@@ -205,6 +261,7 @@ local function hosting_page(session, state)
     local rows = {
         { label = "UDP port", value = display(session.host_port), less = port(-1), more = port(1) },
         { text = "A new port counts from the next start.", dim = true },
+        { text = "The port and addresses are only for the connection DIRECT. Steam needs neither.", dim = true },
         { heading = "Friends on your network" },
         { text = session.local_address
             and ("bdsm join " .. session.local_address .. ":" .. session.running_port)
@@ -301,6 +358,7 @@ end
 
 pages.list = {
     { title = "PLAY", rows = play_page },
+    { title = "FRIENDS", rows = friends_page },
     { title = "MODS", rows = mods_page },
     { title = "HOSTING", rows = hosting_page },
     { title = "CONTROLS", rows = controls_page },

@@ -1,6 +1,6 @@
 # BDSM
 
-**BoDycam Scripting/Multiplayer** starts [Bodycam](https://store.steampowered.com/app/2406770/) in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games by direct connection.
+**BoDycam Scripting/Multiplayer** starts [Bodycam](https://store.steampowered.com/app/2406770/) in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games with friends, through Steam or by direct connection.
 
 - Anti-cheat is off, and the official servers are always unreachable. You can't use BDSM for official matchmaking.
 - Your game files are never changed. Your normal saves are only copied.
@@ -37,16 +37,29 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 
 | Command | |
 |---|---|
-| `bdsm host <mode> <map>` | host a game, for example `bdsm host tdm airsoft` |
-| `bdsm join <ip>[:port]` | join a game |
+| `bdsm host <mode> <map>` | host a game for Steam friends, for example `bdsm host tdm airsoft` |
+| `bdsm host <mode> <map> direct` | host a game that others join by address |
+| `bdsm join <ip>[:port]` | join a game by address |
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
 | `bdsm settings` | open the menu |
 | `bdsm help` | list the commands |
 
-To host for friends on the internet, forward the UDP port (7777 by default) in your router to your computer, and allow it in your firewall. The menu shows your address and can check the port, under HOSTING. Hosted games have no password: anyone who can reach your address can join.
+### With Steam friends
 
-Not working yet: Steam invites, and `.pak` mods.
+1. Everyone starts Bodycam through BDSM, with the same game version and the same required mods.
+2. One player hosts on the PLAY page with the connection STEAM.
+3. The others press JOIN next to that player on the FRIENDS page, or accept an invite sent from there.
+
+Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. While you host, your Steam friends in Bodycam can see your map, port, game version and a code for your required mods.
+
+This is new, and joining between two Steam accounts has not been tested yet.
+
+### By address
+
+To host with `direct` for friends on the internet, forward the UDP port (7777 by default) in your router to your computer, and allow it in your firewall. The menu shows your address and can check the port, under HOSTING. These games have no password: anyone who can reach your address can join.
+
+Not working yet: `.pak` mods.
 
 ## Mods
 

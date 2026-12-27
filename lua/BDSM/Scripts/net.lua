@@ -8,38 +8,50 @@ local net = {}
 -- driver's own option: without it, hosting fails because there is no Epic login.
 local IP_ONLY = "?bUseIPSockets"
 
+-- Goes through Steam's own servers, so no port has to be forwarded.
+local STEAM_DRIVER = "/Script/SteamCoreSockets.SteamCoreSocketsNetDriver"
+local game_driver -- the game's own choice
+
+local function use_driver(steam)
+    local list = UEHelpers.GetEngine().NetDriverDefinitions
+    for index = 1, #list do
+        local entry = list[index]
+        if entry.DefName:ToString() == "GameNetDriver" then
+            game_driver = game_driver or {
+                class = entry.DriverClassName:ToString(), fallback = entry.DriverClassNameFallback:ToString(),
+            }
+            entry.DriverClassName = FName(steam and STEAM_DRIVER or game_driver.class)
+            entry.DriverClassNameFallback = FName(steam and STEAM_DRIVER or game_driver.fallback)
+            return
+        end
+    end
+    error("the game has no network driver")
+end
+
 local function open(target, options)
     UEHelpers.GetGameplayStatics():OpenLevel(UEHelpers.GetPlayerController(), FName(target), true, options)
 end
 
-function net.host(map)
-    open(map, "listen" .. IP_ONLY)
+-- `steam` hosts for friends through Steam instead of by address.
+function net.host(map, steam)
+    use_driver(steam)
+    open(map, steam and "listen" or "listen" .. IP_ONLY)
 end
 
 function net.join(address)
+    use_driver(false)
     open(address, "")
+end
+
+function net.join_friend(id, port)
+    use_driver(true)
+    open("steam." .. id .. ":" .. port, "")
 end
 
 -- Opens the main lobby. The game only goes there after signing in to Epic, but
 -- the map itself doesn't need that.
 function net.lobby()
     open("/Game/Map/Lobby/Lobby", "")
-end
-
--- Ends the session of the game's analytics library early. BDSM blocks its server,
--- so its events pile up, and the game can crash while closing when the library
--- is still busy with them. Only a session that is handled manually can be ended,
--- and the library's own thread needs a moment to notice that.
-local ANALYTICS_DELAY = 3000 -- milliseconds
-function net.stop_analytics()
-    local analytics = FindFirstOf("GameAnalytics")
-    if not analytics:IsValid() then error("not found") end
-    analytics:SetEnabledManualSessionHandling(true)
-    ExecuteInGameThreadWithDelay(ANALYTICS_DELAY, function()
-        if not analytics:IsValid() then return end
-        analytics:EndSession()
-        analytics:SetEnabledEventSubmission(false)
-    end)
 end
 
 function net.quit()

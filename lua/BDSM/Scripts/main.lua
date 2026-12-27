@@ -7,13 +7,17 @@ local maps = require("maps")
 local menu = require("menu")
 local net = require("net")
 local pages = require("pages")
+local presence = require("presence")
+local steam = require("steam")
 
 local session = BDSM.session()
+-- How the menu hosts: through Steam, or for anyone with the address.
+session.with_steam = true
 -- The menu can change the port for the next start; this run keeps its own.
 session.running_port = session.host_port
 
 local USAGE = {
-    "bdsm host <mode> <map>    host a game, for example: bdsm host tdm airsoft",
+    "bdsm host <mode> <map> [direct]   host for Steam friends, or by address: bdsm host tdm airsoft",
     "bdsm join <ip>[:port]     join a game directly",
     "bdsm leave                leave the game and go to the main lobby",
     "bdsm maps                 list maps and their modes",
@@ -21,12 +25,16 @@ local USAGE = {
     "bdsm help                 list these commands",
 }
 
-local function host(map, say)
-    say("hosting " .. map .. " on UDP port " .. session.running_port)
-    print("[BDSM] hosting " .. map .. " on UDP port " .. session.running_port .. "\n")
+local function host(map, with_steam, say)
+    if with_steam and not steam.available() then
+        return say("Steam is not signed in. Host with DIRECT instead, or restart Steam and the game.")
+    end
+    local text = "hosting " .. map .. (with_steam and " through Steam" or " on UDP port " .. session.running_port)
+    say(text)
+    print("[BDSM] " .. text .. "\n")
     menu.travelling()
-    menu.hosting()
-    net.host(map)
+    menu.hosting(map, with_steam)
+    net.host(map, with_steam)
 end
 
 local function join(target, say)
@@ -34,6 +42,28 @@ local function join(target, say)
     print("[BDSM] joining " .. target .. "\n")
     menu.travelling(target)
     net.join(target)
+end
+
+-- Steam may need a moment to tell what a friend hosts, so this asks repeatedly.
+local ATTEMPTS, PAUSE = 10, 500 -- milliseconds
+-- `say` shows problems, and `joining` that it worked.
+local function join_friend(id, say, joining, attempts)
+    attempts = attempts or ATTEMPTS
+    local ok, game = pcall(steam.game_of, id)
+    if not ok then
+        print("[BDSM] steam: " .. tostring(game) .. "\n")
+        return say("Steam did not answer.")
+    end
+    if not game and attempts > 1 then
+        return ExecuteInGameThreadWithDelay(PAUSE, function() join_friend(id, say, joining, attempts - 1) end)
+    end
+    if not game then return say("Your friend is not hosting a game with BDSM right now.") end
+    local problem = presence.problem(session, game)
+    if problem then return say(problem) end
+    print("[BDSM] joining a friend\n")
+    if joining then joining("joining your friend; this can take 20 seconds") end
+    menu.travelling("your friend")
+    net.join_friend(id, game.port)
 end
 
 local function leave(say)
@@ -44,10 +74,11 @@ end
 -- Each command gets its arguments and a function that shows a line of text.
 local COMMANDS = {
     host = function(args, say)
-        if #args ~= 2 then return say("usage: " .. USAGE[1]) end
+        local direct = args[3] == "direct"
+        if #args < 2 or #args > 3 or (args[3] and not direct) then return say("usage: " .. USAGE[1]) end
         local map, problem = maps.find(args[1], args[2])
         if not map then return say(problem .. "; see: bdsm maps") end
-        host(map, say)
+        host(map, not direct, say)
     end,
     join = function(args, say)
         if #args ~= 1 then return say("usage: " .. USAGE[2]) end
@@ -87,6 +118,10 @@ pages.commands = USAGE
 pages.actions = {
     host = host,
     join = join,
+    friends = steam.friends,
+    steam_available = steam.available,
+    invite = steam.invite,
+    join_friend = join_friend,
     type_address = menu.type_address,
     leave = leave,
     quit = net.quit,
@@ -96,6 +131,19 @@ pages.actions = {
         return new ~= nil and keys.set_console_key(new)
     end,
 }
+local running = 0
+for _, mod in ipairs(session.mods) do
+    -- The menu changes the status for the next start; this run keeps its mods.
+    mod.running = mod.status == "on"
+    if mod.running then running = running + 1 end
+end
+
+local started, problem = pcall(steam.start, function(id)
+    print("[BDSM] steam: an invite was accepted\n")
+    -- Later, because this runs inside Steam's event.
+    ExecuteInGameThreadWithDelay(1, function() join_friend(id, menu.notify) end)
+end)
+if not started then print("[BDSM] steam: friends don't work: " .. tostring(problem) .. "\n") end
 menu.start(session, function()
     -- UE4SS has set F10 by now.
     local key = keys.engine_name(session.console_key)
@@ -104,11 +152,5 @@ menu.start(session, function()
     end
 end)
 
-local running = 0
-for _, mod in ipairs(session.mods) do
-    -- The menu changes the status for the next start; this run keeps its mods.
-    mod.running = mod.status == "on"
-    if mod.running then running = running + 1 end
-end
 print(("[BDSM] version %s, game build %s, %d of %d mod(s) on\n"):format(
     session.version, session.build, running, #session.mods))

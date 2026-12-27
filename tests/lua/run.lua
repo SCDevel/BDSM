@@ -110,6 +110,7 @@ local function row(rows, label)
     end
     error("no row " .. label)
 end
+pages.actions.steam_available = function() return false end
 for _, item in ipairs(pages.list) do
     for _, line in ipairs(item.rows(session, {})) do
         same(type(line.text or line.label or line.heading), "string")
@@ -307,7 +308,7 @@ same(waved, 3)
 
 -- Hosting and joining from the menu.
 local went
-pages.actions.host = function(map) went = map end
+pages.actions.host = function(map, with_steam) went = map .. (with_steam and " steam" or "") end
 pages.actions.join = function(target) went = target end
 local play = { in_lobby = true, mode = "wm", map = "Asylum" }
 local function play_row(label, place)
@@ -318,6 +319,10 @@ play_row("Mode").more(function() end)
 same(play_row("Mode").value .. play_row("Map").value, "ZombieAsylum")
 play_row("Anyone").press(function() end)
 same(went, "/Game/GM_Maps/Zombie/ZB_Asylum")
+play_row("Connection").more(function() end)
+same(play_row("Connection").value, "STEAM")
+play_row("Steam friends").press(function() end)
+same(went, "/Game/GM_Maps/Zombie/ZB_Asylum steam")
 play.join_address = " 10.0.0.1 "
 play_row("Address").press(function() end)
 same(went, "10.0.0.1:7777")
@@ -329,6 +334,165 @@ same(play_row("Join by address", "tablet").button, "TYPE ADDRESS")
 same(pcall(play_row, "main lobby"), false)
 play.in_lobby = false
 same(play_row("main lobby").button, "LEAVE")
+
+-- What a host tells friends, and who can join.
+local presence = require("presence")
+local function player(change)
+    local result = { protocol = 1, build = "276", running_port = 7778, mods = {
+        { id = "b", hash = "2", required = true, running = true },
+        { id = "a", hash = "1", required = true, running = true },
+        { id = "c", hash = "3", required = false, running = true },
+    } }
+    if change then change(result) end
+    return result
+end
+local published = presence.encode(player(), "/Game/GM_Maps/TeamDeathmatch/TDM_Airsoft")
+same(#published < 256, true)
+local described = presence.decode(published)
+same(described.port, 7778)
+same(described.map, "TDM_Airsoft")
+same(presence.problem(player(), described), nil)
+local function problem_with(change) return presence.problem(player(change), described) or "" end
+same(problem_with(function(p) p.mods[1], p.mods[2] = p.mods[2], p.mods[1] end), "")
+same(problem_with(function(p) p.mods[3].running = false end), "")
+same(problem_with(function(p) p.running_port = 1 end), "")
+same(problem_with(function(p) p.mods[1].hash = "x" end):find("mods", 1, true) ~= nil, true)
+same(problem_with(function(p) p.mods[2].running = false end):find("mods", 1, true) ~= nil, true)
+same(problem_with(function(p) p.build = "277" end):find("Bodycam", 1, true) ~= nil, true)
+same(problem_with(function(p) p.protocol = 2 end):find("BDSM", 1, true) ~= nil, true)
+same(presence.decode(""), nil)
+same(presence.decode("hello"), nil)
+for _, bad in ipairs({ "1;x", "1;0;276;0;Map", "1;65536;276;0;Map", "1;7777;276;0;Map?listen", "2;later;format" }) do
+    same(type(presence.problem(player(), presence.decode(bad))), "string")
+end
+
+-- The friends page.
+local called = {}
+pages.actions.steam_available = function() return true end
+pages.actions.friends = function()
+    return { { id = "1", name = "Ann", game = described }, { id = "2", name = "Bo" } }
+end
+pages.actions.join_friend = function(id) called[#called + 1] = "join " .. id end
+pages.actions.invite = function(id)
+    called[#called + 1] = "invite " .. id
+    return true
+end
+local social = {}
+same(row(page("FRIENDS", social), "Ann").button, "JOIN")
+same(row(page("FRIENDS", social), "Bo").button, nil)
+row(page("FRIENDS", social), "Ann").press(function() end)
+social.published = published
+row(page("FRIENDS", social), "Bo").press(function(text) message = text end)
+same(message, "Invited Bo.")
+same(table.concat(called, ","), "join 1,invite 2")
+pages.actions.friends = function() error("no answer") end
+row(page("FRIENDS", social), "Friends online").press(function() end)
+same(page("FRIENDS", social)[1].text:find("did not list", 1, true) ~= nil, true)
+
+-- Steam IDs only exist inside hooks, like in UE4SS.
+local steam_hooks = {}
+function RegisterHook(path, pre, post) steam_hooks[path:match(":(.+)$")] = post or pre end
+local function ref(value) return { get = function() return value end } end
+local function text(value) return { ToString = function() return value end } end
+local people = {
+    { id = "71", name = "zed", state = 1, rich = "" },
+    { id = "72", name = "off", state = 0, rich = "" },
+    { id = "73", name = "Yan", state = 1, rich = published },
+}
+local sent, invites = {}, {}
+local steam_friends = {
+    IsValid = function() return true end,
+    GetAddress = function() return 9 end,
+    GetFriendCount = function() return #people end,
+    GetFriendByIndex = function(_, index) steam_hooks.GetFriendByIndex(nil, ref(people[index + 1])) end,
+    GetFriendPersonaState = function(_, id) return id.state end,
+    GetFriendPersonaName = function(_, id) return text(id.name) end,
+    GetFriendRichPresence = function(_, id) return text(id.rich) end,
+    RequestFriendRichPresence = function() end,
+    InviteUserToGame = function(_, id, connect)
+        sent[#sent + 1] = id.id .. connect
+        return true
+    end,
+    SetRichPresence = function(_, key, value)
+        sent[#sent + 1] = key .. "=" .. value
+        return true
+    end,
+    GameRichPresenceJoinRequested = { Add = function(_, _, name) invites[#invites + 1] = name:ToString() end },
+}
+local steam_helpers = {
+    MakeSteamID = function(_, id)
+        for _, person in ipairs(people) do
+            if person.id == id then steam_hooks.MakeSteamID(nil, ref(person)) end
+        end
+    end,
+    BreakSteamID = function(_, id) return text(id.id) end,
+}
+function StaticFindObject() return steam_helpers end
+function FindFirstOf() return steam_friends end
+local steam = require("steam")
+local invited
+steam.start(function(id) invited = id end)
+steam.listen()
+steam.listen()
+same(table.concat(invites, ","), "EndAuthSession")
+steam_hooks.EndAuthSession(nil, ref(people[1]))
+same(invited, "71")
+local found = steam.friends()
+same(#found, 2)
+same(found[1].name .. found[1].game.port .. found[2].name, "Yan7778zed")
+same(steam.game_of("73").map, "TDM_Airsoft")
+same(steam.game_of("71"), nil)
+same(pcall(steam.game_of, "99"), false)
+same(steam.invite("71"), true)
+steam.publish("")
+same(table.concat(sent, ","), "71-bdsm,bdsm=")
+
+-- The music player hears about the end of a song one frame later.
+local world_name = "World /Game/Map/Lobby/Lobby.Lobby"
+package.loaded.UEHelpers = { GetWorld = function()
+    return { IsValid = function() return true end, GetFullName = function() return world_name end }
+end }
+local next_songs = 0
+local player_actor = {
+    IsValid = function(self) return not self.gone end,
+    IsA = function() return true end,
+    GetAddress = function() return 5 end,
+    GetClass = function() return { GetFName = function() return text("BP_MusicPlayer_C") end } end,
+    PlayNext = function() next_songs = next_songs + 1 end,
+}
+local function component()
+    local bindings = { { Object = player_actor, FunctionName = text("PlayNext") } }
+    local delegate = {
+        GetBindings = function() return bindings end,
+        Remove = function(_, _, name)
+            same(name:ToString(), bindings[1].FunctionName:ToString())
+            table.remove(bindings, 1)
+        end,
+        Add = function(_, object, name) bindings[#bindings + 1] = { Object = object, FunctionName = name } end,
+    }
+    return { IsValid = function() return true end, OnAudioFinished = delegate, bindings = bindings }
+end
+local songs = { component(), component() }
+function FindAllOf() return songs end
+local music = require("music")
+world_name = "World /Game/GM_Maps/TeamDeathmatch/TDM_Airsoft.TDM_Airsoft"
+music.update()
+same(songs[1].bindings[1].FunctionName:ToString(), "PlayNext")
+world_name = "World /Game/Map/Lobby/Lobby.Lobby"
+music.update()
+music.update()
+for _, song in ipairs(songs) do
+    same(#song.bindings, 1)
+    same(song.bindings[1].FunctionName:ToString(), "OnRep_Instigator")
+end
+steam_hooks.OnRep_Instigator(ref(player_actor))
+same(next_songs, 0)
+limits[#limits]()
+same(next_songs, 1)
+steam_hooks.OnRep_Instigator(ref(player_actor))
+player_actor.gone = true
+limits[#limits]()
+same(next_songs, 1)
 
 local state = {}
 row(page("HOSTING", state), "check").press(function() end)

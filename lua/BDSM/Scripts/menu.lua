@@ -4,7 +4,10 @@
 
 local UEHelpers = require("UEHelpers")
 local keys = require("keys")
+local music = require("music")
 local net = require("net")
+local presence = require("presence")
+local steam = require("steam")
 local view = require("view")
 
 local menu = {}
@@ -33,6 +36,7 @@ local tablet     -- the tab: menu, view, visibility of the game's own page
 local screen     -- the view on the screen
 local wanted = false -- open the tab as soon as the tablet is up
 local tabs_added = 0
+local REFRESH = 10000 -- milliseconds
 
 local function log(text) print("[BDSM] menu: " .. text .. "\n") end
 
@@ -263,8 +267,23 @@ local function toggle()
     menu.open()
 end
 
+-- Shows friends the hosted game, or that there is none any more.
+local function publish(text)
+    if not text and not state.published then return end
+    guarded("telling Steam about the game", function() steam.publish(text or "") end)
+    state.published = text
+end
+
+-- Shows something that happened outside the menu.
+function menu.notify(text)
+    log(text)
+    state.notice = text
+    menu.open()
+end
+
 -- Call before hosting, joining or leaving. `target` is the address when joining.
 function menu.travelling(target)
+    publish(nil)
     state.at_start, state.in_lobby = false, false
     state.joining = target
     state.travelling = true
@@ -272,13 +291,17 @@ function menu.travelling(target)
 end
 
 -- Call after `travelling` when hosting, to check that others can really join.
-function menu.hosting() state.hosting = true end
+function menu.hosting(map, with_steam) state.hosting = { map = map, steam = with_steam } end
 
 local function check_hosting()
-    if not state.hosting then return end
+    local hosting = state.hosting
+    if not hosting then return end
     state.hosting = nil
     local driver = UEHelpers.GetWorld().NetDriver
-    if is_valid(driver) then return log("others can join this game") end
+    if is_valid(driver) then
+        if hosting.steam then publish(presence.encode(session, hosting.map)) end
+        return log("others can join this game")
+    end
     state.notice = "The game started, but nobody can join it. Try to host again."
     log(state.notice)
 end
@@ -306,8 +329,10 @@ local function arrive(attempts)
     local first = ready ~= nil
     if ready then guarded("setting up", ready) end
     ready = nil
-    guarded("turning off analytics", net.stop_analytics)
     state.at_start, state.in_lobby = map_is(START_MAP), map_is(LOBBY_MAP)
+    guarded("listening for invites", steam.listen)
+    -- The game's own buttons can end a hosted game too.
+    if state.at_start or state.in_lobby then publish(nil) end
     if not state.at_start then return guarded("checking the hosted game", check_hosting) end
     state.travelling = nil
     -- The game comes back here when joining fails or the host is gone.
@@ -333,6 +358,9 @@ function menu.start(current_session, on_ready)
     end
     keys.start()
     LoopInGameThreadWithDelay(500, watch)
+    LoopInGameThreadWithDelay(1000, function() guarded("watching the music", music.update) end)
+    -- The game can clear what it shows to friends.
+    LoopInGameThreadWithDelay(REFRESH, function() publish(state.published) end)
     RegisterInitGameStatePostHook(function()
         ExecuteInGameThreadWithDelay(500, function() arrive(40) end)
     end)

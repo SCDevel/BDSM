@@ -2,7 +2,9 @@
 
 ## Put new changes below this line (for next release).
 
-- Should fix a crash while the game closes. BDSM now stops the game's analytics library early, which was still writing events that BDSM blocks.
+- Host for Steam friends: choose the connection STEAM on the PLAY page. No port has to be forwarded. DIRECT still hosts by address.
+- New FRIENDS page: see which friends are hosting, join them, or invite friends to your game. You both need BDSM, the same game version and the same required mods.
+- Should fix a crash while the game closes, when the lobby's music player tried to load its next song.
 - Looking for updates is now off until you choose stable or beta in the menu, under ABOUT.
 - Mods and on/off options have a box to tick. It is green while the mod is running, so a mod that you untick stays green until the next start.
 - The BDSM page in the tablet is a little darker and starts slightly lower.
