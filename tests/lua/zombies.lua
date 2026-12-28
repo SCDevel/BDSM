@@ -241,13 +241,24 @@ red:open()
 red.SpawnedItems[1].CharacterOwner = pawn
 step()
 same(red.bIsOpen, true)
-state.PlayerArray[2] = nil
+state.PlayerArray[3] = own_state -- somebody joins later
+step()
+same(red.bIsOpen, false)
+state.PlayerArray[2], state.PlayerArray[3] = nil, nil
+red:open()
+step()
+red.bIsOpen, red.locked = false, false -- the game's timer ran out
+step()
+same(red.bIsOpen and red.locked, true)
 
 options.red_boxes = false
 changed("red_boxes")
 same(red.bIsOpen, false)
 red:open()
 same(#red.SpawnedItems, 2)
+changed("red_first")
+step()
+same(red.bIsOpen, true)
 round(8)
 same(red.bIsOpen, true) -- like a normal box now: rounds 4, 7, 10
 round(10)
@@ -330,6 +341,17 @@ zombie.CharacterSet.Health.CurrentValue = 5.0
 shoot("incendiary", zombie)
 step()
 same(abilities.kills, 1)
+zombie.CharacterSet.Health.CurrentValue = 0.0
+step()
+same(zombie.light.alive, false)
+zombie = new_zombie()
+zombie.CharacterSet.Health.CurrentValue = 5.0
+function zombie.AbilitySystemComponent:BP_ApplyGameplayEffectToTarget() self.killed = true end
+shoot("incendiary", zombie)
+abilities.alive = false -- the shooter leaves
+step()
+same(zombie.AbilitySystemComponent.killed, true)
+abilities.alive = true
 
 zombie = new_zombie()
 shoot("cryogenic", zombie)
@@ -419,14 +441,24 @@ step() -- again in every round
 same(#messages, 3)
 state.PlayerArray[2] = nil
 
+-- Leaves the match for a moment, then plays another one.
+local function next_match(host)
+    state.alive, in_match = false, false
+    step()
+    hosting, state.alive, in_match = host, true, true
+end
+
 -- The same mod as a guest, with other settings: those of the host count.
 local function receive(message) hooks[MESSAGE][1](param({}), param(message.text), param(message.kind)) end
-hosting = false
+next_match(false)
 options.cold_speed, options.limit_ammo, options.red_first = 90.0, true, 1.0
 tags = 1
 step()
-same(tags, 0)
+same(tags, 1) -- not known yet what the host wants
 receive({ text = "cold_speed=10.0", kind = "Event" }) -- not from this mod
+receive({ text = "limit_ammo=true", kind = "BDSM.zombies" })
+step()
+same(tags, 0)
 receive(messages[3])
 step()
 same(tags, 1) -- endless, as the host wants it
@@ -443,7 +475,15 @@ shoot("incendiary", zombie)
 steps(3)
 same(zombie.CharacterSet.Health.CurrentValue, 100.0)
 same(zombie.light.alive, true)
-hosting = true
+
+-- Hosting again: what the last host wanted is forgotten at once.
+next_match(true)
+zombie = new_zombie()
+step()
+see(gun_with("cryogenic"), zombie)
+same(zombie.CustomTimeDilation, 0.9)
+step()
+same(tags, 0)
 
 -- Leaving a match while holding such a gun must not keep the changed numbers.
 equip(gun_with("piercing"))

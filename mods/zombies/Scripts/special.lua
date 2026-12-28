@@ -164,13 +164,22 @@ local function burn(state)
     if left > 0 then
         health.BaseValue, health.CurrentValue = left, left
         tools.changed(zombie.CharacterSet, HEALTH, "Health")
-    elseif valid(state.shooter) then
-        -- Through the game, so that the shooter gets the kill.
-        state.shooter:BP_ApplyGameplayEffectToTarget(StaticFindObject(KILL), zombie.AbilitySystemComponent, 1.0, {})
+    else
+        -- Through the game, so that the shooter gets the kill, if still there.
+        local killer = valid(state.shooter) and state.shooter or zombie.AbilitySystemComponent
+        killer:BP_ApplyGameplayEffectToTarget(StaticFindObject(KILL), zombie.AbilitySystemComponent, 1.0, {})
     end
 end
 
+local function is_over(state) return not (state.burn_steps or state.cold_steps or state.marked_steps or state.light) end
+
 local function step_zombie(state)
+    if is_dead(state.zombie) then
+        put_out(state)
+        end_cold(state)
+        state.burn_steps, state.marked_steps = nil, nil
+        return
+    end
     if state.burn_steps then burn(state) end
     if state.cold_steps then
         state.cold_steps = state.cold_steps - 1
@@ -217,13 +226,8 @@ function special.step(gun, options)
     for name, state in pairs(affected) do
         if not valid(state.zombie) then
             affected[name] = nil
-        elseif is_dead(state.zombie) then
-            put_out(state)
-            end_cold(state)
+        elseif not tools.try("a zombie", step_zombie, state) or is_over(state) then
             affected[name] = nil
-        else
-            step_zombie(state)
-            if not (state.burn_steps or state.cold_steps or state.marked_steps or state.light) then affected[name] = nil end
         end
     end
 end

@@ -17,7 +17,7 @@ local guest, hosts = false, {} -- whether someone else hosts, and their settings
 local own = require("BDSM").options("zombies", function(key)
     if key == "box_refill" then apply_style() end
     if key == "limit_ammo" then apply_limit() end
-    if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red() end
+    if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red(key) end
 end)
 -- The settings that count: the host's, if they have arrived.
 local options = setmetatable({}, { __index = function(_, key)
@@ -48,6 +48,7 @@ local function match()
         if not valid(StaticFindObject(MATCH)) then return end
         game = FindFirstOf("GT_zombie_C")
         if not valid(game) or not in_level(game) then game = nil end
+        guest = game ~= nil and not game:HasAuthority()
     end
     return game
 end
@@ -73,14 +74,18 @@ local function ability_library()
     return StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
 end
 
+-- What a player holds; the mod may not have seen yet how they took it in hand.
+local function gun_name(player) return valid(in_hand[player]) and in_hand[player]:GetFullName() or "unknown" end
+
 local function make_finite(pawn)
-    if not options.limit_ammo then return end
+    -- A guest waits until the host has told whether ammo is limited.
+    if not options.limit_ammo or guest and not next(hosts) then return end
     local abilities = ability_library():GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     if abilities:GetGameplayTagCount({ TagName = FName(ENDLESS) }) > 0 then
         ability_library():RemoveLooseGameplayTags(pawn, endless_tags(), false)
         local name = abilities:GetFullName()
-        taken_from[name] = valid(in_hand[name]) and in_hand[name]:GetFullName() or nil
+        taken_from[name] = gun_name(name)
     end
 end
 
@@ -90,7 +95,7 @@ local function make_endless(pawn)
     local abilities = ability_library():GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     local name = abilities:GetFullName()
-    if taken_from[name] and valid(in_hand[name]) and in_hand[name]:GetFullName() == taken_from[name] then
+    if taken_from[name] == gun_name(name) then
         ability_library():AddLooseGameplayTags(pawn, endless_tags(), false)
     end
     taken_from[name] = nil
@@ -300,11 +305,16 @@ function apply_style()
     end)
 end
 
-function apply_red()
+-- After a change in the menu, and when a match begins (without `key`).
+function apply_red(key)
     try("red boxes", function()
         if not hosting() then return end
         set_timers()
-        red.update(options, game.WaveManagerComponent.CurrentWave, false, in_use)
+        if options.red_boxes then
+            red.update(options, game.WaveManagerComponent.CurrentWave, false, in_use)
+        elseif key == "red_boxes" then
+            red.switched_off(in_use)
+        end
         say("red boxes: %s, from round %d, every %d rounds", options.red_boxes and "on" or "off",
             math.floor(options.red_first), math.floor(options.red_every))
     end)
@@ -374,6 +384,8 @@ end
 
 local wave
 local function left_match()
+    -- Only once, as the next host's settings can arrive while the map still loads.
+    if wave or guest then guest, hosts = false, {} end
     wave, supplied, armed, had_timer = nil, {}, {}, nil
     in_hand, taken_from, reloading = {}, {}, {}
     crates.left_match()
@@ -384,7 +396,6 @@ end
 
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then return left_match() end
-    guest = not game:HasAuthority()
     try("hooks", hook_loaded)
     if options.limit_ammo then try("players", each_player, make_finite) end
     local gun
