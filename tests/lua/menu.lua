@@ -10,7 +10,10 @@ getmetatable("").__index.ToString = function(text) return text end
 local log = {}
 function print(text) log[#log + 1] = text end
 local loops, later, hooks, map_loaded = {}, {}, {}, nil
-function LoopInGameThreadWithDelay(_, run) loops[#loops + 1] = run end
+local minute
+function LoopInGameThreadWithDelay(delay, run)
+    if delay == 60000 then minute = run else loops[#loops + 1] = run end
+end
 local slow = {} -- what waits much longer than a map takes to load
 function ExecuteInGameThreadWithDelay(delay, run)
     local list = delay >= 10000 and slow or later
@@ -54,6 +57,11 @@ package.loaded.steam = { publish = function(text, mods) sent[#sent + 1] = text .
 package.loaded.net = { lobby = function() visited[#visited + 1] = "lobby" end }
 package.loaded.keys = { assign = function() return true end, start = function() end }
 package.loaded.music = { update = function() end }
+local asked, answer = 0, nil
+package.loaded.launcher = { send = function(request, done)
+    same(request.action, "check-update")
+    asked, answer = asked + 1, done
+end }
 local shown
 package.loaded.view = { toast = function(text)
     shown = text
@@ -90,7 +98,7 @@ local function to_lobby()
     arrive("/Lobby/Lobby.", none)
 end
 
-local session = { menu_key = "F7", protocol = 1, running_port = 7777, build = "1", mods = {
+local session = { menu_key = "F7", updates = "off", protocol = 1, running_port = 7777, build = "1", mods = {
     { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true } } }
 menu.start(session, function() end)
 to_lobby()
@@ -203,6 +211,43 @@ for _, run in ipairs(slow) do run() end -- also the one from the match that did 
 shows("The match did not start.")
 same(menu.in_party(), true)
 same(#sent, before)
+wait_until_gone()
+
+-- Looks for updates every minute, but only in the lobby and when turned on.
+to_lobby()
+minute()
+same(asked, 0)
+session.updates = "beta"
+minute()
+minute() -- still waiting for the first answer
+same(asked, 1)
+answer(true, "")
+second()
+same(shown, nil)
+minute()
+answer(false, "BDSM.exe did not answer")
+second()
+same(shown, nil)
+minute()
+answer(true, "9.4.0-beta.99")
+shows("BDSM 9.4.0-beta.99 is available.")
+wait_until_gone()
+minute()
+answer(true, "9.4.0-beta.99") -- told already
+second()
+same(shown, nil)
+minute()
+menu.travelling()
+answer(true, "9.4.0-beta.100") -- too late, a match is starting
+arrive("/TDM_Airsoft.", none)
+second()
+same(shown, nil)
+minute()
+same(asked, 5)
+arrive(LOBBY, none)
+minute()
+answer(true, "9.4.0-beta.99") -- told again after a match
+shows("BDSM 9.4.0-beta.99 is available.")
 wait_until_gone()
 
 for _, line in ipairs(log) do

@@ -411,7 +411,7 @@ local function about_page(session)
         { label = "Made for Bodycam", value = session.game },
         { label = "Your game build", value = session.build },
         { label = "Updates", value = session.updates:upper(), less = channel(-1), more = channel(1) },
-        { text = "Looked for at every start, and only installed after asking you.", dim = true },
+        { text = "Looked for at every start and every minute in the lobby. Only installed at the start, after asking you.", dim = true },
         { heading = "Folders" },
         { label = "Bodycam", button = "OPEN", press = ask({ action = "open-folder", folder = "game" }) },
         { label = "BDSM", button = "OPEN", press = ask({ action = "open-folder", folder = "bdsm" }) },

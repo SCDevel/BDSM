@@ -1,6 +1,6 @@
--- What special ammo does. The host decides about damage. Lights and slowed
--- zombies are set on every player's computer, from the hits that the game sends
--- to everyone with each shot.
+-- What special ammo does to zombies and, in other modes, to enemy players. The
+-- host decides about damage. Lights, flames and slowing are set on every player's
+-- computer, from the hits that the game sends to everyone with each shot.
 local tools, kinds = require("tools"), require("kinds")
 local valid = tools.valid
 
@@ -60,17 +60,21 @@ end
 -- Time is counted in steps of half a second.
 local function steps_of(seconds) return math.max(1, math.floor(seconds * 2 + 0.5)) end
 
--- Zombies that burn, are slowed or lit, by name.
+-- Who burns, is slowed or lit, by name.
 local affected = {}
 
-local function state_of(zombie)
-    local name = zombie:GetFullName()
-    affected[name] = affected[name] or { zombie = zombie }
+local function state_of(target)
+    local name = target:GetFullName()
+    affected[name] = affected[name] or { target = target }
     return affected[name]
 end
 
 local function put_out(state)
-    if state.light and valid(state.light) then state.light:K2_DestroyComponent(state.zombie) end
+    for _, flame in ipairs(state.flames or {}) do
+        if valid(flame) then flame:K2_DestroyComponent(state.target) end
+    end
+    state.flames = nil
+    if state.light and valid(state.light) then state.light:K2_DestroyComponent(state.target) end
     state.light, state.look = nil, nil
 end
 
@@ -85,90 +89,140 @@ local function light_up(state, id, seconds)
         Translation = { X = 70, Y = 0, Z = 90 },
         Scale3D = { X = 1, Y = 1, Z = 1 },
     }
-    local light = state.zombie:AddComponentByClass(StaticFindObject("/Script/Engine.PointLightComponent"), false, place, true)
+    local light = state.target:AddComponentByClass(StaticFindObject("/Script/Engine.PointLightComponent"), false, place, true)
     light:SetMobility(2) -- movable
     light:SetCastShadows(false)
     light:SetIntensity(look.intensity)
     light:SetAttenuationRadius(look.radius)
     light:SetLightColor(look.colour, true)
-    state.zombie:FinishAddComponent(light, false, place)
+    state.target:FinishAddComponent(light, false, place)
     state.light, state.look = light, look
 end
 
--- Frost: the game's own burst of ice, where a bullet hits, and again and again
--- from the body while the zombie is slowed.
-local ICE = "/Game/BallisticsVFX/Particles/Impacts/DynamicImpacts/Ice/Ice_impact_2_Dyn.Ice_impact_2_Dyn"
+-- The game's own bursts of ice and of glowing drops, where a bullet hits. Ice
+-- also comes from the body again and again while it is slowed.
+local IMPACTS = "/Game/BallisticsVFX/Particles/Impacts/DynamicImpacts/"
+local ICE = IMPACTS .. "Ice/Ice_impact_2_Dyn.Ice_impact_2_Dyn"
+local GLOW = IMPACTS .. "Lava/Lava_impact_Dyn.Lava_impact_Dyn"
 local CHEST = 40 -- above the hips, in centimetres
+-- A candle's flame, much larger. Heights are from the middle of the body.
+local FLAME = "/Game/Cemetery/Effects/Fire_01/ps_Fire_01_02_Candle_noLight.ps_Fire_01_02_Candle_noLight"
+local FLAMES = { { X = 15, Y = 10, Z = -20 }, { X = 10, Y = -12, Z = 20 }, { X = 5, Y = 0, Z = 55 } }
+local FLAME_SIZE = 10
 local NO_TURN = { Pitch = 0, Yaw = 0, Roll = 0 }
 local function same_size(size) return { X = size, Y = size, Z = size } end
 
 -- Not for use inside a hook, because this can load the effect: see main.lua.
-local function show_ice(zombie, place, size)
-    local effect = StaticFindObject(ICE)
-    if not valid(effect) then effect = LoadAsset(ICE) end
-    if not valid(effect) then error("the game has no ice effect") end
-    StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnEmitterAtLocation(
-        zombie, effect, place, NO_TURN, same_size(size), true, 0, true)
+local function effect_at(path)
+    local effect = StaticFindObject(path)
+    if not valid(effect) then effect = LoadAsset(path) end
+    if not valid(effect) or not effect:IsA(StaticFindObject("/Script/Engine.ParticleSystem")) then
+        error("the game has no effect " .. path)
+    end
+    return effect
 end
 
-local function burst(state, hit)
+local function statics() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end
+
+local function show_burst(target, path, place, size)
+    statics():SpawnEmitterAtLocation(target, effect_at(path), place, NO_TURN, same_size(size), true, 0, true)
+end
+
+-- Flames that stay on the body until `put_out`.
+local function set_alight(state)
+    if state.flames or state.target:IsLocallyControlled() then return end -- it would block one's own view
+    state.flames = {}
+    ExecuteInGameThreadWithDelay(1, function()
+        tools.try("flames", function()
+            -- Put out already, or by other ammo.
+            if not state.flames or state.look ~= LIGHTS.incendiary or not valid(state.target) then return end
+            local effect = effect_at(FLAME)
+            for _, place in ipairs(FLAMES) do
+                state.flames[#state.flames + 1] = statics():SpawnEmitterAttached(effect, state.target.CapsuleComponent,
+                    FName("None"), place, NO_TURN, same_size(FLAME_SIZE), 0, true, 0, true)
+            end
+        end)
+    end)
+end
+
+local function burst(state, hit, path, size)
     if state.bursting then return end -- one per shot, also for shotguns
     local point = hit.ImpactPoint
     local place = { X = point.X, Y = point.Y, Z = point.Z }
     state.bursting = true
     ExecuteInGameThreadWithDelay(1, function()
         state.bursting = nil
-        tools.try("frost where a bullet hits", function()
-            if valid(state.zombie) then show_ice(state.zombie, place, 1.5) end
+        tools.try("an effect where a bullet hits", function()
+            if valid(state.target) then show_burst(state.target, path, place, size) end
         end)
     end)
 end
 
 local function breathe_frost(state)
-    local hips = state.zombie.Mesh:GetSocketLocation(FName("Pelvis"))
-    show_ice(state.zombie, { X = hips.X, Y = hips.Y, Z = hips.Z + CHEST }, 1)
+    local hips = state.target.Mesh:GetSocketLocation(FName("Pelvis"))
+    show_burst(state.target, ICE, { X = hips.X, Y = hips.Y, Z = hips.Z + CHEST }, 1)
 end
 
 local function end_cold(state)
     state.cold_steps = nil
-    state.zombie.CustomTimeDilation = 1.0
+    state.target.CustomTimeDilation = 1.0
 end
 
-local function is_dead(zombie) return zombie.WW_SurvivorStatus:IsDeadOrDying() end
+local function is_dead(target) return target.WW_SurvivorStatus:IsDeadOrDying() end
 
--- The living zombie that was hit, or nil.
-local function zombie_of(hit)
+-- Whether special ammo of `shooter` affects this player. Set by main.lua.
+function special.is_enemy() return false end
+
+-- The living zombie or enemy that was hit, or nil.
+local function target_of(hit, shooter)
     local part = hit.Component:Get()
-    local zombie = valid(part) and part:GetOwner()
-    if valid(zombie) and zombie:IsA(StaticFindObject(ZOMBIE)) and not is_dead(zombie) then return zombie end
+    local target = valid(part) and part:GetOwner()
+    if not valid(target) then return end
+    if not tools.is_a(target, ZOMBIE) and not (tools.is_a(target, tools.PLAYER) and special.is_enemy(shooter, target)) then
+        return
+    end
+    if not is_dead(target) then return target end
 end
 
 -- What everyone sees. A hit that is reported twice only starts the time again.
 local shown = {
-    incendiary = function(state, options) light_up(state, "incendiary", options.burn_time) end,
+    incendiary = function(state, options, hit)
+        burst(state, hit, GLOW, 0.6)
+        light_up(state, "incendiary", options.burn_time)
+        set_alight(state)
+    end,
     tracer = function(state, options)
         light_up(state, "tracer", options.tracer_time)
         state.marked_steps = state.light_steps
     end,
     cryogenic = function(state, options, hit)
-        burst(state, hit)
+        burst(state, hit, ICE, 1.5)
         light_up(state, "cryogenic", options.cold_time)
         state.cold_steps = state.light_steps
         -- Also slowed for guests, or the zombie would jump back and forth there.
-        state.zombie.CustomTimeDilation = options.cold_speed / 100
+        state.target.CustomTimeDilation = options.cold_speed / 100
     end,
 }
+
+-- Once per match and kind in the log, to see that hits arrive here.
+local seen = {}
+local function show(id, target, options, hit)
+    if not seen[id] then
+        seen[id] = true
+        tools.say("first hit with %s ammo", id)
+    end
+    shown[id](state_of(target), options, hit)
+end
 
 -- After a shot, on every player's computer.
 local function shot(gun, data, options)
     local kind = special.of(gun)
-    local show = kind and shown[kind.id]
-    if not show then return end
+    if not kind or not shown[kind.id] then return end
     local hits = data[HITS]
     for index = 1, #hits do
         local hit = hits[index][HIT]
-        local zombie = zombie_of(hit)
-        if zombie then show(state_of(zombie), options, hit) end
+        local target = target_of(hit, gun.CharacterOwner)
+        if target then show(kind.id, target, options, hit) end
     end
 end
 
@@ -179,12 +233,12 @@ local function struck(ability, hit, damage, options)
     if repeating or not valid(ability.WEP) then return end
     local kind = special.of(ability.WEP)
     if not kind and not next(affected) then return end
-    local zombie = zombie_of(hit)
-    if not zombie then return end
+    local target = target_of(hit, ability:GetAvatarActorFromActorInfo())
+    if not target then return end
     local id = kind and kind.id
-    local known = affected[zombie:GetFullName()]
+    local known = affected[target:GetFullName()]
 
-    if zombie:HasAuthority() then
+    if target:HasAuthority() then
         local extra = id == "hollow" and options.hollow_damage or 0
         if known and known.marked_steps then extra = extra + options.tracer_damage end
         if extra > 0 then
@@ -193,37 +247,38 @@ local function struck(ability, hit, damage, options)
             local ok, problem = pcall(function() ability:ProcessHitEvent(hit, damage * extra / 100) end)
             repeating = false
             if not ok then error(problem) end
-            if is_dead(zombie) then return end
+            if is_dead(target) then return end
         end
         if id == "incendiary" then
-            local state = state_of(zombie)
+            local state = state_of(target)
             state.burn_steps = steps_of(options.burn_time)
             state.burn_share = options.burn_damage / 100 / state.burn_steps
             state.shooter = ability:GetAbilitySystemComponentFromActorInfo()
         end
     end
-    if shown[id] then shown[id](state_of(zombie), options, hit) end
+    if shown[id] then show(id, target, options, hit) end
 end
 
 local function burn(state)
     state.burn_steps = state.burn_steps > 1 and state.burn_steps - 1 or nil
-    local zombie = state.zombie
-    local health, loss = zombie.CharacterSet.Health, zombie.WW_SurvivorStatus:GetMaxHealth() * state.burn_share
+    local target = state.target
+    if tools.is_immune(target) then return end
+    local health, loss = target.CharacterSet.Health, target.WW_SurvivorStatus:GetMaxHealth() * state.burn_share
     local left = health.CurrentValue - loss
     if left > 0 then
         health.BaseValue, health.CurrentValue = left, left
-        tools.changed(zombie.CharacterSet, HEALTH, "Health")
+        tools.changed(target.CharacterSet, HEALTH, "Health")
     else
         -- Through the game, so that the shooter gets the kill, if still there.
-        local killer = valid(state.shooter) and state.shooter or zombie.AbilitySystemComponent
-        killer:BP_ApplyGameplayEffectToTarget(StaticFindObject(KILL), zombie.AbilitySystemComponent, 1.0, {})
+        local killer = valid(state.shooter) and state.shooter or target.AbilitySystemComponent
+        killer:BP_ApplyGameplayEffectToTarget(StaticFindObject(KILL), target.AbilitySystemComponent, 1.0, {})
     end
 end
 
 local function is_over(state) return not (state.burn_steps or state.cold_steps or state.marked_steps or state.light) end
 
-local function step_zombie(state)
-    if is_dead(state.zombie) then
+local function step_target(state)
+    if is_dead(state.target) then
         put_out(state)
         end_cold(state)
         state.burn_steps, state.marked_steps = nil, nil
@@ -235,7 +290,7 @@ local function step_zombie(state)
         if state.cold_steps <= 0 then
             end_cold(state)
         elseif state.cold_steps % 2 == 0 then
-            tools.try("frost on a zombie", breathe_frost, state)
+            tools.try("frost on a body", breathe_frost, state)
         end
     end
     if state.marked_steps then
@@ -277,16 +332,16 @@ function special.step(gun, options)
     set_piercing(kind and kind.id == "piercing" and options.piercing_walls / 100 or nil)
 
     for name, state in pairs(affected) do
-        if not valid(state.zombie) then
+        if not valid(state.target) then
             affected[name] = nil
-        elseif not tools.try("a zombie", step_zombie, state) or is_over(state) then
+        elseif not tools.try("a target", step_target, state) or is_over(state) then
             affected[name] = nil
         end
     end
 end
 
 function special.left_match()
-    affected = {}
+    affected, seen = {}, {}
     set_piercing(nil)
 end
 

@@ -6,6 +6,7 @@
 local BDSM = require("BDSM")
 local UEHelpers = require("UEHelpers")
 local keys = require("keys")
+local launcher = require("launcher")
 local messages = require("messages")
 local music = require("music")
 local net = require("net")
@@ -43,6 +44,9 @@ local tabs_added = 0
 local REFRESH = 10000 -- milliseconds
 -- How long the host waits for the match when starting it for a party.
 local PATIENCE = 30000 -- milliseconds
+local UPDATE_CHECK = 60000 -- milliseconds
+-- BDSM.exe can wait up to 8 seconds for each part of a download.
+local UPDATE_ATTEMPTS = 400
 
 local function log(text) print("[BDSM] menu: " .. text .. "\n") end
 
@@ -418,6 +422,20 @@ local function show_messages()
     if not state.at_start and is_valid(UEHelpers.GetPlayerController()) then messages.step(font_source) end
 end
 
+-- Looks for a newer version, but never disturbs a match. Tells about each version
+-- once per stay in the lobby. BDSM.exe installs it at the next start.
+local function look_for_update()
+    if not state.in_lobby or state.looking or session.updates == "off" then return end
+    state.looking = true
+    launcher.send({ action = "check-update" }, function(ok, version)
+        state.looking = false
+        if not ok or version == "" or version == state.told_version then return end
+        if not state.in_lobby or session.updates == "off" then return end
+        state.told_version = version
+        messages.add("BDSM " .. version .. " is available. Close the game and start BDSM again to update.")
+    end, UPDATE_ATTEMPTS)
+end
+
 function menu.go_to_lobby()
     menu.travelling()
     net.lobby()
@@ -442,6 +460,7 @@ local function arrive(attempts)
     if ready then guarded("setting up", ready) end
     ready = nil
     state.at_start, state.in_lobby = map_is(START_MAP), map_is(LOBBY_MAP)
+    state.told_version = nil
     guarded("listening for invites", steam.listen)
     if not state.at_start then
         return guarded("checking the hosted game", function()
@@ -482,6 +501,7 @@ function menu.start(current_session, on_ready)
     LoopInGameThreadWithDelay(1000, function() guarded("watching the music", music.update) end)
     LoopInGameThreadWithDelay(1000, repeated("watching the players", watch_players))
     LoopInGameThreadWithDelay(500, repeated("showing messages", show_messages))
+    LoopInGameThreadWithDelay(UPDATE_CHECK, repeated("looking for updates", look_for_update))
     -- The game can clear what it shows to friends.
     LoopInGameThreadWithDelay(REFRESH, function() publish(state.published) end)
     RegisterInitGameStatePostHook(function()

@@ -25,6 +25,7 @@ use std::ffi::OsString;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitCode, ExitStatus};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -383,6 +384,10 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             format!("port {} is used from the next start", port.get()),
         ),
         Request::SetUpdates { channel } => (Change::Updates(channel), "saved".to_owned()),
+        Request::CheckUpdate => {
+            let channel = Config::load(config)?.updates;
+            return Ok(Answer::Later(Box::new(move || newer_version(channel))));
+        }
         Request::CheckPort => {
             let port = Config::load(config)?.host_port;
             return Ok(Answer::Later(Box::new(move || {
@@ -408,6 +413,28 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
     };
     config::save(config, &change)?;
     Ok(Answer::Now(message))
+}
+
+/// Returns the number of a newer version, or nothing. The menu asks every minute,
+/// so a problem is only logged when it's a new one.
+fn newer_version(channel: Channel) -> Result<String> {
+    static LAST_PROBLEM: Mutex<String> = Mutex::new(String::new());
+
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).context("BDSM has no valid version")?;
+    let (found, problem) = match update::peek(&web::get, &current, channel) {
+        Ok(found) => (found, String::new()),
+        Err(error) => (None, format!("{:#}", anyhow::Error::new(error))),
+    };
+    let mut last = LAST_PROBLEM.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last != problem {
+        if problem.is_empty() {
+            tracing::info!("looking for updates works again");
+        } else {
+            tracing::warn!("could not look for updates: {problem}");
+        }
+        *last = problem;
+    }
+    Ok(found.map_or_else(String::new, |version| version.to_string()))
 }
 
 /// Saves the logs and settings as `logs.zip`. Crash dumps are left out, because

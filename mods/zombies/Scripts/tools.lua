@@ -14,9 +14,18 @@ function tools.try(what, run, ...)
     return ok
 end
 
-function tools.valid(object) return object and object:IsValid() or false end
+local function valid(object) return object and object:IsValid() or false end
+tools.valid = valid
 
 function tools.in_level(object) return object:GetFullName():find("PersistentLevel", 1, true) ~= nil end
+
+tools.PLAYER = "/BodycamAnimationFramework/Blueprints/Bodycam_Player.Bodycam_Player_C"
+
+-- Whether the object is of this class, which the game may not have loaded.
+function tools.is_a(object, path)
+    local class = StaticFindObject(path)
+    return valid(class) and object:IsA(class)
+end
 
 -- Tells the game that a value it sends to the other players has changed; without
 -- this it may not notice. `place`: the value's place among those the game sends.
@@ -32,13 +41,20 @@ end
 -- spare object.
 local holders = {}
 function tools.tag_list(name)
-    if not tools.valid(holders[name]) then
+    if not valid(holders[name]) then
         local holder = StaticConstructObject(StaticFindObject("/Script/GameplayAbilities.GameplayEffect"),
             FindFirstOf("GameInstance"))
         holder.InheritableOwnedTagsContainer.CombinedTags.GameplayTags[1].TagName = FName(name)
         holders[name] = holder
     end
     return holders[name].InheritableOwnedTagsContainer.CombinedTags
+end
+
+-- The tag that makes the game ignore damage. Effects that kill at once ignore it.
+tools.IMMUNE = "Gameplay.DamageImmunity"
+function tools.is_immune(character)
+    local abilities = tools.ability_library():GetAbilitySystemComponent(character)
+    return valid(abilities) and abilities:GetGameplayTagCount({ TagName = FName(tools.IMMUNE) }) > 0
 end
 
 return tools

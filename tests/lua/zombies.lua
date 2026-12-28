@@ -50,7 +50,8 @@ local function object(class, members)
     function me:GetFullName() return class .. " Map:PersistentLevel." .. name end
     function me:GetAddress() return address end
     function me:HasAuthority() return hosting end
-    function me:IsA() return true end
+    -- Only objects with a `kind` care about the class.
+    function me:IsA(wanted) return not me.kind or wanted:GetFullName():find(me.kind, 1, true) ~= nil end
     function me:GetClass() return { GetFName = function() return class end } end
     function me:FlushNetDormancy() end
     function me:K2_DestroyActor() self.alive = false end
@@ -76,14 +77,25 @@ local MESSAGE = "/Script/Engine.PlayerController:ClientMessage"
 local BULLETS = "FXMaterialDataTable_GenericBullets$"
 local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
 
-local tags, immune, ice = 1, 0, {}
-local statics = object("Statics", { SpawnEmitterAtLocation = function(_, _, _, place) ice[#ice + 1] = place end })
+local tags, immune, ice, glow, flames, elsewhere = 1, 0, {}, {}, {}, nil
+local statics = object("Statics", {
+    SpawnEmitterAtLocation = function(_, _, effect, place)
+        local list = effect:GetFullName():find("Ice_impact") and ice or glow
+        list[#list + 1] = place
+    end,
+    GetGameState = function() return elsewhere end,
+})
+function statics:SpawnEmitterAttached()
+    flames[#flames + 1] = object("Flame", { K2_DestroyComponent = function(flame) flame.alive = false end })
+    return flames[#flames]
+end
+local same_team = false
 function LoadAsset() error("the effect is there already") end
 local ammo = object("WeaponAttributeSet", { CurrentAmmo = { CurrentValue = 17.0 }, AmmoCapacity = { CurrentValue = 17.0 } })
 local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function(_, tag)
     return tag.TagName == "Gameplay.DamageImmunity" and immune or tags
 end })
-local pawn = object("Pawn", { IsLocallyControlled = function() return true end })
+local pawn = object("Pawn", { kind = "Bodycam_Player_C", IsLocallyControlled = function() return true end })
 function pawn:GetWep(found) found.WEP = self.gun end
 function pawn:K2_GetActorLocation() return { X = 0.0, Y = 0.0, Z = 90.0 } end
 local own_player = object("Controller", { IsLocalController = function() return true end })
@@ -111,6 +123,9 @@ function StaticFindObject(path)
     if path:find("NetPushModelHelpers") then return push end
     if path:find(BULLETS) then return bullets end
     if path:find("Default__GameplayStatics", 1, true) then return statics end
+    if path:find("GameModeLibrary", 1, true) then
+        return object(path, { AreOnSameTeam = function() return same_team end })
+    end
     return object(path)
 end
 function StaticConstructObject()
@@ -323,6 +338,7 @@ same(red.bIsOpen, true)
 
 local function new_zombie()
     local zombie = object("Zombie", {
+        kind = "Zombie.Zombie_C", IsLocallyControlled = function() return false end,
         CharacterSet = { Health = { CurrentValue = 100.0, BaseValue = 100.0 } }, CustomTimeDilation = 1.0,
         AbilitySystemComponent = {},
         Mesh = { GetSocketLocation = function() return { X = 1.0, Y = 2.0, Z = 90.0 } end },
@@ -345,7 +361,7 @@ function abilities:BP_ApplyGameplayEffectToTarget() self.kills = (self.kills or 
 
 local kinds = { "hollow", "piercing", "incendiary", "tracer", "cryogenic" }
 local function gun_with(id)
-    local new = new_gun({ 17, 17 })
+    local new = new_gun({ 17, 17 }, pawn)
     for place, name in ipairs(kinds) do
         if name == id then for index = 1, place do new.ItemTags.GameplayTags[index].TagName = "SetByCaller.DamageMultiplier" end end
     end
@@ -363,6 +379,7 @@ end
 local function shoot(id, zombie)
     local damage = 0
     local fire = { WEP = gun_with(id), IsValid = function() return true end }
+    function fire:GetAvatarActorFromActorInfo() return pawn end
     fire.GetAbilitySystemComponentFromActorInfo = ability.GetAbilitySystemComponentFromActorInfo
     function fire:ProcessHitEvent(again, amount)
         damage = damage + amount
@@ -381,9 +398,21 @@ same(shoot("incendiary", zombie), 1.0)
 steps(4)
 same(zombie.CharacterSet.Health.CurrentValue, 80.0)
 same(zombie.light.alive, true)
+same(#glow, 0) -- not inside the hook
+run_later()
+same(#glow, 1)
+same(#flames, 3)
+shoot("incendiary", zombie)
+run_later()
+same(#flames, 3) -- the same ones burn on
 steps(20)
-same(zombie.CharacterSet.Health.CurrentValue, 50.0)
+same(zombie.CharacterSet.Health.CurrentValue, 30.0)
 same(zombie.light.alive, false)
+for _, flame in ipairs(flames) do same(flame.alive, false) end
+shoot("incendiary", new_zombie())
+steps(20)
+run_later() -- the fire is out before the flames could come
+same(#flames, 3)
 same(abilities.kills, nil)
 zombie.CharacterSet.Health.CurrentValue = 5.0
 shoot("incendiary", zombie)
@@ -581,9 +610,24 @@ same(pawn.CharacterSet.Health.CurrentValue, 100.0)
 pawn.CharacterSet.Health.CurrentValue = 0.0 -- nobody comes back from the dead
 step()
 same(pawn.CharacterSet.Health.CurrentValue, 0.0)
+zombie = new_zombie()
+local reactions = { [2] = 1, [3] = 2 }
+zombie.GrabBox = object("Box", {
+    GetCollisionResponseToChannel = function(_, channel) return reactions[channel] or 0 end,
+    SetCollisionResponseToChannel = function(_, channel, reaction) reactions[channel] = reaction end,
+    SetCollisionResponseToAllChannels = function(_, reaction)
+        for channel = 0, 31 do reactions[channel] = reaction end
+    end,
+})
+dead = { zombie } -- all zombies in the level
+steps(2)
+same(reactions[2] + reactions[3], 0) -- can't grab
 options.infinite_health = false
 steps(2)
 same(immune, 0)
+same(reactions[2], 1)
+same(reactions[3], 2)
+dead = {}
 
 gun = new_gun({ 17, 17 })
 gun.ItemTags.GameplayTags[1].TagName = "Item.PrimaryWeapon"
@@ -701,6 +745,70 @@ same(rows.SurfaceType8[KEEPS], 1.0)
 state.alive, in_match = false, false
 step()
 same(rows.SurfaceType8[KEEPS], 0.9)
+
+-- Other modes: nothing but special ammo that the host gave with the command.
+local function new_player()
+    local player = new_zombie()
+    player.kind = "Bodycam_Player_C"
+    return player
+end
+gun = new_gun({ 17, 17 })
+gun.ItemTags.GameplayTags[1].TagName = "Item.PrimaryWeapon"
+pawn.gun, tags = gun, 1
+command("cryo")
+same(notes[#notes], "The ammo can only be changed in a game.")
+elsewhere = object("GameState", {
+    kind = "BodycamGameState", PlayerArray = { own_state }, IsMatchTeamBased = function() return true end,
+})
+elsewhere.PlayerArray[2] = object("State", { PawnPrivate = none, GetOwner = function() return other end })
+options.special_guns, options.infinite_health = true, true
+messages = {}
+steps(3)
+same(kind_of(gun), nil)
+same(tags, 1)
+same(immune, 0)
+same(#messages, 0)
+command("cryo")
+same(kind_of(gun), "cryogenic")
+steps(2)
+same(#messages, 1)
+same(check(gun), "11/17\nCryogenic")
+local player = new_player()
+shoot("cryogenic", player)
+same(player.CustomTimeDilation, 0.9)
+steps(20)
+same(player.CustomTimeDilation, 1.0)
+shoot("incendiary", player)
+step()
+same(player.CharacterSet.Health.CurrentValue < 100.0, true)
+player, immune = new_player(), 1 -- in the lobby, or just back in the game
+shoot("incendiary", player)
+step()
+same(player.CharacterSet.Health.CurrentValue, 100.0)
+player, immune, same_team = new_player(), 0, true
+shoot("incendiary", player)
+see(gun_with("cryogenic"), player)
+step()
+same(player.CharacterSet.Health.CurrentValue, 100.0)
+same(player.CustomTimeDilation, 1.0)
+function elsewhere:IsMatchTeamBased() return false end
+shoot("cryogenic", player)
+same(player.CustomTimeDilation, 0.9)
+shoot("cryogenic", pawn) -- nobody hits themselves
+
+-- As a guest there, with the host's settings.
+elsewhere.alive, hosting = false, false
+step()
+elsewhere = object("GameState", { kind = "GT_Bodycam_C", PlayerArray = { own_state } })
+receive({ text = "cold_speed=30.0", kind = "BDSM.zombies" }) -- while the map still loads
+step()
+player = new_player()
+see(gun_with("cryogenic"), player)
+same(player.CustomTimeDilation, 0.3)
+command("fire")
+same(notes[#notes], "Only the host can change the ammo.")
+elsewhere.alive, hosting = false, true
+step()
 
 -- Anything that failed inside the mod ends up in its log.
 for _, line in ipairs(log) do assert(not line:find("lua:%d+:"), line) end

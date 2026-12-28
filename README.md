@@ -29,7 +29,7 @@ chmod +x run-proton.sh
 
 BDSM keeps everything next to itself: settings in `bdsm.toml`, your mods in `mods/`, and the rest, with separate saves, in `data/`. To uninstall it, delete the folder.
 
-BDSM can update itself, but this is off at first. To turn it on, choose stable or beta in the menu, under ABOUT. It then looks for a new version at every start, only on the [releases page](https://github.com/SCDevel/BDSM/releases), and installs one only after you agree.
+BDSM can update itself, but this is off at first. To turn it on, choose stable or beta in the menu, under ABOUT. It then looks for a new version at every start, and every minute while you are in the main lobby, only on the [releases page](https://github.com/SCDevel/BDSM/releases), and installs one only at the start, after you agree.
 
 ## Play
 
@@ -44,7 +44,7 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
 | `bdsm settings` | open the menu |
-| `bdsm ammo <type>` | zombies mod, host only: change the ammo of the gun in your hand to `hollow`, `piercing`, `incendiary`, `tracer`, `cryogenic` or `none` |
+| `bdsm ammo <type>` | zombies mod, host only, in every mode: change the ammo of the gun in your hand to `hollow`, `piercing`, `incendiary`, `tracer`, `cryogenic` or `none` |
 | `bdsm help` | list the commands |
 
 ### With Steam friends

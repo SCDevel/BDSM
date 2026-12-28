@@ -59,6 +59,8 @@ pub enum Request {
         /// The new channel.
         channel: Channel,
     },
+    /// Look for a newer version. The answer is its number, or empty.
+    CheckUpdate,
     /// Check whether others can reach the port for hosting.
     CheckPort,
     /// Show a folder in the computer's file manager.
@@ -156,7 +158,10 @@ fn reply(folder: &Path, number: u32, result: anyhow::Result<String>) -> std::io:
         Ok(message) => (true, message),
         Err(error) => (false, format!("{error:#}")),
     };
-    tracing::info!(ok, "menu: {message}");
+    // Empty when a regular check found nothing to tell.
+    if !message.is_empty() {
+        tracing::info!(ok, "menu: {message}");
+    }
     let new = folder.join(format!("{number}.new"));
     std::fs::write(
         &new,
@@ -208,6 +213,14 @@ mod tests {
         assert_eq!(seen, [expected]);
         assert_eq!(reply, "ok\nsaved");
         requests.answer(|_| panic!("answered twice")).unwrap();
+    }
+
+    #[test]
+    fn menu_can_ask_for_updates() {
+        let folder = tempfile::tempdir().unwrap();
+        let requests = Requests::open(folder.path().join("requests")).unwrap();
+        let (seen, _) = answer(&requests, "action = \"check-update\"");
+        assert_eq!(seen, [Request::CheckUpdate]);
     }
 
     #[test]

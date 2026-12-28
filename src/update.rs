@@ -15,6 +15,9 @@ use thiserror::Error;
 
 /// Where GitHub lists BDSM's releases, newest first.
 pub const RELEASES: &str = "https://api.github.com/repos/SCDevel/BDSM/releases?per_page=30";
+/// Lists the same releases without files or hashes. Unlike [`RELEASES`], GitHub
+/// doesn't limit this one to 60 requests an hour, so it can be asked every minute.
+pub const FEED: &str = "https://github.com/SCDevel/BDSM/releases.atom";
 const DOWNLOADS: &str = "https://github.com/SCDevel/BDSM/releases/download";
 
 /// Tells the new version that it was started by an update.
@@ -127,6 +130,37 @@ pub fn find(
         .filter_map(|release| usable(release, channel == Channel::Beta))
         .filter(|update| update.version > *current)
         .max_by(|a, b| a.version.cmp(&b.version)))
+}
+
+/// Looks only for the number of the newest version after `current`, which is
+/// cheap enough to do often.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] if GitHub can't be reached.
+pub fn peek(
+    fetch: Fetch,
+    current: &Version,
+    channel: Channel,
+) -> Result<Option<Version>, UpdateError> {
+    if channel == Channel::Off {
+        return Ok(None);
+    }
+    let feed = fetch(FEED, MAX_LIST)
+        .map_err(|error| UpdateError::Download("the list of releases".to_owned(), error))?;
+    // Every release has an id that ends with its tag. The notes can't contain
+    // `<id>`, because their markup is escaped.
+    Ok(String::from_utf8_lossy(&feed)
+        .split("<id>")
+        .skip(1)
+        .filter_map(|rest| {
+            let (id, _) = rest.split_once("</id>")?;
+            let (_, tag) = id.rsplit_once('/')?;
+            Version::parse(tag.strip_prefix('v')?).ok()
+        })
+        .filter(|version| version.pre.is_empty() || channel == Channel::Beta)
+        .filter(|version| version > current)
+        .max())
 }
 
 fn usable(release: Release, betas: bool) -> Option<Update> {
@@ -326,8 +360,38 @@ mod tests {
     #[test]
     fn nothing_is_asked_when_updates_are_off() {
         let fetch = |_: &str, _: usize| panic!("asked GitHub");
-        let found = find(&fetch, &Version::new(9, 4, 0), Channel::Off).unwrap();
-        assert_eq!(found, None);
+        let current = Version::new(9, 4, 0);
+        assert_eq!(find(&fetch, &current, Channel::Off).unwrap(), None);
+        assert_eq!(peek(&fetch, &current, Channel::Off).unwrap(), None);
+    }
+
+    #[test]
+    fn feed_tells_the_newest_suitable_version() {
+        let peek = |current: &str, channel| {
+            let fetch = |url: &str, _: usize| {
+                assert_eq!(url, FEED);
+                Ok(
+                    br#"<feed><id>tag:github.com,2008:https://github.com/SCDevel/BDSM/releases</id>
+<entry><id>tag:github.com,2008:Repository/1/v9.4.1-beta.2</id>
+<content>&lt;id&gt;x/v99.0.0&lt;/id&gt; /releases/tag/v98.0.0</content></entry>
+<entry><id>tag:github.com,2008:Repository/1/v9.4.1-beta.10</id></entry>
+<entry><id>tag:github.com,2008:Repository/1/v9.4.0</id></entry>
+<entry><id>tag:github.com,2008:Repository/1/nonsense</id></entry></feed>"#
+                        .to_vec(),
+                )
+            };
+            super::peek(&fetch, &Version::parse(current).unwrap(), channel)
+                .unwrap()
+                .map(|version| version.to_string())
+        };
+        let newest = Some("9.4.1-beta.10".to_owned());
+        assert_eq!(peek("9.4.0-beta.7", Channel::Beta), newest);
+        assert_eq!(peek("9.4.1-beta.10", Channel::Beta), None);
+        assert_eq!(
+            peek("9.4.0-beta.7", Channel::Stable).as_deref(),
+            Some("9.4.0")
+        );
+        assert_eq!(peek("9.4.0", Channel::Stable), None);
     }
 
     #[test]

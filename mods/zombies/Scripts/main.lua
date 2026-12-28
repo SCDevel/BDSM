@@ -43,7 +43,7 @@ local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
 local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Reload_Base.GA_Reload_Base_C"
 local MATCH = "/Game/GM/Zombie/Gamemode/GT_zombie.GT_zombie_C"
-local PLAYER = "/BodycamAnimationFramework/Blueprints/Bodycam_Player.Bodycam_Player_C"
+local PLAYER = tools.PLAYER
 local GUN = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C"
 local BOX = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C"
 
@@ -57,15 +57,42 @@ local function match()
         if not valid(StaticFindObject(MATCH)) then return end
         game = FindFirstOf("GT_zombie_C")
         if not valid(game) or not in_level(game) then game = nil end
-        guest = game ~= nil and not game:HasAuthority()
         -- After a map vote, one match follows the other without a pause. Guests
         -- keep the host's settings, because the host stays the same.
         if game then
             forget_match()
+            guest = not game:HasAuthority()
             if not guest then hosts = {} end
         end
     end
     return game
+end
+
+-- The state of the running game in any mode, also in the lobby, or nil. Outside
+-- of zombies matches, this mod only does what `bdsm ammo` needs.
+local other
+local function any_game()
+    if match() then return game end
+    if not valid(other) then
+        if other then other, guest, hosts = nil, false, {} end
+        local instance = FindFirstOf("GameInstance")
+        if not valid(instance) then return end
+        local state = StaticFindObject("/Script/Engine.Default__GameplayStatics"):GetGameState(instance)
+        if not valid(state) or not in_level(state) or tools.is_a(state, MATCH) then return end
+        other = state
+        forget_match()
+        guest = not other:HasAuthority()
+        if not guest then hosts = {} end
+    end
+    return other
+end
+
+-- In zombies matches, players don't hurt each other.
+function special.is_enemy(shooter, target)
+    if match() or not any_game() then return false end
+    if not valid(shooter) or shooter:GetAddress() == target:GetAddress() then return false end
+    if not tools.is_a(other, "/Script/Bodycam.BodycamGameState") or not other:IsMatchTeamBased() then return true end
+    return not StaticFindObject("/Script/Bodycam.Default__BodycamGameModeLibrary"):AreOnSameTeam(shooter, target)
 end
 
 -- 1. Limited rounds ---------------------------------------------------------
@@ -106,8 +133,9 @@ local function make_endless(pawn)
 end
 
 local function each_player(run)
-    for index = 1, #game.PlayerArray do
-        local pawn = game.PlayerArray[index].PawnPrivate
+    local players = any_game().PlayerArray
+    for index = 1, #players do
+        local pawn = players[index].PawnPrivate
         if valid(pawn) then run(pawn) end
     end
 end
@@ -379,9 +407,10 @@ end
 -- All rounds that are left, if ammo is limited, and the kind of special ammo.
 local function show_ammo(gun, loaded, size)
     local text, kind = ("%d/%d"):format(loaded, size), special.of(gun)
-    if options.limit_ammo then text = ("%s (%d)"):format(text, loaded + spare_rounds(gun.MagazineManager)) end
+    local limited = match() and options.limit_ammo
+    if limited then text = ("%s (%d)"):format(text, loaded + spare_rounds(gun.MagazineManager)) end
     if kind then text = text .. "\n" .. kind.name end
-    if kind or options.limit_ammo then gun.HudMagazine.AmmoText:SetText(FText(text)) end
+    if kind or limited then gun.HudMagazine.AmmoText:SetText(FText(text)) end
 end
 
 -- Blueprint functions can only be hooked once the game has loaded them. These
@@ -396,7 +425,7 @@ local waiting = {
         if match() then reload_ended(self:get(), cancelled:get()) end
     end,
     [GUN .. ":SetMagCheckHudVisibility"] = function(self, visible, loaded, size)
-        if visible:get() and match() then show_ammo(self:get(), loaded:get(), size:get()) end
+        if visible:get() and any_game() then show_ammo(self:get(), loaded:get(), size:get()) end
     end,
     [BOX .. ":SpawnItem"] = function(self)
         if not hosting() or not is_upgraded(self:get()) then return end
@@ -413,7 +442,7 @@ local waiting = {
     end,
 }
 for path, run in pairs(special.hooks(options)) do
-    waiting[path] = function(...) if match() then run(...) end end
+    waiting[path] = function(...) if any_game() then run(...) end end
 end
 local function hook_loaded()
     for path, run in pairs(waiting) do
@@ -451,14 +480,29 @@ function forget_match()
     try("special ammo", special.left_match)
 end
 
-local function left_match()
-    -- Only once, as the next host's settings can arrive while the map still loads.
-    if wave or guest then guest, hosts = false, {} end
-    forget_match()
+-- Only for `bdsm ammo`, which works in every mode.
+local function step_elsewhere()
+    if not any_game() then return end
+    try("hooks", hook_loaded)
+    local gun
+    try("own gun", function() gun = own_gun() end)
+    try("special ammo", special.step, gun, options)
+    try("settings", function()
+        if not guest and testing.any_chosen() then sync.send(own, other.PlayerArray) end
+    end)
 end
 
+local playing = false
 LoopInGameThreadWithDelay(INTERVAL, function()
-    if not match() then return left_match() end
+    if not match() then
+        -- Only once, as the next host's settings can arrive while the map still loads.
+        if playing then
+            playing, guest, hosts = false, false, {}
+            forget_match()
+        end
+        return step_elsewhere()
+    end
+    playing, other = true, nil
     try("hooks", hook_loaded)
     if options.limit_ammo then try("players", each_player, make_finite) end
     local gun
@@ -469,6 +513,7 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     end)
     try("testing", function()
         if not hosting() then return end
+        testing.stop_grabs(options.infinite_health)
         each_player(function(pawn)
             if pawn:IsA(StaticFindObject(PLAYER)) then testing.step(pawn, gun_of(pawn), options) end
         end)
@@ -501,8 +546,8 @@ LoopInGameThreadWithDelay(SEARCH_INTERVAL, function()
 end)
 
 BDSM.command("ammo", testing.USAGE, function(name)
-    if not match() then return BDSM.message("The ammo can only be changed in a zombies match.") end
-    if not hosting() then return BDSM.message("Only the host can change the ammo.") end
+    if not any_game() then return BDSM.message("The ammo can only be changed in a game.") end
+    if guest then return BDSM.message("Only the host can change the ammo.") end
     BDSM.message(testing.set_ammo(own_gun(), name or ""))
 end)
 
