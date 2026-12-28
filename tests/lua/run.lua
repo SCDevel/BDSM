@@ -1,6 +1,6 @@
 -- Tests the parts of the in-game mod that don't need the game.
 -- Run from the repository root: lua tests/lua/run.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;mods/zombies/Scripts/?.lua;" .. package.path
+package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;mods/zombies_extended/Scripts/?.lua;" .. package.path
 local address, maps = require("address"), require("maps")
 
 local function same(actual, expected)
@@ -62,7 +62,7 @@ same(boxes.red_refill(1, 1, 1), true)
 -- Only kinds that are switched on are chosen, and mod.toml has a switch for each.
 local kinds = require("kinds")
 local switches = {}
-for id in io.open("mods/zombies/mod.toml"):read("a"):gmatch("%[options%.ammo_(%w+)%]") do switches[id] = true end
+for id in io.open("mods/zombies_extended/mod.toml"):read("a"):gmatch("%[options%.ammo_(%w+)%]") do switches[id] = true end
 for place, kind in ipairs(kinds.list) do
     assert(switches[kind.id], kind.id)
     same(kinds.choose({ ["ammo_" .. kind.id] = true }), place)
@@ -71,21 +71,13 @@ end
 same(next(switches), nil)
 same(kinds.choose({}), nil)
 
--- The host's settings survive the way to other players; anything odd is dropped.
-local sync = require("sync")
-local settings = { limit_ammo = false, red_ammo = 1.1, box_refill = "every round + timer" }
-local arrived = sync.unpack(sync.pack(settings), { limit_ammo = true, red_ammo = 1.0, box_refill = "" })
-for key, value in pairs(settings) do same(arrived[key], value) end
-same(next(sync.unpack("a=1\nlimit_ammo=1\nred_ammo=nan\nred_ammo=-1\nred_ammo=inf\nred_ammo=x\nred_ammo=1e9",
-    { limit_ammo = true, red_ammo = 1.0 })), nil)
-
 -- Every choice in mod.toml has a style or mode, and the other way round.
 local loot = require("loot")
 for word, styles in pairs({ ["every round"] = boxes.styles, ["fill the magazine"] = loot.modes }) do
     local known = 0
-    for line in io.lines("mods/zombies/mod.toml") do
-        if line:find("^choices") and line:find(word, 1, true) then
-            for name in line:gmatch('"([^"]+)"') do
+    for list in io.open("mods/zombies_extended/mod.toml"):read("a"):gmatch("\nchoices = (%b[])") do
+        if list:find(word, 1, true) then
+            for name in list:gmatch('"([^"]+)"') do
                 known = known + 1
                 assert(styles[name], name)
             end
@@ -129,6 +121,7 @@ local limits = {}
 function ExecuteInGameThreadWithDelay(_, run) limits[#limits + 1] = run end
 function LoopInGameThreadWithDelay(_, run) timers[#timers + 1] = run end
 local BDSM, launcher, mods = require("BDSM"), require("launcher"), require("mods")
+local core, menu_side = require("BDSM.core"), require("menu_side")
 
 same(launcher.encode({ action = "x", id = 'a"b\\\n', on = true, value = 1.5 }),
     'action = "x"\nid = "a\\u0022b\\u005C\\u000A"\non = true\nvalue = 1.5\n')
@@ -136,7 +129,7 @@ same(launcher.encode({ action = "x", id = 'a"b\\\n', on = true, value = 1.5 }),
 local size = { key = "size", type = "number", value = 1.0, min = 0.0, max = 2.0, step = 0.1 }
 local colour = { key = "colour", type = "choice", value = "red", choices = { "red", "green", "blue" } }
 local hud = { id = "hud", status = "new", options = { size, colour } }
-BDSM.session = function()
+core.session = function()
     return { mods = { { id = "hud", options = { { key = "size", value = 1.0 }, { key = "colour", value = "red" } } } } }
 end
 launcher.send = function(request, done)
@@ -157,26 +150,130 @@ same(table.concat(changes, ","), "size=1.5")
 same(saved[1].value, 1.5)
 same(pcall(BDSM.options, "nope"), false)
 
-mods.enable(hud, true, function() end)
+mods.enable({ mods = { hud } }, hud, true, function() end)
 same(hud.status, "on")
+
+-- As a guest, the host's values count, except for personal options and keys. They come
+-- from another computer, so anything odd is dropped.
+do
+    local found = core.session
+    core.session = function()
+        return { mods = { { id = "rules", options = {
+            { key = "speed", type = "number", value = 1.0, min = 0.0, max = 2.0 },
+            { key = "loud", type = "toggle", value = false },
+            { key = "tone", type = "choice", value = "low", choices = { "low", "every round + timer" } },
+            { key = "mine", type = "toggle", value = false, personal = true },
+            { key = "wave", type = "key", value = "G" },
+        } } } }
+    end
+    local seen = {}
+    local rules, arrived = BDSM.host_options("rules", function(key, value) seen[#seen + 1] = key .. "=" .. tostring(value) end)
+    local step = table.remove(timers)
+    same(menu_side.follows_host("rules"), true)
+    same(menu_side.follows_host("rule"), false)
+    step()
+    same(arrived(), false)
+    same(rules.speed, 1.0)
+    menu_side.tell_host_values("rules", "speed=2.0\nloud=true\ntone=every round + timer\nmine=true\nwave=F\n")
+    step()
+    same(arrived(), true)
+    same(table.concat(seen, ","), "speed=2.0,loud=true,tone=every round + timer")
+    same(rules.mine, false)
+    same(rules.wave, "G")
+    menu_side.tell_host_values("rules", "speed=3\nspeed=nan\nspeed=x\nspeed=inf\nloud=1\ntone=x\nnope=1\n")
+    step()
+    same(rules.speed, 1.0)
+    same(rules.loud, false)
+    same(rules.tone, "low")
+    same(rules.nope, nil)
+    menu_side.tell_option("rules", "speed", 0.5) -- the own value, changed meanwhile
+    menu_side.tell_host_values("rules", "speed=2\n")
+    step()
+    same(rules.speed, 2.0)
+    menu_side.tell_host_values("rules", "")
+    step()
+    same(arrived(), false)
+    same(rules.speed, 0.5)
+    core.session = found
+end
+
+-- Presets, and mods that need others.
+do
+    local lib = { id = "lib", name = "Lib", status = "off", options = {} }
+    local base = { id = "base", name = "Base", status = "new", options = {} }
+    lib.needs = { "base" }
+    local top = { id = "top", name = "Top", status = "off", needs = { "lib" }, options = {
+        { key = "a", type = "number", value = 1.0 }, { key = "b", type = "toggle", value = false },
+        { key = "k", type = "key", value = "G" } } }
+    local all = { mods = { top, lib, base } }
+    same(mods.unmet(all, top), "Lib (turned off)")
+    local said
+    mods.enable(all, top, true, function(_, text) said = text end)
+    same(top.status .. lib.status .. base.status, "ononon")
+    same(saved[#saved - 2].id .. saved[#saved - 1].id .. saved[#saved].id, "baselibtop")
+    same(said, "saved. Required mods also turned on: Base, Lib")
+    same(mods.unmet(all, top), nil)
+    mods.enable(all, base, false, function(_, text) said = text end)
+    same(said, "saved. Dependent mods that won't run: Lib")
+    same(mods.unmet(all, top), "Lib (can't run)")
+    top.needs = { "gone" }
+    mods.enable(all, top, true, function(_, text) said = text end)
+    same(said, "saved. Can't run. Requires gone (not installed)")
+    -- Two that need each other.
+    lib.needs, base.needs, base.status = { "base" }, { "lib" }, "on"
+    same(mods.unmet(all, lib), nil)
+    lib.needs = { "base", "gone" }
+    same(mods.unmet(all, base), "Lib (can't run)")
+    lib.needs = { "base" }
+    -- Another copy with other needs.
+    same(mods.replaced(all, "lib", "Lib 2\tbase more", "2.0", "ff"), "Lib 2")
+    same(table.concat(lib.needs, ","), "base,more")
+    mods.settle(all, "lib", "Ready.", function(_, text) said = text end)
+    same(said, "Ready. Can't run. Requires more (not installed).")
+    lib.needs = { "base" }
+
+    local hard = { name = "Hard", values = { a = 2.0, b = true, k = "F", old = 1 } }
+    top.presets = { hard }
+    local before = #saved
+    mods.use_preset(top, hard, function(_, text) said = text end)
+    same(said, "Preset applied: Hard")
+    same(#saved, before + 1) -- one request for all
+    same(launcher.encode(saved[#saved]), 'action = "set-options"\nid = "top"\nvalues = { "a" = 2.0, "b" = true }\n')
+    same(shared["bdsm:top:a"], 2.0)
+    same(top.options[3].value, "G")
+    hard.values.k, hard.values.old = nil, nil
+    same(mods.uses(top, hard), true)
+    top.options[1].value = 1.5
+    same(mods.uses(top, hard), false)
+    mods.save_preset(top, " ", function(_, text) said = text end)
+    same(said, "Saved as Preset 1.")
+    same(top.presets[2].values.a .. tostring(top.presets[2].values.k), "1.5nil")
+    local mine = top.presets[2]
+    mods.rename_preset(top, mine, " Hard ", function(ok) same(ok, false) end)
+    mods.rename_preset(top, mine, " Soft ", function(_, text) said = text end)
+    same(said .. mine.name, "Renamed to Soft.Soft")
+    same(saved[#saved].action, "rename-preset")
+    mods.delete_preset(top, top.presets[2], function() end)
+    same(#top.presets, 1)
+end
 
 -- A mod's console command: BDSM's console hands it over, the mod runs it once.
 local calls = {}
 local function greet(...) calls[#calls + 1] = table.concat({ ... }, "+") end
-same(#BDSM.commands(), 0)
-same(BDSM.call("greet", {}), false)
+same(#menu_side.commands(), 0)
+same(menu_side.call("greet", {}), false)
 BDSM.command("greet", "bdsm greet <name>\tsay\nhello", greet)
 BDSM.command("greet", "again, after the mod was reloaded", greet)
 table.remove(timers) -- the reloaded mod's; only one runs
-same(#BDSM.commands(), 1)
-same(BDSM.commands()[1].usage, "bdsm greet <name> say hello")
-same(BDSM.call("greet", { "a", "b" }), true)
+same(#menu_side.commands(), 1)
+same(menu_side.commands()[1].usage, "bdsm greet <name> say hello")
+same(menu_side.call("greet", { "a", "b" }), true)
 timers[#timers]()
 timers[#timers]()
-same(BDSM.call("greet", {}), true)
+same(menu_side.call("greet", {}), true)
 timers[#timers]()
 same(table.concat(calls, ","), "a+b,")
-same(BDSM.call("gree", {}), false)
+same(menu_side.call("gree", {}), false)
 table.remove(timers)
 
 size.value = 0.3
@@ -199,9 +296,9 @@ local session = {
     updates = "off",
     local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
 }
-local function page(title, state)
+local function page(title, state, place)
     for _, item in ipairs(pages.list) do
-        if item.title == title then return item.rows(session, state or {}) end
+        if item.title == title then return item.rows(session, state or {}, place) end
     end
 end
 local function row(rows, label)
@@ -258,23 +355,128 @@ local function shown(state)
     return table.concat(list, ",")
 end
 local sectioned = { unfolded = { hud = true } }
-same(shown(sectioned), "Colour,Looks")
+same(shown(sectioned), "Presets,Colour,Looks")
 local function press_section()
-    for _, item in ipairs(page("MODS", sectioned)) do if item.section then return item.press(function() end) end end
+    for _, item in ipairs(page("MODS", sectioned)) do if item.section == "Looks" then return item.press(function() end) end end
 end
 press_section()
-same(shown(sectioned), "Colour,Looks,Size,Radar")
+same(shown(sectioned), "Presets,Colour,Looks,Size,Radar")
 same(row(page("MODS", sectioned), "Radar").nested, true)
 same(row(page("MODS", sectioned), "Colour").nested, nil)
 press_section()
-same(shown(sectioned), "Colour,Looks")
+same(shown(sectioned), "Presets,Colour,Looks")
 size.section, radar.section = nil, nil
 
-row(page("HOSTING"), "UDP").less(function() end)
-same(session.host_port, 1024)
-row(page("HOSTING"), "UDP").more(function() end)
+-- Presets have all their buttons on one line; deleting takes a second press.
+do
+    local own = { name = "Mine", file = "hud.mine.toml", values = {} }
+    hud.presets = { { name = "Given", values = {} }, own }
+    local look = { unfolded = { hud = true, ["hud/ presets"] = true } }
+    local function press(label, text)
+        for _, button in ipairs(row(page("MODS", look, "screen"), label).buttons) do
+            if button.text == text then return button.press(function() end) end
+        end
+        error("no button " .. text)
+    end
+    same(row(page("MODS", look, "screen"), "Given").buttons, nil)
+    press("Mine", "RENAME")
+    same(look.new_name, "Mine")
+    look.new_name = "Other"
+    press("Rename Mine", "SAVE")
+    same(own.name, "Other")
+    press("Other", "RENAME")
+    press("Rename Other", "CANCEL")
+    press("Other", "DELETE")
+    same(#hud.presets, 2)
+    press("Other", "CONFIRM DELETE")
+    same(#hud.presets, 1)
+    hud.presets = nil
+end
+
+-- Searching and filtering, and what is shown about each mod.
+do
+    local ants = { id = "ants", name = "Ants", version = "1.0", status = "on", running = true, options = {} }
+    session.mods = { hud, ants }
+    local look = {}
+    local function listed()
+        local list = {}
+        for _, item in ipairs(page("MODS", look, "screen")) do if item.title then list[#list + 1] = item.label end end
+        return table.concat(list, ",")
+    end
+    local function show(filter)
+        while look.mod_filter ~= filter do row(page("MODS", look), "Show").more(function() end) end
+        return listed()
+    end
+    same(listed(), "HUD  1,Ants  1.0,x")
+    look.mod_search = " ANT"
+    same(listed(), "Ants  1.0,x")
+    same(row(page("MODS", look, "tablet"), "Search").label, "Search:  ANT")
+    row(page("MODS", look, "screen"), "Search").buttons[2].press(function() end)
+    same(look.mod_search, nil)
+    hud.status = "off"
+    same(show("ON"), "Ants  1.0,x")
+    same(show("OFF"), "HUD  1,x")
+    same(show("NEW"), "x")
+    same(show("PROBLEMS"), "x")
+    same(show("UPDATES"), "x")
+    ants.problem = { text = "main.lua:3: oh no", count = 2 }
+    same(show("PROBLEMS"), "Ants  1.0,x")
+    same(row(page("MODS", look), "Ants").value, "ERROR")
+    ants.problem, ants.assets_ready = nil, false
+    same(row(page("MODS", look), "Required files are missing").button, "DOWNLOAD...")
+    ants.assets_ready = nil
+    session.mods = { hud }
+end
+
+-- Errors of mods in the log.
+do
+    local errors = require("errors")
+    local log = os.tmpname()
+    local watched = { mods = { { id = "hud" }, { id = "my-mod" } } }
+    local function write(text)
+        local file = io.open(log, "ab")
+        file:write(text)
+        file:close()
+        errors.step(watched)
+    end
+    errors.start(log)
+    write("[2026-12-28 19:12:08.4] Starting Lua mod 'hud'\n[2026-12-28 19:12:08.5] Error: ...x\\mods\\hud\\Scripts\\main.lua:12: attempt to")
+    same(watched.mods[1].problem, nil) -- the line isn't complete
+    write(" call a nil value (global 'x')\r\nstack traceback:\n\tZ:\\y\\mods\\my-mod\\Scripts\\a.lua:5: in function 'b'\n")
+    same(watched.mods[1].problem.text, "main.lua:12: attempt to call a nil value (global 'x')")
+    same(watched.mods[2].problem, nil)
+    write("[Lua] [hud] page: Z:\\y\\mods\\hud\\Scripts\\sub\\page.lua:7: bad\n")
+    same(watched.mods[1].problem.count .. watched.mods[1].problem.text, "2sub\\page.lua:7: bad")
+    same(errors.parse("data\\ue4ss\\Mods\\BDSM\\Scripts\\menu.lua:7: bad"), "BDSM") -- not a mod of the player
+    errors.start(log .. ".none")
+    errors.step(watched)
+    os.remove(log)
+end
+
+-- bdsm port, bdsm port check and bdsm port set.
+local port_command = require("port")
+local function port_says(...)
+    local lines = {}
+    port_command.run(session, { ... }, function(text) lines[#lines + 1] = text end)
+    return table.concat(lines, "\n")
+end
+same(port_says():find("UDP port: 7777", 1, true) ~= nil, true)
+same(port_says():find("bdsm join 10.0.0.2:7777", 1, true) ~= nil, true)
+local sent = #saved
+for _, bad in ipairs({ "1023", "65536", "x", "-1", "7777.5", "0x1000", "99999999999999999999" }) do
+    same(port_says("set", bad), "The port must be a number from 1024 to 65535.")
+end
+for _, bad in ipairs({ { "set" }, { "set", "1", "2" }, { "check", "1" }, { "open" } }) do
+    same(port_says(table.unpack(bad)):find("usage", 1, true), 1)
+end
+same(#saved, sent)
+port_says("SET", "1025")
 same(session.host_port, 1025)
-same(saved[#saved].action, "set-host-port")
+same(saved[#saved].action .. saved[#saved].port, "set-host-port1025")
+same(port_says():find("From the next start: 1025", 1, true) ~= nil, true)
+same(port_says("check"):find("saved", 1, true) ~= nil, true)
+same(saved[#saved].action, "check-port")
+same(port_says():find("Last check: saved", 1, true) ~= nil, true)
 
 row(page("ABOUT"), "Updates").more(function() end)
 same(session.updates, "stable")
@@ -329,16 +531,16 @@ same(keys.is_choosing(), false)
 choose("menu", "ESCAPE")
 same(session.menu_key, "XBUTTON_ONE")
 choose("menu", "F10")
-same(message, "F10 is already used.")
+same(message, "F10 is already in use.")
 choose("menu", "LEFT_MOUSE_BUTTON")
 limits[#limits]()
-same(message, "The left mouse button is needed for the menu.")
+same(message, "The left mouse button is reserved for the menu.")
 same(session.menu_key, "XBUTTON_ONE")
 choose("console", "G")
 same(session.console_key .. console, "GG")
 
 -- Together with Ctrl, Shift or Alt. Those alone count only when no other key follows.
-local SHIFT = BDSM.MODIFIERS.LEFT_SHIFT
+local SHIFT = require("BDSM.keys").MODIFIERS.LEFT_SHIFT
 local function choose_held(label, code)
     row(page("CONTROLS", choosing), label).press(function(text) message = text end)
     held_binds[SHIFT .. "|16"]()
@@ -416,7 +618,7 @@ same(keys.engine_name("BROWSER_BACK"), nil)
 binds = {}
 local waved = 0
 session.mods = {}
-BDSM.session = function()
+core.session = function()
     return { mods = { { id = "wave", options = { { key = "key", type = "key", value = "G" } } } } }
 end
 BDSM.on_key("wave", "key", function() waved = waved + 1 end)
@@ -424,13 +626,13 @@ binds[Key.G]() -- too early
 same(waved, 0)
 limits[#limits]()
 binds[Key.G]()
-shared[BDSM.variable("wave", "key")] = "F8"
+shared[core.option_variable("wave", "key")] = "F8"
 timers[#timers]()
 limits[#limits]()
 binds[Key.G]()
 binds[Key.F8]()
 same(waved, 2)
-shared[BDSM.variable("wave", "key")] = "CONTROL+G"
+shared[core.option_variable("wave", "key")] = "CONTROL+G"
 timers[#timers]()
 limits[#limits]()
 binds[Key.G]()
@@ -441,7 +643,6 @@ same(waved, 3)
 -- Hosting and joining from the menu.
 local went
 pages.actions.host = function(map, with_steam) went = map .. (with_steam and " steam" or "") end
-pages.actions.join = function(target) went = target end
 local play = { in_lobby = true, mode = "wm", map = "Asylum" }
 local function play_row(label, place)
     return row(pages.list[1].rows(session, play, place or "screen"), label)
@@ -455,26 +656,53 @@ play_row("Connection").more(function() end)
 same(play_row("Connection").value, "STEAM")
 play_row("Steam friends").press(function() end)
 same(went, "/Game/GM_Maps/Zombie/ZB_Asylum steam")
-play.join_address = " 10.0.0.1 "
-play_row("Address").press(function() end)
-same(went, "10.0.0.1:7777")
-play.join_address = "nope"
-play_row("Address").press(function(text) message = text end)
-same(message:find("not an address", 1, true) ~= nil, true)
-same(pcall(play_row, "Address", "tablet"), false)
-same(play_row("Join by address", "tablet").button, "TYPE ADDRESS")
+same(play_row("Mod sync").ticked, session.share_mods)
+session.share_mods = true
+play_row("Mod sync").press(function() end)
+same(session.share_mods, false)
+same(saved[#saved].action, "set-share-mods")
+session.with_steam = false
+same(pcall(play_row, "Mod sync"), false) -- only works through Steam
+session.with_steam = true
 same(pcall(play_row, "main lobby"), false)
 pages.actions.party = function(with_steam) went = "party" .. (with_steam and " steam" or "") end
 session.with_steam = true
-play_row("Meet in this lobby").press(function() end)
+play_row("Gather players").press(function() end)
 same(went, "party steam")
 play.party = true
-same(play_row("Others can join you").button, "CLOSE")
-same(play_row("Everyone in the party").button, "START")
+same(play_row("The party is open").button, "CLOSE")
+same(play_row("Moves the whole party").button, "START")
 for _, one in ipairs(pages.list[1].rows(session, play, "screen")) do same(one.label ~= "Connection", true) end
 play.party = nil
 play.in_lobby = false
 same(play_row("main lobby").button, "LEAVE")
+
+-- A password, only by address; and the way back to the lobby for the host.
+session.with_steam = false
+local given
+pages.actions.host = function(_, _, _, password) given = password end
+play.host_password = " secret "
+same(play_row("Password").input, "host_password")
+play_row("Anyone").press(function() end)
+same(given, "secret")
+play.host_password = "two words"
+given = nil
+play_row("Anyone").press(function(text) message = text end)
+same(given, nil)
+same(message:find("spaces", 1, true) ~= nil, true)
+same(play_row("Password", "tablet").value, "SET")
+-- The field is hidden with Steam, so what is left in it doesn't matter.
+session.with_steam, given, message = true, "nothing yet", nil
+play_row("Steam friends").press(function(text) message = text end)
+same(given, nil)
+same(message, nil)
+play.host_password = nil
+same(pcall(play_row, "with all players"), false)
+play.hosts = true
+same(play_row("with all players").button, "LOBBY FOR ALL")
+play.hosts = nil
+session.blocked = { { id = "x", name = "Eve" } }
+same(play_row("Eve").button, "UNBLOCK")
 
 -- What a host tells others, and who can join.
 local presence = require("presence")
@@ -524,18 +752,18 @@ local function says(change, part)
     if not text:find(part, 1, true) then error(("'%s' doesn't say '%s'"):format(text, part), 2) end
 end
 same(advice(), "")
-says(function(p) p.mods[2].running, p.mods[2].status = false, "new" end, "Ants: turn it on under MODS.")
-says(function(p) p.mods[2].running = false end, "Ants: it is on, but only runs after a restart.")
+says(function(p) p.mods[2].running, p.mods[2].status = false, "new" end, "Ants: turned off. Turn it on under MODS.")
+says(function(p) p.mods[2].running = false end, "Ants: turned on. Restart required.")
 says(function(p) p.mods[2].version, p.mods[2].hash = "2.0", "ff" end, "Ants: the host has version 2.1, you have 2.0.")
-says(function(p) p.mods[2].hash = "ff" end, "Ants: your files are not the same")
-says(function(p) table.remove(p.mods, 2) end, "a: you don't have this mod. The host uses version 2.1.")
+says(function(p) p.mods[2].hash = "ff" end, "Ants: your files differ")
+says(function(p) table.remove(p.mods, 2) end, "a: not installed. The host uses version 2.1.")
 local extra = { id = "d", name = "Dogs", version = "1", hash = "d4", required = true, running = true, status = "on", modes = {} }
-says(function(p) p.mods[4] = extra end, "Dogs: the host doesn't use it. Turn it off under MODS.")
+says(function(p) p.mods[4] = extra end, "Dogs: not used by the host. Turn it off under MODS.")
 same(advice(function(p) p.mods[4] = extra end):find("Bees", 1, true), nil)
 -- An older BDSM sends no list, but a host without mods can still be told.
 same(problem_with(function(p) p.mods[2].running = false end):find("Ants", 1, true), nil)
 local without = presence.decode(presence.encode(player(function(p) p.mods = {} end), "/Game/Map"))
-same(presence.problem(player(), without):find("Ants: the host doesn't use it", 1, true) ~= nil, true)
+same(presence.problem(player(), without):find("Ants: not used by the host", 1, true) ~= nil, true)
 same(presence.encode_mods(player(function(p)
     for index = 1, 30 do p.mods[index] = { id = "mod" .. index, version = "1.0", hash = "12345678", required = true, running = true, modes = {} } end
 end)), "")
@@ -612,7 +840,7 @@ same(message, "Invited Bo.")
 same(table.concat(called, ","), "join 1,invite 2")
 pages.actions.friends = function() error("no answer") end
 row(page("FRIENDS", social), "Friends online").press(function() end)
-same(page("FRIENDS", social)[1].text:find("did not send", 1, true) ~= nil, true)
+same(page("FRIENDS", social)[1].text:find("unavailable", 1, true) ~= nil, true)
 
 -- Steam IDs only exist inside hooks, like in UE4SS.
 local steam_hooks = {}
@@ -823,10 +1051,5 @@ steam_hooks.OnRep_Instigator(ref(player_actor))
 player_actor.gone = true
 limits[#limits]()
 same(next_songs, 1)
-
-local state = {}
-row(page("HOSTING", state), "check").press(function() end)
-same(state.checking, false)
-same(state.result, "saved")
 
 print("lua tests ok")

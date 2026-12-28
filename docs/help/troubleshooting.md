@@ -1,0 +1,32 @@
+# When something goes wrong
+
+## The game crashes
+
+After a crash, BDSM asks at the next start whether to leave your mods out this time. They stay turned on for the start after that. If the game runs without them, turn them on one by one to find the reason. `BDSM.exe --safe` starts without mods at any time (`./run-proton.sh --safe` on Linux).
+
+## Somebody can't join
+
+- **Different mods or versions:** BDSM names what differs. See [Using mods](mods.md).
+- **Nobody answered (by address):** check the address, and that the host has forwarded the UDP port. The host can test it with `bdsm port check` before hosting.
+- **The host did not answer (Steam):** the game may have ended. Press REFRESH on the FRIENDS page.
+- **An invite started the normal game:** the friend has to start Bodycam through BDSM first, and then accept the invite.
+- **Password missing or wrong:** type it after the address: `bdsm join 192.168.1.20 secret`.
+
+## Steam is not signed in
+
+Restart Steam, wait until it is signed in, and start BDSM again.
+
+## A mod's settings page doesn't answer
+
+The menu then lists the mod's settings without its page. `data/ue4ss/UE4SS.log` may say what is wrong.
+
+## Known limits
+
+- `.pak` mods don't load.
+- The game's own PLAY button and party menu are not connected to BDSM.
+
+## Reporting a problem
+
+Press MAKE LOGS.ZIP under ABOUT, and attach the file to an [issue](https://github.com/SCDevel/BDSM/issues). It has the logs of this and the last start, a summary of the last crashes, and your settings. User names, Steam IDs, IP addresses and blocked players are blanked out, but look through it before you share it.
+
+If the game doesn't start, add `data/run/bdsm.log` and `data/ue4ss/UE4SS.log` instead. Nothing is blanked out in those.

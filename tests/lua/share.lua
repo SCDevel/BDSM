@@ -1,6 +1,6 @@
 -- Two players with stand-ins for Steam and BDSM.exe: one hosts, the other gets the
 -- host's mods. Run from the repository: lua tests/lua/share.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;" .. package.path
+package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
 
 local function same(got, wanted)
     if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
@@ -15,7 +15,7 @@ local mail, parcels, strangers = {}, {}, {}
 local function new_player(id, name, session)
     local player = { id = id, name = name, session = session, files = {}, asked = {} }
     for _, module in ipairs({ "share", "mismatch", "presence", "mods" }) do package.loaded[module] = nil end
-    package.loaded.BDSM = { variable = function() return "x" end }
+    package.loaded.menu_side = { tell_option = function() end }
     package.loaded.steam = {
         is_friend = function(friend) return not strangers[friend] end,
         send = function(friend, text)
@@ -55,7 +55,13 @@ local function new_player(id, name, session)
             end
         end,
         accept = function() end,
-        hang_up = function(friend) player.hung_up = friend end,
+        -- What the other one sent meanwhile is lost with the connection.
+        hang_up = function(friend)
+            player.hung_up = friend
+            for index = #mail, 1, -1 do
+                if mail[index].to == id and mail[index].from == friend then table.remove(mail, index) end
+            end
+        end,
     }
     package.loaded.launcher = { send = function(request, done)
         player.asked[#player.asked + 1] = request
@@ -116,25 +122,28 @@ local function press(label)
 end
 
 -- A missing mod: a warning first, then the download. It stays off.
-assert(find("you don't have this mod") or find("You don't have this mod"))
-press("Get it from Ann")
+assert(find("Not installed.") or find("not installed."))
+press("Download from Ann")
 assert(find("Asking Ann"))
 both(3)
 same(#parcels, 0) -- nothing before the player agrees
 same(#sends, 0)
 assert(find("WARNING"))
-assert(find("Download: 1.0 MB. On your disk: 4.8 MB."))
+assert(find("Download: 1.0 MB. Size on disk: 4.8 MB."))
 assert(find("CONTAINS WINDOWS PROGRAMS"))
 assert(find("read, change and delete any of your files"))
 assert(find("stays off until you turn it on"))
 press("Change nothing")
 both(3)
 same(find("WARNING"), nil)
-press("Get it from Ann")
+press("Download from Ann")
 both(3)
 both(1000) -- the player may take their time
-press("I trust Ann")
-assert(find("Downloading..."))
+press("Trust Ann")
+local bar = find("Downloading Bees") or find("Downloading bees")
+same(select(2, bar.progress()), "0% of 1.0 MB")
+both(4)
+assert((find("Downloading").progress()) > 0.2)
 both(20)
 same(message, "Bees 2.0 is ready for the next start.")
 for number, part in ipairs(host.package) do same(guest.files["run\\download\\" .. number], part) end
@@ -146,34 +155,35 @@ same(install.unpacked, 5000000)
 same(install.programs, true)
 same(sends[1], "guestbees")
 same(host.hung_up, "guest")
-press("Use it from the next start")
+press("Use from the next start")
 same(guest.asked[#guest.asked].enabled, true)
 
 -- A mod with changed files: keep a backup, or not.
-press("keep yours as a backup")
+press("and back up yours")
 both(3)
 assert(find("moved to the mods-backup folder"))
 assert(find("runs from the next start"))
 press("Change nothing")
 both(3)
-press("delete yours")
+press("and delete yours")
 both(3)
-assert(find("YOUR OWN COPY IS DELETED"))
-press("I trust Ann")
+assert(find("Your copy is deleted permanently"))
+press("Trust Ann")
 both(20)
-same(guest.asked[#guest.asked].keep, false)
+same(guest.asked[#guest.asked - 1].keep, false)
+same(guest.asked[#guest.asked].action, "enable-mod") -- checks what the new copy needs
 assert(find("Your mods match after a restart"))
 press("Everything is ready")
 same(restarted, 1)
-press("Back to the friends list")
+press("Return to the friends list")
 same(state.different, nil)
 
 -- The host uses the copy that comes with BDSM, so no download is needed.
 guest.session.mods = { mod("ants", "1.0", "c"), mod("bees", "2.0", "b") }
 guest.session.mods[1].original, guest.session.mods[1].original_version = ("a"):rep(64), "1.0"
 guest.mismatch.open(state, { friend = "host", name = "Ann", wanted = wanted })
-press("Use the copy that comes with BDSM")
-same(guest.asked[#guest.asked].action, "restore-original")
+press("Use the version included with BDSM")
+same(guest.asked[#guest.asked - 1].action, "restore-original")
 assert(find("Your mods match after a restart"))
 
 -- An older copy comes back.
@@ -181,6 +191,81 @@ guest.session.backups = { { id = "ants", number = 1, name = "Ants", version = "0
 guest.mismatch.restore_backup(guest.session, 1, done)
 same(#guest.session.backups, 0)
 assert(find("the host has version 1.0, you have 0.9") or find("The host has version 1.0, you have 0.9"))
+
+-- Everything at once: one download that is missing, one that differs, one to turn on,
+-- one to turn off, and one that comes with BDSM. One warning, then restart and join.
+local joined
+local function all_rows() return guest.mismatch.rows(guest.session, state, function(_, friend) joined = friend or "nobody" end) end
+rows = all_rows
+host.session.mods = { mod("bees", "2.0", "b"), mod("ants", "1.0", "a"), mod("cats", "1.0", "d"), mod("dogs", "1.0", "e") }
+wanted = host.presence.decode_mods(host.presence.encode_mods(host.session))
+local function start_all()
+    guest.session.mods = { mod("ants", "1.0", "c", "new"), mod("cats", "1.0", "d", "off"), mod("dogs", "1.0", "f"), mod("eels", "1", "9") }
+    guest.session.mods[3].original, guest.session.mods[3].original_version = ("e"):rep(64), "1.0"
+    guest.mismatch.open(state, { friend = "host", name = "Ann", wanted = wanted })
+    guest.asked, joined, host.hung_up = {}, nil, nil
+    press("Match the host's mods")
+    both(6)
+end
+start_all()
+assert(find("WARNING"))
+assert(find("Total download: 2.0 MB. Size on disk: 9.5 MB."))
+assert(find("In ants, bees: CONTAINS WINDOWS PROGRAMS"))
+assert(find("downloaded mods are turned on"))
+assert(find("Turned on: cats."))
+assert(find("Turned off: eels."))
+assert(find("Restored to the version included with BDSM, with your copy moved to mods-backup: dogs."))
+same(#guest.asked, 0)
+same(host.hung_up, nil)
+press("Change nothing")
+both(3)
+same(host.hung_up, "guest")
+same(#guest.asked, 0)
+start_all()
+press("Trust Ann and apply all changes")
+both(60)
+same(joined, "host")
+local did = {}
+for _, request in ipairs(guest.asked) do
+    if request.action ~= "prepare-download" then
+        did[#did + 1] = request.action .. " " .. request.id .. " " .. tostring(request.enabled or request.keep)
+    end
+end
+same(table.concat(did, ","), "install-mod ants true,enable-mod ants true,install-mod bees true,enable-mod bees true,"
+    .. "restore-original dogs nil,enable-mod dogs true,enable-mod cats true,enable-mod eels nil")
+same(guest.session.mods[4].status, "off")
+assert(find("Your mods match after a restart"))
+press("Everything is ready")
+same(joined, "host")
+
+-- A mod that can't run doesn't lead to a restart that changes nothing.
+start_all()
+guest.session.mods[2].needs = { "lib" }
+press("Trust Ann and apply all changes")
+both(60)
+same(joined, nil)
+assert(message:find("cats can't run. Requires lib (not installed)", 1, true), message)
+assert(find("Turned on, but can't run. Requires lib (not installed)."))
+same(find("Your mods match after a restart"), nil)
+
+-- The host's copy changes after the player agreed: nothing is installed.
+start_all()
+local package = host.package
+host.package = { "small" }
+press("Trust Ann and apply all changes")
+both(20)
+host.package = package
+assert(message:find("has changed"), message)
+same(#guest.asked, 0)
+same(joined, nil)
+start_all()
+press("Trust Ann and apply all changes")
+both(3)
+press("Stop the download")
+assert(message:find("download cancelled"), message)
+same(joined, nil)
+both(5)
+guest.session.mods = { mod("ants", "1.0", "c") }
 
 -- What can go wrong.
 local result
@@ -199,7 +284,7 @@ local function fails(part)
 end
 get(function(item) item.hash = "ffffffff" end)
 both(5)
-fails("doesn't use this copy")
+fails("no longer uses this version")
 host.refuse = "it has program libraries"
 get()
 both(5)
@@ -208,20 +293,21 @@ host.refuse = nil
 hosting = false -- or downloads are turned off
 get()
 both(500)
-fails("didn't answer")
+fails("did not respond")
 hosting = true
 strangers.guest = true
+local before = #sends
 get()
 both(500)
-fails("didn't answer")
-same(#host.asked > 0 and sends[3], nil)
+fails("did not respond")
+same(#sends, before)
 strangers = { host = true }
 get()
 fails("only be downloaded from Steam friends")
 strangers = {}
 guest.offline = true
 get()
-fails("could not reach")
+fails("could not connect")
 guest.offline = false
 get()
 guest.share.cancel()
@@ -234,7 +320,7 @@ assert(result:find("^true"), result)
 guest.full = true
 get()
 both(20)
-fails("enough free space")
+fails("free disk space")
 guest.full = false
 -- Steam takes no more for a while, and then the connection is gone.
 host.busy = true
@@ -247,7 +333,7 @@ assert(result:find("^true"), result)
 host.busy = true
 get()
 both(1300)
-fails("didn't answer")
+fails("did not respond")
 host.busy = false
 both(5)
 
@@ -283,7 +369,7 @@ local hash = ("b"):rep(64)
 for _, offer in ipairs({ "S2 0 5 1 2.0 " .. hash, "S2 10 5 1 2.0 " .. ("c"):rep(64), "S2 10 5 1 3.0 " .. hash,
     "S2 10 5 1 2.0 bbbbbbbbb", "S2 10 5 2 2.0 " .. hash, "S2 nonsense" }) do
     lies(offer)
-    fails("something else")
+    fails("doesn't match")
 end
 lies("N nonsense")
 fails("can't send this mod")
@@ -295,7 +381,7 @@ mail = { { from = "host", to = "guest", text = "S2 9 5 1 2.0 " .. hash } }
 guest.step()
 mail, parcels = {}, { { from = "other", to = "guest", data = ("x"):rep(9) }, { from = "host", to = "guest", data = "x" } }
 guest.step()
-fails("part of the download was wrong")
+fails("art of the download was invalid")
 get()
 guest.share.cancel()
 

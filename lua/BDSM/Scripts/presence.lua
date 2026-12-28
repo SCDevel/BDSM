@@ -1,10 +1,11 @@
 -- What a host tells others about the game, through Steam: a short text such as
 -- "2;7777;27627648;0;tdm;TDM_Airsoft" with the protocol, port, game build, a code
 -- for the mods that everyone needs, mode and map. A second text lists those mods,
--- such as "zombies=0.7.0=b25e57aa". Both come from another computer, so they are
+-- such as "zombies_extended=0.7.0=b25e57aa". Both come from another computer, so they are
 -- checked.
 
 local maps = require("maps")
+local mods = require("mods")
 
 local presence = {}
 
@@ -90,6 +91,7 @@ end
 --   missing          this player doesn't have it
 --   version, files   the host has another copy
 --   off, extra       only the host uses it, or only this player
+--   blocked          turned on, but something it needs is missing
 --   restart          fine from the next start on
 function presence.differences(session, wanted, mode)
     local list, seen = {}, {}
@@ -101,16 +103,20 @@ function presence.differences(session, wanted, mode)
         if host and host.version ~= copy.version then
             kind, text = "version", ("the host has version %s, you have %s."):format(host.version, copy.version)
         elseif host and host.hash ~= copy.hash:sub(1, HASH) then
-            kind, text = "files", "your files are not the same as the host's, for example because one of you changed them."
+            kind, text = "files", "your files differ from the host's."
         elseif host and mod.status ~= "on" then
-            kind, text = "off", "turn it on under MODS."
+            kind, text = "off", "turned off. Turn it on under MODS."
+        elseif host and (mod.assets_ready == false or mods.unmet(session, mod)) then
+            local unmet = mods.unmet(session, mod)
+            kind = "blocked"
+            text = "turned on, but can't run. Requires " .. (unmet or "files that are missing") .. "."
         elseif host and (mod.installed or not mod.running) then
-            kind, text = "restart", "it is on, but only runs after a restart."
+            kind, text = "restart", "turned on. Restart required."
         elseif not host and counts(mod, mode) then
             if mod.status == "on" then
-                kind, text = "extra", "the host doesn't use it. Turn it off under MODS."
+                kind, text = "extra", "not used by the host. Turn it off under MODS."
             else
-                kind, text = "restart", "it is off, but still runs until a restart."
+                kind, text = "restart", "turned off. Restart required."
             end
         end
         if kind then
@@ -124,7 +130,7 @@ function presence.differences(session, wanted, mode)
     table.sort(missing)
     for _, id in ipairs(missing) do
         list[#list + 1] = { id = id, name = id, kind = "missing", host = wanted[id],
-            text = ("you don't have this mod. The host uses version %s."):format(wanted[id].version) }
+            text = ("not installed. The host uses version %s."):format(wanted[id].version) }
     end
     return list
 end
@@ -134,7 +140,7 @@ end
 -- returns the list of those.
 function presence.problem(session, game, wanted)
     if game.protocol ~= session.protocol or not game.port then
-        return "Can't join: the host uses a different version of BDSM. Everyone in a game needs the same version."
+        return "Can't join: the host uses a different version of BDSM. All players need the same version."
     end
     if game.build ~= session.build then
         return ("Can't join: the host has a different version of Bodycam (build %s, yours is %s). Update the game in Steam."):format(
@@ -144,11 +150,11 @@ function presence.problem(session, game, wanted)
     -- Without mods the code alone says enough.
     local list = presence.differences(session, game.mods == "0" and {} or wanted or {}, game.mode)
     if #list == 0 or not wanted and game.mods ~= "0" then
-        return "Can't join: the host uses different mods. Everyone in a game needs the same ones, in the same version and turned on."
+        return "Can't join: the host uses different mods. All players need the same mods and versions, turned on."
     end
     local lines = {}
     for index, item in ipairs(list) do lines[index] = item.name .. ": " .. item.text end
-    return "Can't join, because of these mods:\n" .. table.concat(lines, "\n") .. "\nThen restart the game through BDSM.",
+    return "Can't join. These mods don't match:\n" .. table.concat(lines, "\n") .. "\nThen restart the game through BDSM.",
         list
 end
 

@@ -47,7 +47,7 @@ cp -r lua/BDSM "$ue4ss_mods/BDSM"
 cp -r lua/shared/BDSM "$ue4ss_mods/shared/BDSM"
 # Mods that players get with BDSM. By name, because mods/ can also hold others.
 mkdir "$bundle/mods"
-cp -r mods/zombies "$bundle/mods/zombies"
+cp -r mods/zombies_extended "$bundle/mods/zombies_extended"
 
 cp LICENSE "$bundle/licences/BDSM.txt"
 mv "$bundle/ue4ss/LICENSE" "$bundle/licences/UE4SS.txt"

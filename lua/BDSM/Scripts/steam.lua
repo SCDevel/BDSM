@@ -89,7 +89,8 @@ function steam.available()
     return helpers():IsSteamAvailable() and default("SteamProUser"):BLoggedOn()
 end
 
--- Returns friends who are online, those with a game first.
+-- Returns friends who are online, those with a game first. `mods` are those that
+-- their game needs, if known.
 function steam.friends()
     local friends, list = api(), {}
     for index = 0, friends:GetFriendCount({ FRIENDS }) - 1 do
@@ -100,6 +101,7 @@ function steam.friends()
                 id = to_text(id),
                 name = friends:GetFriendPersonaName(id):ToString(),
                 game = presence.decode(friends:GetFriendRichPresence(id, KEY):ToString()),
+                mods = presence.decode_mods(friends:GetFriendRichPresence(id, MODS_KEY):ToString()),
             }
         end)
         if friend then list[#list + 1] = friend end

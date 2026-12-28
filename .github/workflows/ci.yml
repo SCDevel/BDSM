@@ -29,8 +29,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: luac5.4 -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies/Scripts/*.lua
-      - run: lua5.4 tests/lua/run.lua && lua5.4 tests/lua/menu.lua && lua5.4 tests/lua/share.lua && lua5.4 tests/lua/zombies.lua
+      - run: luac5.4 -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies_extended/Scripts/*.lua
+      - run: lua5.4 tests/lua/run.lua && lua5.4 tests/lua/menu.lua && lua5.4 tests/lua/share.lua && lua5.4 tests/lua/window.lua && lua5.4 tests/lua/commands.lua && lua5.4 tests/lua/downloads.lua && lua5.4 tests/lua/zombies.lua
 
   windows:
     runs-on: windows-latest

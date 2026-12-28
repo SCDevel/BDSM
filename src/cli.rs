@@ -16,6 +16,10 @@ pub struct Cli {
     #[arg(long)]
     pub check: bool,
 
+    /// Start without mods, only this time.
+    #[arg(long)]
+    pub safe: bool,
+
     /// Extra options passed to the game, after `--`.
     #[arg(last = true)]
     pub game_args: Vec<String>,

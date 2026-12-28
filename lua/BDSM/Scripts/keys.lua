@@ -3,7 +3,7 @@
 -- Names are those of UE4SS's `Key` table. UE4SS can't remove a binding, so each
 -- key is bound at most once and passed on to whoever wants it now.
 
-local BDSM = require("BDSM")
+local shared = require("BDSM.keys")
 
 local keys = {}
 
@@ -90,7 +90,7 @@ local function pressed(name, held)
         return
     end
     if name == CANCEL then return finish(nil) end
-    if BDSM.MODIFIERS[name] then return finish_later(name, HOLD_LIMIT) end
+    if shared.MODIFIERS[name] then return finish_later(name, HOLD_LIMIT) end
     if name == "LEFT_MOUSE_BUTTON" then
         if os.clock() < capture_began + CLICK_BEGAN_WITHIN then return end
         clicked = held .. name
@@ -102,7 +102,7 @@ end
 local function bind(name)
     name = name:match("[^+]+$") or name
     if bound[name] == nil then
-        bound[name] = BDSM.on_press(name, function(held) pressed(name, held) end)
+        bound[name] = shared.on_press(name, function(held) pressed(name, held) end)
     end
     return bound[name]
 end
@@ -114,7 +114,7 @@ function keys.start()
     for name in pairs(Key) do
         if not name:find("^IME_") then bind(name) end
     end
-    for name in pairs(BDSM.MODIFIERS) do bind(name) end
+    for name in pairs(shared.MODIFIERS) do bind(name) end
 end
 
 -- Moves an action from one key to another. Returns false if there is no such key.

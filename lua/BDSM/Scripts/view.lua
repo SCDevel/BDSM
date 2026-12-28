@@ -4,6 +4,7 @@
 local UEHelpers = require("UEHelpers")
 local keys = require("keys")
 local pages = require("pages")
+local window = require("window")
 
 local view = {}
 
@@ -17,13 +18,15 @@ local ACCENT = { R = 0.55, G = 0.02, B = 0.02, A = 1.0 }
 local GREEN = { R = 0.03, G = 0.36, B = 0.06, A = 1.0 }
 local GREY = { R = 0.09, G = 0.09, B = 0.095, A = 1.0 }
 local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
+local BLACK = { R = 0.0, G = 0.0, B = 0.0, A = 1.0 }
 local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
 
 local FILL = { SizeRule = 1, Value = 1.0 }
-local FILL_SLOT, TOP, CENTER = 0, 1, 2
+local FILL_SLOT, TOP, LEFT, CENTER = 0, 1, 1, 2
 local PASS_THROUGH = 3 -- visible, but gets no clicks, and neither does what it holds
 local TEXT_SIZE, TITLE_SIZE, CHILD_SIZE = 22, 26, 20
 local INDENT, NESTED_INDENT = 56, 84
+local PROGRESS_WIDTH = 800.0
 
 -- Buttons can only call engine functions, so each one calls this harmless
 -- function on itself, and the hook below finds out which button it was.
@@ -147,11 +150,16 @@ function View:action(run)
         if not self:is_valid() then return end
         self:read_inputs()
         local ok, problem = pcall(run, function(message)
-            if self:is_valid() then self:show(message) end
+            if self:is_valid() then
+                self:show(message)
+            elseif self.state.redraw then
+                -- The menu was closed meanwhile, and may be open again.
+                self.state.redraw(message)
+            end
         end)
         if not ok then
             print("[BDSM] menu: " .. tostring(problem) .. "\n")
-            self:show("That failed; see data/ue4ss/UE4SS.log")
+            self:show("Action failed. See data/ue4ss/UE4SS.log.")
         end
     end
 end
@@ -162,16 +170,60 @@ function View:input(row)
     local input = create("EditableTextBox", self.tree)
     input:SetText(FText(self.state[row.input] or ""))
     input:SetHintText(FText(row.hint or ""))
+    -- The game's style writes in light grey on white. It only counts before the field
+    -- is shown.
+    local style = input.WidgetStyle
+    if style then
+        for _, name in ipairs({ "ForegroundColor", "FocusedForegroundColor" }) do
+            style[name].SpecifiedColor, style[name].ColorUseRule = BLACK, 0
+        end
+        style.TextStyle.ColorAndOpacity.SpecifiedColor, style.TextStyle.ColorAndOpacity.ColorUseRule = BLACK, 0
+    end
     box:SetContent(input)
-    self.inputs[row.input] = input
+    self.inputs[row.input], self.typed[row.input] = input, self.state[row.input] or ""
     return box
 end
 
--- Remembers what was typed, because redrawing replaces the text fields.
+-- Remembers what was typed, because redrawing replaces the text fields. Only what is new
+-- to the field, so that actions can change or empty it.
 function View:read_inputs()
     for name, input in pairs(self.inputs) do
-        if input:IsValid() then self.state[name] = input:GetText():ToString() end
+        local text = input:IsValid() and input:GetText():ToString()
+        if text and text ~= self.typed[name] then self.state[name], self.typed[name] = text, text end
     end
+end
+
+-- A text with a bar below it, which `tick` moves without drawing the page again.
+function View:progress(row)
+    local border = create("Border", self.tree)
+    border:SetBrushColor(ROW)
+    border:SetPadding(margin(16, 12))
+    local lines = create("VerticalBox", self.tree)
+    border:SetContent(lines)
+    lines:AddChildToVerticalBox(self:text(row.label))
+    local whole = create("Overlay", self.tree)
+    local slot = lines:AddChildToVerticalBox(whole)
+    slot:SetHorizontalAlignment(LEFT)
+    slot:SetPadding(margin(0, 10))
+    whole:AddChildToOverlay(self:bar(PROGRESS_WIDTH, 16.0, BUTTON)):SetHorizontalAlignment(LEFT)
+    local filled = self:bar(0.0, 16.0, GREEN)
+    whole:AddChildToOverlay(filled):SetHorizontalAlignment(LEFT)
+    local text = self:text("", CHILD_SIZE)
+    lines:AddChildToVerticalBox(text)
+    self.moving = { read = row.progress, filled = filled, text = text }
+    self:tick()
+    return border
+end
+
+-- Call regularly while the menu is shown.
+function View:tick()
+    local moving = self.moving
+    if not moving or not moving.filled:IsValid() then return end
+    local part, text = moving.read()
+    if text == moving.shown and part == moving.part then return end
+    moving.shown, moving.part = text, part
+    moving.filled:SetWidthOverride(PROGRESS_WIDTH * part)
+    moving.text:SetText(FText(text))
 end
 
 function View:is_typing()
@@ -188,6 +240,7 @@ function View:row(row, first)
         text:SetAutoWrapText(true)
         return text
     end
+    if row.progress then return self:progress(row) end
     if row.section then
         local button = self:button(
             self:arrow_label(row.section, TEXT_SIZE, row.open), SECTION_ROW, self:action(row.press), nil, true)
@@ -229,6 +282,7 @@ function View:row(row, first)
         if row.cancel then cancel_button = button:GetAddress() end
     end
     if row.more then add_button("+", row.more) end
+    for _, button in ipairs(row.buttons or {}) do add_button(button.text, button.press) end
     if not row.title then return border end
 
     -- A red bar on the left marks the start of a mod.
@@ -238,6 +292,50 @@ function View:row(row, first)
     return marked
 end
 
+-- Fills the left side: the menu's pages, or the way back and the tabs of a mod's own
+-- page.
+function View:navigate()
+    local open = self.state.window
+    local titles = {}
+    if open then
+        titles = open.tabs
+    else
+        for index, page in ipairs(pages.list) do titles[index] = page.title end
+    end
+    local shown = (open and open.mod.id or "") .. "\n" .. table.concat(titles, "\n")
+    if shown ~= self.navigated then
+        self.navigated = shown
+        for _, address in ipairs(self.tab_buttons) do handlers[address] = nil end
+        self.tabs, self.tab_buttons = {}, {}
+        self.navigation:ClearChildren()
+        local function add_tab(title, run)
+            local button = self:button(title, BUTTON, function()
+                if self:is_valid() then run() end
+            end)
+            self.tab_buttons[#self.tab_buttons + 1] = button:GetAddress()
+            self.navigation:AddChildToVerticalBox(button):SetPadding(margin(0, 4))
+            return button
+        end
+        if open then
+            add_tab("< BACK", function()
+                self.state.window = nil
+                self:show()
+            end)
+        end
+        for index, title in ipairs(titles) do
+            self.tabs[index] = add_tab(title, function()
+                if open then window.select(self.state, title) else self:select(index) end
+            end)
+        end
+        if self.close then add_tab("CLOSE", self.close) end
+    end
+    for index, button in ipairs(self.tabs) do
+        local current = index == self.page
+        if open then current = titles[index] == open.tab end
+        button:SetBackgroundColor(current and ACCENT or BUTTON)
+    end
+end
+
 -- Redraws the current page, with a message below it.
 function View:show(message)
     for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
@@ -245,16 +343,23 @@ function View:show(message)
     self:read_inputs()
     -- Set when something elsewhere needs the player on a certain page.
     for index, page in ipairs(pages.list) do
-        if page.title == self.state.open_page then self.page, self.state.open_page = index, nil end
+        if page.title == self.state.open_page then
+            self.page, self.state.open_page, self.state.window = index, nil, nil
+        end
     end
-    self.inputs = {}
-    for index, button in ipairs(self.tabs) do
-        button:SetBackgroundColor(index == self.page and ACCENT or BUTTON)
-    end
+    self.inputs, self.typed, self.moving = {}, {}, nil
+    self:navigate()
+    local open = self.state.window
     local offset = self.content:GetScrollOffset()
+    if open then
+        open.page = self.page -- where BACK leads, also from another place
+        if open.to_start then offset = 0.0 end
+        open.to_start = open.to_start and open.waiting ~= nil
+    end
     cancel_button = nil
     self.content:ClearChildren()
-    for index, row in ipairs(pages.list[self.page].rows(self.session, self.state, self.place)) do
+    for index, row in ipairs(open and pages.window(self.state, self.place)
+        or pages.list[self.page].rows(self.session, self.state, self.place)) do
         self.content:AddChild(self:row(row, index == 1)):SetPadding(row_margin(row, index == 1))
     end
     self.content:SetScrollOffset(offset)
@@ -321,11 +426,13 @@ function view.create(session, state, place, font_source, close)
         state = state,
         place = place,
         inputs = {},
+        typed = {},
         font_source = font_source,
-        page = 1,
+        page = state.window and state.window.page or 1,
         tabs = {},
         tab_buttons = {},
         row_buttons = {},
+        close = close,
     }, View)
 
     local background = create("Border", self.tree)
@@ -339,20 +446,8 @@ function view.create(session, state, place, font_source, close)
     local left = create("SizeBox", self.tree)
     left:SetWidthOverride(300.0)
     columns:AddChildToHorizontalBox(left)
-    local navigation = create("VerticalBox", self.tree)
-    left:SetContent(navigation)
-    local function add_tab(title, run)
-        local button = self:button(title, BUTTON, run)
-        self.tab_buttons[#self.tab_buttons + 1] = button:GetAddress()
-        navigation:AddChildToVerticalBox(button):SetPadding(margin(0, 4))
-        return button
-    end
-    for index, page in ipairs(pages.list) do
-        self.tabs[index] = add_tab(page.title, function()
-            if self:is_valid() then self:select(index) end
-        end)
-    end
-    if close then add_tab("CLOSE", close) end
+    self.navigation = create("VerticalBox", self.tree)
+    left:SetContent(self.navigation)
 
     local right = create("VerticalBox", self.tree)
     local slot = columns:AddChildToHorizontalBox(right)

@@ -12,11 +12,11 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
 style() {
-    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies/Scripts/*.lua && bash -n scripts/*.sh && scripts/check-files.sh
+    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies_extended/Scripts/*.lua && bash -n scripts/*.sh && scripts/check-files.sh
 }
 native() {
     cargo clippy --quiet --workspace --all-targets --locked -- -D warnings &&
-        cargo test --quiet --workspace --locked && lua tests/lua/run.lua && lua tests/lua/menu.lua && lua tests/lua/share.lua && lua tests/lua/zombies.lua
+        cargo test --quiet --workspace --locked && lua tests/lua/run.lua && lua tests/lua/menu.lua && lua tests/lua/share.lua && lua tests/lua/window.lua && lua tests/lua/commands.lua && lua tests/lua/downloads.lua && lua tests/lua/zombies.lua
 }
 windows() {
     local flags=(--quiet --workspace --all-targets --locked --target "$TARGET" --target-dir target/xw)

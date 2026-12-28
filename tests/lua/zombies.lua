@@ -1,6 +1,6 @@
 -- Plays through the zombies mod with stand-ins for the game and UE4SS.
 -- Run from the repository: lua tests/lua/zombies.lua
-package.path = "mods/zombies/Scripts/?.lua;" .. package.path
+package.path = "mods/zombies_extended/Scripts/?.lua;" .. package.path
 
 local options = {
     limit_ammo = true, starting_magazines = 3.0, min_magazines = 5.0, max_magazines = 5.0, box_refill = "every round",
@@ -9,10 +9,12 @@ local options = {
     cold_speed = 40.0, cold_time = 4.0,
 }
 local changed
-local notes, command = {}, nil
+local notes, command, arrived, told = {}, nil, false, nil
+local draw_page
 package.loaded.BDSM = {
-    options = function(_, run) changed = run return options end,
-    message = function(text) notes[#notes + 1] = text end,
+    host_options = function(_, run) changed = run return options, function() return arrived end end,
+    settings_page = function(_, draw) draw_page = draw end,
+    message = function(text, player) notes[#notes + 1], told = text, player end,
     command = function(name, _, run) command = name == "ammo" and run end,
 }
 
@@ -76,7 +78,6 @@ local OPEN = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaste
 local HIT = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Fire/GA_Fire_Base.GA_Fire_Base_C:ProcessHitEvent"
 local CHECK = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:SetMagCheckHudVisibility"
 local SHOT = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:Multicast - ProcessCosmeticData"
-local MESSAGE = "/Script/Engine.PlayerController:ClientMessage"
 local BULLETS = "FXMaterialDataTable_GenericBullets$"
 local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
 
@@ -243,7 +244,7 @@ end
 -- Limited ammo ----------------------------------------------------------------
 
 local normal, red = new_box("BP_WeaponsBox_C", 1), new_box("BP_WeaponsBoxLoadout_C", 2)
-dofile("mods/zombies/Scripts/main.lua")
+dofile("mods/zombies_extended/Scripts/main.lua")
 step()
 same(tags, 0)
 local gun = new_gun({ 17, 17, 17, 17 })
@@ -568,6 +569,7 @@ same(check(gun_with("tracer")), "11/17 (45)\nTracer")
 
 -- The player's own health, only in their own gun and only if they want to see it.
 pawn.CharacterSet = { Health = { CurrentValue = 79.5 } }
+function pawn:GetController() return nil end
 function pawn:GetSurvivorStatuts(found)
     found.SurvivorComponant = object("Status", { GetMaxHealth = function() return 100.0 end })
 end
@@ -766,18 +768,15 @@ search()
 run_later()
 holds(gun, "17,12")
 options.loot_mode = "fill the magazine"
--- Another player is told through the game's connection.
+-- Whoever found it is told, wherever they are.
 local far = object("Controller")
-function far:ClientMessage(text, kind) self.got = kind .. "=" .. text end
-pawn.IsLocallyControlled, pawn.GetController = function() return false end, function() return far end
+pawn.GetController = function() return far end
 body(50.0)
 loaded(16.0)
 step()
 search()
-same(far.got, "BDSM.zombies.found=1")
-pawn.IsLocallyControlled = function() return true end
-hooks[MESSAGE][1](param({}), param("1"), param("BDSM.zombies.found"))
 same(notes[#notes], "+1 round")
+same(told, far)
 options.loot_ammo = false
 body(50.0)
 loaded(5.0)
@@ -837,7 +836,7 @@ step()
 same(kind_of(gun), nil)
 command("cryo")
 same(kind_of(gun), "cryogenic")
-same(notes[#notes], "This gun now has: Cryogenic.")
+same(notes[#notes], "Ammo set to: Cryogenic.")
 command("Hollow")
 same(kind_of(gun), "hollow")
 same(#gun.ItemTags.GameplayTags, 2)
@@ -860,20 +859,11 @@ pawn.gun = gun
 
 -- Several players -------------------------------------------------------------------------
 
--- The host sends its settings to others once, and again when they change.
-local messages = {}
 local other = object("Controller", { IsLocalController = function() return false end })
-function other:ClientMessage(text, kind) messages[#messages + 1] = { text = text, kind = kind } end
-state.PlayerArray[2] = object("State", { PawnPrivate = none, GetOwner = function() return other end })
-steps(3)
-same(#messages, 1)
 options.cold_speed, options.limit_ammo = 20.0, false
 steps(3)
-same(#messages, 2)
 round(11)
-step() -- again in every round
-same(#messages, 3)
-state.PlayerArray[2] = nil
+step()
 
 -- Leaves the match for a moment, then plays another one.
 local function next_match(host)
@@ -882,18 +872,17 @@ local function next_match(host)
     hosting, state.alive, in_match = host, true, true
 end
 
--- The same mod as a guest, with other settings: those of the host count.
-local function receive(message) hooks[MESSAGE][1](param({}), param(message.text), param(message.kind)) end
+-- The same mod as a guest. BDSM puts the host's settings in place of the own ones.
 next_match(false)
-options.cold_speed, options.limit_ammo, options.red_first = 90.0, true, 1.0
+options.limit_ammo = true
 tags = 1
 step()
 same(tags, 1) -- not known yet what the host wants
-receive({ text = "cold_speed=10.0", kind = "Event" }) -- not from this mod
-receive({ text = "limit_ammo=true", kind = "BDSM.zombies" })
+arrived = true
 step()
 same(tags, 0)
-receive(messages[3])
+options.limit_ammo = false
+changed("limit_ammo")
 step()
 same(tags, 1) -- endless, as the host wants it
 zombie = new_zombie()
@@ -910,7 +899,8 @@ steps(3)
 same(zombie.CharacterSet.Health.CurrentValue, 100.0)
 same(zombie.light.alive, true)
 
--- Hosting again: what the last host wanted is forgotten at once.
+-- Hosting again, with the own settings.
+options.cold_speed, options.limit_ammo, options.red_first, arrived = 90.0, true, 1.0, false
 next_match(true)
 zombie = new_zombie()
 step()
@@ -951,22 +941,19 @@ gun = new_gun({ 17, 17 })
 gun.ItemTags.GameplayTags[1].TagName = "Item.PrimaryWeapon"
 pawn.gun, tags = gun, 1
 command("cryo")
-same(notes[#notes], "The ammo can only be changed in a game.")
+same(notes[#notes], "Ammo can only be changed during a match.")
 elsewhere = object("GameState", {
     kind = "BodycamGameState", PlayerArray = { own_state }, IsMatchTeamBased = function() return true end,
 })
 elsewhere.PlayerArray[2] = object("State", { PawnPrivate = none, GetOwner = function() return other end })
 options.special_guns, options.infinite_health = true, true
-messages = {}
 steps(3)
 same(kind_of(gun), nil)
 same(tags, 1)
 same(immune, 0)
-same(#messages, 0)
 command("cryo")
 same(kind_of(gun), "cryogenic")
 steps(2)
-same(#messages, 1)
 same(check(gun), "11/17\nCryogenic")
 local player = new_player()
 shoot("cryogenic", player)
@@ -995,15 +982,49 @@ shoot("cryogenic", pawn) -- nobody hits themselves
 elsewhere.alive, hosting = false, false
 step()
 elsewhere = object("GameState", { kind = "GT_Bodycam_C", PlayerArray = { own_state } })
-receive({ text = "cold_speed=30.0", kind = "BDSM.zombies" }) -- while the map still loads
+options.cold_speed = 30.0
 step()
 player = new_player()
 see(gun_with("cryogenic"), player)
 same(player.CustomTimeDilation, 0.3)
 command("fire")
-same(notes[#notes], "Only the host can change the ammo.")
+same(notes[#notes], "Only the host can change ammo.")
 elsewhere.alive, hosting = false, true
 step()
+
+-- The settings page shows each option of mod.toml in one tab, and only what matters.
+local listed, sections, section = {}, {}, nil
+for line in io.lines("mods/zombies_extended/mod.toml") do
+    local key = line:match("^%[options%.([%w_]+)%]$")
+    if key then listed[#listed + 1] = key end
+    section = line:match('^section = "(.*)"$')
+    if section then sections[listed[#listed]] = section end
+end
+local function options_on_page()
+    local found, seen = {}, 0
+    local function add(key)
+        assert(not found[key], key)
+        found[key], seen = true, seen + 1
+    end
+    local page = { tab = function() return true end, heading = function() end, text = function() end,
+        presets = function() end, option = function(_, key)
+            assert(sections[key], key)
+            add(key)
+        end, options = function(_, name)
+            local before = seen
+            for key, one in pairs(sections) do if one == name then add(key) end end
+            assert(seen > before, name)
+        end }
+    draw_page(page)
+    return found, seen
+end
+options.loot_ammo, options.zombie_health, options.red_boxes, options.limit_ammo = true, true, true, true
+local found, seen = options_on_page()
+for _, key in ipairs(listed) do assert(found[key], key) end
+same(seen, #listed)
+options.limit_ammo = false
+found = options_on_page()
+same(found.loot_chance or found.starting_magazines, nil)
 
 -- Anything that failed inside the mod ends up in its log.
 for _, line in ipairs(log) do assert(not line:find("lua:%d+:"), line) end

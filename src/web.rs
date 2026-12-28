@@ -4,7 +4,7 @@
 use std::io;
 
 #[cfg(windows)]
-pub use windows::get;
+pub use windows::download;
 
 /// Always fails, because BDSM only runs as a Windows program.
 ///
@@ -12,8 +12,22 @@ pub use windows::get;
 ///
 /// Returns an error of kind [`io::ErrorKind::Unsupported`].
 #[cfg(not(windows))]
-pub fn get(_url: &str, _limit: usize) -> io::Result<Vec<u8>> {
+pub fn download(_url: &str, _limit: u64, _sink: crate::fetch::Sink) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Downloads a file of at most `limit` bytes into memory.
+///
+/// # Errors
+///
+/// Like [`download`].
+pub fn get(url: &str, limit: usize) -> io::Result<Vec<u8>> {
+    let mut data = Vec::new();
+    download(url, limit as u64, &mut |piece| {
+        data.extend_from_slice(piece);
+        Ok(())
+    })?;
+    Ok(data)
 }
 
 /// A web address split into the parts Windows asks for.
@@ -69,6 +83,7 @@ mod windows {
     use windows_sys::w;
 
     use super::Address;
+    use crate::fetch::Sink;
 
     /// Longest wait for each step of a connection, in milliseconds.
     const TIMEOUT: i32 = 8_000;
@@ -104,13 +119,13 @@ mod windows {
         text.encode_utf16().chain(Some(0)).collect()
     }
 
-    /// Downloads a file of at most `limit` bytes.
+    /// Downloads a file of at most `limit` bytes, and passes it on in pieces.
     ///
     /// # Errors
     ///
     /// Returns an error if the server can't be reached, answers with anything
-    /// but success, or sends more than `limit` bytes.
-    pub fn get(url: &str, limit: usize) -> io::Result<Vec<u8>> {
+    /// but success, sends more than `limit` bytes, or if `sink` fails.
+    pub fn download(url: &str, limit: u64, sink: Sink) -> io::Result<()> {
         let address = Address::parse(url)?;
         let (host, path) = (wide(address.host), wide(address.path));
         let agent = wide(concat!("BDSM/", env!("CARGO_PKG_VERSION")));
@@ -167,7 +182,7 @@ mod windows {
             )));
         }
 
-        let mut data = Vec::new();
+        let mut total = 0;
         let mut buffer = [0_u8; 16 * 1024];
         loop {
             let mut read = 0_u32;
@@ -181,12 +196,13 @@ mod windows {
                 )
             })?;
             if read == 0 {
-                return Ok(data);
+                return Ok(());
             }
-            data.extend_from_slice(&buffer[..read as usize]);
-            if data.len() > limit {
+            total += u64::from(read);
+            if total > limit {
                 return Err(io::Error::other("the file is larger than expected"));
             }
+            sink(&buffer[..read as usize])?;
         }
     }
 }

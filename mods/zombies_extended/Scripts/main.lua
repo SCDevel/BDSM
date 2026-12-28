@@ -10,27 +10,23 @@
 --   * checking the magazine (hold R) also shows all rounds that are left, if
 --     ammo is limited, the kind of special ammo, and the player's health if chosen;
 --   * the health of zombies can be shown, see health.lua.
--- The host decides, also about the settings except those for health, but everyone
+-- Its settings page is in page.lua. The host decides, also about the settings except those for health, but everyone
 -- needs the mod. Other modes are not changed.
 
 local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
-local red, special, sync, loot = require("red"), require("special"), require("sync"), require("loot")
+local red, special, loot = require("red"), require("special"), require("loot")
 local testing, visuals, health = require("testing"), require("visuals"), require("health")
 local BDSM = require("BDSM")
 local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
 
 local apply_style, apply_limit, apply_red -- set below
-local guest, hosts = false, {} -- whether someone else hosts, and their settings
-local own = BDSM.options("zombies", function(key)
+local guest = false -- whether someone else hosts
+-- Their settings count then, except for the health indicators.
+local options, arrived = BDSM.host_options("zombies_extended", function(key)
     if key == "box_refill" then apply_style() end
     if key == "limit_ammo" then apply_limit() end
     if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red(key) end
 end)
--- The settings that count: the host's, if they have arrived.
-local options = setmetatable({}, { __index = function(_, key)
-    if guest and hosts[key] ~= nil then return hosts[key] end
-    return own[key]
-end })
 
 local INTERVAL = 500
 -- Often enough that a running player doesn't get past a body in between.
@@ -60,12 +56,10 @@ local function match()
         if not valid(StaticFindObject(MATCH)) then return end
         game = FindFirstOf("GT_zombie_C")
         if not valid(game) or not in_level(game) then game = nil end
-        -- After a map vote, one match follows the other without a pause. Guests
-        -- keep the host's settings, because the host stays the same.
+        -- After a map vote, one match follows the other without a pause.
         if game then
             forget_match()
             guest = not game:HasAuthority()
-            if not guest then hosts = {} end
         end
     end
     return game
@@ -77,7 +71,7 @@ local other
 local function any_game()
     if match() then return game end
     if not valid(other) then
-        if other then other, guest, hosts = nil, false, {} end
+        if other then other, guest = nil, false end
         local instance = FindFirstOf("GameInstance")
         if not valid(instance) then return end
         local state = StaticFindObject("/Script/Engine.Default__GameplayStatics"):GetGameState(instance)
@@ -85,7 +79,6 @@ local function any_game()
         other = state
         forget_match()
         guest = not other:HasAuthority()
-        if not guest then hosts = {} end
     end
     return other
 end
@@ -113,7 +106,7 @@ local function gun_name(player) return valid(in_hand[player]) and in_hand[player
 
 local function make_finite(pawn)
     -- A guest waits until the host has told whether ammo is limited.
-    if not options.limit_ammo or guest and not next(hosts) then return end
+    if not options.limit_ammo or guest and not arrived() then return end
     local abilities = ability_library():GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     if abilities:GetGameplayTagCount({ TagName = FName(ENDLESS) }) > 0 then
@@ -344,11 +337,8 @@ local function search_body(pawn)
     if fits > 0 then set_loaded(ammo, loaded + fits) end
     if spare > 0 then set_magazines(manager, rounds.pack(spare_rounds(manager) + spare, size)) end
     say("found ammo: %d loaded, %d spare", fits, spare)
-    if pawn:IsLocallyControlled() then
-        BDSM.message(sync.found_text(fits + spare))
-    else
-        sync.send_found(pawn:GetController(), fits + spare)
-    end
+    local found = fits + spare
+    BDSM.message(("+%d %s"):format(found, found == 1 and "round" or "rounds"), pawn:GetController())
 end
 
 -- 2. Boxes ------------------------------------------------------------------
@@ -415,7 +405,7 @@ local function show_ammo(gun, loaded, size)
     if limited then text = ("%s (%d)"):format(text, loaded + spare_rounds(gun.MagazineManager)) end
     if kind then text = text .. "\n" .. kind.name end
     local left
-    if match() and own.mag_check_health and valid(gun.CharacterOwner) and gun.CharacterOwner:IsLocallyControlled() then
+    if match() and options.mag_check_health and valid(gun.CharacterOwner) and gun.CharacterOwner:IsLocallyControlled() then
         try("the player's health", function() left = health.of_player(gun.CharacterOwner) end)
     end
     if left then text = text .. "\nHealth " .. left end
@@ -462,12 +452,6 @@ local function hook_loaded()
     end
 end
 
-sync.listen(own, function(settings)
-    local limited = options.limit_ammo
-    hosts = settings
-    if options.limit_ammo ~= limited then apply_limit() end
-end, BDSM.message)
-
 -- The gun that the player at this computer has in hand, or nil.
 local function own_gun()
     local gun
@@ -486,7 +470,6 @@ function forget_match()
     loot.left_match()
     testing.left_match()
     health.left_match()
-    sync.again()
     try("special ammo", special.left_match)
 end
 
@@ -497,17 +480,13 @@ local function step_elsewhere()
     local gun
     try("own gun", function() gun = own_gun() end)
     try("special ammo", special.step, gun, options)
-    try("settings", function()
-        if not guest and testing.any_chosen() then sync.send(own, other.PlayerArray) end
-    end)
 end
 
 local playing = false
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then
-        -- Only once, as the next host's settings can arrive while the map still loads.
         if playing then
-            playing, guest, hosts = false, false, {}
+            playing, guest = false, false
             forget_match()
         end
         return step_elsewhere()
@@ -518,7 +497,7 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     local gun
     try("own gun", function() gun = own_gun() end)
     try("special ammo", special.step, gun, options)
-    try("health", health.look, own, gun)
+    try("health", health.look, options, gun)
     try("dead zombies", function()
         if hosting() and options.loot_ammo and options.limit_ammo then loot.look() else loot.left_match() end
     end)
@@ -531,7 +510,6 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     end)
     try("rounds", function()
         if not hosting() then return end
-        sync.send(own, game.PlayerArray)
         red.step(options, #game.PlayerArray, in_use)
         local now = game.WaveManagerComponent.CurrentWave
         if now == wave then return end
@@ -539,7 +517,6 @@ LoopInGameThreadWithDelay(INTERVAL, function()
             apply_style()
             apply_red()
         else
-            sync.again()
             -- Again in every round, for boxes in parts of the map that load later.
             set_timers()
             if boxes.refill(box_style(), now) then say("round %d: refilled %d boxes", now, reset_boxes()) end
@@ -562,9 +539,11 @@ LoopInGameThreadWithDelay(FRAME, function()
 end)
 
 BDSM.command("ammo", testing.USAGE, function(name)
-    if not any_game() then return BDSM.message("The ammo can only be changed in a game.") end
-    if guest then return BDSM.message("Only the host can change the ammo.") end
+    if not any_game() then return BDSM.message("Ammo can only be changed during a match.") end
+    if guest then return BDSM.message("Only the host can change ammo.") end
     BDSM.message(testing.set_ammo(own_gun(), name or ""))
 end)
+
+BDSM.settings_page("zombies_extended", require("page")(options))
 
 say("ready")

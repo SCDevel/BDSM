@@ -1,7 +1,8 @@
-id = "zombies"
+id = "zombies_extended"
 name = "Zombies: Extended Edition"
-version = "0.9.3"
+version = "0.10.0"
 modes = ["zb"]
+settings_page = true
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]
@@ -63,7 +64,12 @@ name = "Amount"
 section = "Ammo from zombies"
 type = "choice"
 default = "up to a full magazine"
-choices = ["up to a full magazine", "fill the magazine", "random, rest as spare", "one spare magazine"]
+choices = [
+    "up to a full magazine",
+    "fill the magazine",
+    "random, rest as spare",
+    "one spare magazine",
+]
 
 # "game default" leaves the boxes to the game's own timer. The other choices
 # switch that timer off, except "every round + timer", which uses both.
@@ -72,7 +78,15 @@ name = "Refill"
 section = "Mystery boxes"
 type = "choice"
 default = "every round"
-choices = ["every round", "every round + timer", "every 2 rounds", "every 3 rounds", "every 5 rounds", "only once", "game default"]
+choices = [
+    "every round",
+    "every round + timer",
+    "every 2 rounds",
+    "every 3 rounds",
+    "every 5 rounds",
+    "only once",
+    "game default",
+]
 
 # Red boxes are the ones that give the guns of the player's loadout in the normal
 # game. Off: they do that again, and refill like the other boxes.
@@ -226,16 +240,19 @@ min = 1
 max = 30
 step = 1
 
-# Each player chooses these for themselves; the host's settings don't count here.
+# Each player chooses these for themselves; the host's settings don't count here:
+# they are `personal`.
 [options.zombie_health]
 name = "Zombie health"
 section = "Health indicators"
+personal = true
 type = "toggle"
 default = false
 
 [options.zombie_health_style]
 name = "Zombie health: shown as"
 section = "Health indicators"
+personal = true
 type = "choice"
 default = "bar above the head"
 choices = ["bar above the head", "percentage when aiming"]
@@ -243,6 +260,7 @@ choices = ["bar above the head", "percentage when aiming"]
 [options.mag_check_health]
 name = "Your health in the magazine check"
 section = "Health indicators"
+personal = true
 type = "toggle"
 default = false
 
@@ -259,3 +277,16 @@ name = "Special ammo in every gun"
 section = "Testing"
 type = "toggle"
 default = false
+
+# NORMAL has the defaults from above.
+[presets.easy]
+name = "Easy"
+options = { limit_ammo = true, starting_magazines = 10, min_magazines = 8, max_magazines = 40, loot_ammo = true, loot_chance = 40, loot_mode = "fill the magazine", box_refill = "every round", red_boxes = true, red_ammo = 1.5, red_first = 3, red_every = 2, red_guns = "one per player", hollow_damage = 100, piercing_walls = 80, burn_damage = 70, burn_time = 5, tracer_damage = 20, tracer_time = 12, cold_speed = 30, cold_time = 6 }
+
+[presets.normal]
+name = "Normal"
+options = { limit_ammo = true, starting_magazines = 6, min_magazines = 4, max_magazines = 33, loot_ammo = true, loot_chance = 25, loot_mode = "up to a full magazine", box_refill = "every round", red_boxes = true, red_ammo = 1.1, red_first = 5, red_every = 3, red_guns = "one", hollow_damage = 60, piercing_walls = 60, burn_damage = 50, burn_time = 5, tracer_damage = 0, tracer_time = 8, cold_speed = 40, cold_time = 4 }
+
+[presets.hard]
+name = "Hard"
+options = { limit_ammo = true, starting_magazines = 4, min_magazines = 2, max_magazines = 8, loot_ammo = true, loot_chance = 15, loot_mode = "up to a full magazine", box_refill = "every 3 rounds", red_boxes = true, red_ammo = 1, red_first = 8, red_every = 5, red_guns = "one", hollow_damage = 40, piercing_walls = 40, burn_damage = 30, burn_time = 5, tracer_damage = 0, tracer_time = 6, cold_speed = 60, cold_time = 3 }

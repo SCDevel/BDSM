@@ -12,12 +12,19 @@ local function quote(text)
     return '"' .. text:gsub('[%c"\\\127]', function(char) return ("\\u%04X"):format(char:byte()) end) .. '"'
 end
 
--- Writes a flat table as TOML, with sorted keys.
+local function encode_value(value)
+    if type(value) == "string" then return quote(value) end
+    if type(value) ~= "table" then return tostring(value) end
+    local parts = {}
+    for key, part in pairs(value) do parts[#parts + 1] = quote(key) .. " = " .. encode_value(part) end
+    table.sort(parts)
+    return "{ " .. table.concat(parts, ", ") .. " }"
+end
+
+-- Writes a table as TOML, with sorted keys.
 function launcher.encode(request)
     local lines = {}
-    for key, value in pairs(request) do
-        lines[#lines + 1] = key .. " = " .. (type(value) == "string" and quote(value) or tostring(value))
-    end
+    for key, value in pairs(request) do lines[#lines + 1] = key .. " = " .. encode_value(value) end
     table.sort(lines)
     return table.concat(lines, "\n") .. "\n"
 end
@@ -52,7 +59,7 @@ function launcher.send(request, done, limit)
             local result, message = reply:match("^(%a+)\n(.*)$")
             done(result == "ok", message or reply)
         elseif attempts == (limit or ATTEMPTS) then
-            done(false, "BDSM.exe did not answer; is it still running?")
+            done(false, "BDSM.exe did not respond. Check that it is still running.")
         else
             ExecuteInGameThreadWithDelay(INTERVAL, check)
         end

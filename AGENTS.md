@@ -16,6 +16,8 @@
 - Do not push to github without confirmation from user.
 - when creating a release do not use the full changelog, only section from latest (relevent) release.
 - keep CHANGELOG.md up to date.
+- all text in the game must be clear, concise and professional: not overly personal, friendly or rude
+- docs/ is only for help and mod docs; a change of the API or menu changes them too
 - no secrets in the repo
 - UE4SS version + hash stay pinned
 - use skills: REA, rust-skills

@@ -18,9 +18,6 @@ local harmless = {}  -- zombies that can't grab: what their grab box reacted to,
 
 function testing.left_match() protected, given, chosen, harmless = {}, {}, {}, {} end
 
--- Whether a gun's ammo was set with the command.
-function testing.any_chosen() return next(chosen) ~= nil end
-
 -- Fast zombies kill at once when a player touches their "grab box", and the tag
 -- doesn't help against that. So the box ignores everything meanwhile. The game
 -- switches the box on and off itself, but leaves this alone.
@@ -107,7 +104,7 @@ function testing.set_ammo(gun, name)
     chosen[gun:GetFullName()], given[gun:GetFullName()] = true, nil
     local text = place and kinds.list[place].name or "Normal ammo"
     say("testing: %s, set by command", text)
-    return "This gun now has: " .. text .. "."
+    return "Ammo set to: " .. text .. "."
 end
 
 return testing

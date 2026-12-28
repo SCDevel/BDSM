@@ -1,6 +1,6 @@
 //! Options a mod offers to players, declared in its `mod.toml`.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::keys::KeyName;
@@ -27,7 +27,7 @@ pub enum OptionError {
 }
 
 /// The value of an option.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OptionValue {
     /// On or off.
@@ -66,6 +66,8 @@ pub struct ModOption {
     pub name: String,
     /// Title of the group in the menu that the option belongs to.
     pub section: Option<String>,
+    /// Whether each player's own value counts, also in somebody else's game.
+    pub personal: bool,
     /// The allowed values.
     pub kind: OptionKind,
     /// The value until the player changes it.
@@ -78,11 +80,15 @@ enum RawOption {
     Toggle {
         name: String,
         section: Option<String>,
+        #[serde(default)]
+        personal: bool,
         default: bool,
     },
     Number {
         name: String,
         section: Option<String>,
+        #[serde(default)]
+        personal: bool,
         default: f64,
         min: f64,
         max: f64,
@@ -91,6 +97,8 @@ enum RawOption {
     Choice {
         name: String,
         section: Option<String>,
+        #[serde(default)]
+        personal: bool,
         default: String,
         choices: Vec<String>,
     },
@@ -105,20 +113,23 @@ impl TryFrom<RawOption> for ModOption {
     type Error = OptionError;
 
     fn try_from(raw: RawOption) -> Result<Self, Self::Error> {
-        let (name, section, kind, default) = match raw {
+        let (name, section, personal, kind, default) = match raw {
             RawOption::Toggle {
                 name,
                 section,
+                personal,
                 default,
             } => (
                 name,
                 section,
+                personal,
                 OptionKind::Toggle,
                 OptionValue::Toggle(default),
             ),
             RawOption::Number {
                 name,
                 section,
+                personal,
                 default,
                 min,
                 max,
@@ -131,16 +142,18 @@ impl TryFrom<RawOption> for ModOption {
                     return Err(OptionError::Range);
                 }
                 let kind = OptionKind::Number { min, max, step };
-                (name, section, kind, OptionValue::Number(default))
+                (name, section, personal, kind, OptionValue::Number(default))
             }
             RawOption::Choice {
                 name,
                 section,
+                personal,
                 default,
                 choices,
             } => (
                 name,
                 section,
+                personal,
                 OptionKind::Choice(choices),
                 OptionValue::Text(default),
             ),
@@ -148,7 +161,13 @@ impl TryFrom<RawOption> for ModOption {
                 name,
                 section,
                 default,
-            } => (name, section, OptionKind::Key, OptionValue::Text(default)),
+            } => (
+                name,
+                section,
+                true,
+                OptionKind::Key,
+                OptionValue::Text(default),
+            ),
         };
         if section
             .as_ref()
@@ -159,6 +178,7 @@ impl TryFrom<RawOption> for ModOption {
         let option = Self {
             name,
             section,
+            personal,
             kind,
             default,
         };

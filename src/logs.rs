@@ -49,10 +49,29 @@ fn read_end(path: &Path) -> std::io::Result<String> {
 
 /// Blanks out what identifies the player or a friend.
 fn redact(text: &str) -> String {
-    redact_numbers(&redact_user_names(text))
+    redact_numbers(&redact_user_names(&redact_blocked(text)))
 }
 
 /// Replaces the names of home folders, such as in `/home/me/` or `C:\Users\me\`.
+/// Leaves out the players that somebody blocked, from the settings.
+fn redact_blocked(text: &str) -> String {
+    let is_blocked = |line: &str| {
+        line.split_once(" = ").is_some_and(|(id, _)| {
+            let id = id.trim().trim_matches('"');
+            id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    };
+    text.split_inclusive('\n')
+        .map(|line| {
+            if is_blocked(line) {
+                "# a blocked player\n"
+            } else {
+                line
+            }
+        })
+        .collect()
+}
+
 fn redact_user_names(text: &str) -> String {
     const PARENTS: [&str; 4] = ["home", "users", "media", "homes"];
     let is_separator = |letter: char| letter == '/' || letter == '\\';
@@ -130,6 +149,10 @@ mod tests {
                 "2026-12-27T23:43:42.488245Z build 27627648, 9.4.0-beta.2, UE 5.7.4",
             ),
             ("Welcome home, players", "Welcome home, players"),
+            (
+                "[blocked]\n0123456789abcdef0123456789abcdef = \"Eve\"\n[mods]",
+                "[blocked]\n# a blocked player\n[mods]",
+            ),
         ] {
             assert_eq!(redact(text), expected);
         }

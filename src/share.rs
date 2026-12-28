@@ -19,6 +19,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
+use crate::mod_updates::ModUpdate;
 use crate::mods::{self, InstalledMod, MANIFEST, ModId, ModVersion};
 
 /// Size of each part but the last. Steam takes up to 1 MB in one message. The
@@ -26,6 +27,8 @@ use crate::mods::{self, InstalledMod, MANIFEST, ModId, ModVersion};
 pub const PART: u64 = 256 * 1024;
 const MAX_FILES: usize = 100_000;
 const MAX_PATH: usize = 200;
+/// Packages from a website can always have this much inside.
+const MIN_UNPACKED: u64 = 1024 * 1024 * 1024;
 
 /// Files that Windows can run, besides everything in `dlls`.
 const PROGRAMS: &[&str] = &[
@@ -214,10 +217,53 @@ pub fn install(
     remove(&folders.incoming)?;
     let new = folders.incoming.join(offer.id.as_str());
     let result = join(download, offer.contents.size)
-        .and_then(|package| unpack(package, &offer.contents, &new))
+        .and_then(|package| unpack(package, &offer.contents, &new, None))
         .and_then(|()| check(&new, offer))
         .and_then(|item| {
             wait_for_start(&new, &offer.id, old, folders)?;
+            Ok(item)
+        });
+    if let Err(error) = remove(&folders.incoming) {
+        tracing::warn!("could not clean up: {error:#}");
+    }
+    result
+}
+
+/// Unpacks a newer version of a mod from a website, for the next start. The player's copy
+/// is kept as a backup. The mod can be the whole package or a folder in it.
+///
+/// # Errors
+///
+/// Returns an error if the package isn't the version that was announced, or if a file
+/// can't be written. Nothing changes then.
+pub fn install_update(
+    package: &Path,
+    id: &ModId,
+    update: &ModUpdate,
+    folders: &Folders,
+) -> Result<InstalledMod> {
+    let _work = work();
+    remove(&folders.incoming)?;
+    let new = folders.incoming.join(id.as_str());
+    let size = std::fs::metadata(package)?.len();
+    let contents = Contents {
+        size,
+        // Unknown, but a small file must not fill the drive.
+        unpacked: size.saturating_mul(20).max(MIN_UNPACKED),
+        programs: update.programs,
+    };
+    let result = File::open(package)
+        .context("could not read the download")
+        .and_then(|file| unpack(file, &contents, &new, Some(id)))
+        .and_then(|()| Ok(mods::load_one(&new)?))
+        .and_then(|item| {
+            ensure!(
+                item.manifest.version == update.version,
+                "the package has version {}, not {}",
+                item.manifest.version.as_str(),
+                update.version.as_str()
+            );
+            wait_for_start(&new, id, OldCopy::Keep, folders)?;
             Ok(item)
         });
     if let Err(error) = remove(&folders.incoming) {
@@ -245,26 +291,45 @@ fn join(download: &Path, size: u64) -> Result<File> {
     File::open(&path).context("could not read the download")
 }
 
-fn unpack(package: File, contents: &Contents, target: &Path) -> Result<()> {
+/// `website` is the mod in a package that wasn't made by BDSM: it can also list folders,
+/// and have everything in one that is named like the mod.
+fn unpack(
+    package: File,
+    contents: &Contents,
+    target: &Path,
+    website: Option<&ModId>,
+) -> Result<()> {
     let mut archive = ZipArchive::new(package).context("the download is not a mod package")?;
     ensure!(archive.len() <= MAX_FILES, "it has too many files");
     let mut names = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive.by_index(index).context("the download is damaged")?;
+        if website.is_some() && entry.is_dir() {
+            continue;
+        }
         ensure!(entry.is_file(), "it holds something else than files");
         let name = entry.name().context("the download is damaged")?;
-        names.push(name.into_owned());
+        names.push((index, name.into_owned()));
     }
-    check_names(names.iter().map(String::as_str))?;
+    let folder = website.map(|id| format!("{id}/")).unwrap_or_default();
+    if !folder.is_empty() && !names.iter().any(|(_, name)| name == MANIFEST) {
+        for (_, name) in &mut names {
+            let inside = name.strip_prefix(&folder).with_context(|| {
+                format!("{name:?} is outside of the folder {folder} in the package")
+            })?;
+            *name = inside.to_owned();
+        }
+    }
+    check_names(names.iter().map(|(_, name)| name.as_str()))?;
     ensure!(
-        contents.programs || !names.iter().any(|name| is_program(name)),
-        "it has programs, but the host said it has none"
+        contents.programs || !names.iter().any(|(_, name)| is_program(name)),
+        "it has programs, but was offered as a mod without any"
     );
 
     // The sizes in the package can be wrong, so what comes out is counted.
     let mut left = contents.unpacked;
-    for (index, name) in names.iter().enumerate() {
-        let path = target.join(name);
+    for (index, name) in names {
+        let path = target.join(&name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -276,7 +341,7 @@ fn unpack(package: File, contents: &Contents, target: &Path) -> Result<()> {
             .with_context(|| format!("could not unpack {name:?}"))?;
         left = left
             .checked_sub(copied)
-            .context("it is larger than the host said")?;
+            .context("it is larger than announced")?;
     }
     Ok(())
 }
@@ -446,7 +511,8 @@ fn swap(new: &Path, target: &Path, id: &ModId, old: OldCopy, folders: &Folders) 
     Ok(())
 }
 
-fn set_aside(target: &Path, id: &ModId, folders: &Folders) -> Result<PathBuf> {
+/// Moves a mod to the backups. Returns where it is.
+pub(crate) fn set_aside(target: &Path, id: &ModId, folders: &Folders) -> Result<PathBuf> {
     let number = list_backups(&folders.backups)
         .iter()
         .filter(|backup| backup.id == *id)
@@ -549,19 +615,24 @@ fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
     Ok(())
 }
 
+/// Whether Windows takes this name for a device, such as `nul.txt`.
+pub(crate) fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    DEVICES.contains(&stem.to_lowercase().as_str())
+}
+
 /// Whether this is a path below the mod's folder that Windows takes as it is.
 fn is_plain(name: &str) -> bool {
     let fine = |part: &str| {
-        let stem = part.split('.').next().unwrap_or_default().trim_end();
         !part.is_empty()
             && !part.ends_with(['.', ' '])
             && !part.contains(|letter: char| letter.is_control() || r#"<>:"\|?*"#.contains(letter))
-            && !DEVICES.contains(&stem.to_lowercase().as_str())
+            && !is_device(part)
     };
     name.len() <= MAX_PATH && name.split('/').all(fine)
 }
 
-fn is_program(name: &str) -> bool {
+pub(crate) fn is_program(name: &str) -> bool {
     name.starts_with("dlls/")
         || name
             .rsplit_once('.')
@@ -866,5 +937,90 @@ mod tests {
         assert_eq!(player.backups().len(), 1);
         let none = bdsm.folders.mods.join("none");
         assert!(restore_original(&none, &id, &player.folders).is_err());
+    }
+
+    fn package(files: &[(&str, &str)]) -> Vec<u8> {
+        let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in files {
+            if name.ends_with('/') {
+                archive
+                    .add_directory(*name, SimpleFileOptions::default())
+                    .unwrap();
+            } else {
+                archive
+                    .start_file(*name, SimpleFileOptions::default())
+                    .unwrap();
+                archive.write_all(text.as_bytes()).unwrap();
+            }
+        }
+        archive.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn updates_from_websites_replace_the_mod_at_the_next_start() {
+        let manifest = "id = \"hud\"\nname = \"HUD\"\nversion = \"2.0\"\n";
+        let main = ("Scripts/main.lua", "new");
+        let nested = [
+            ("hud/", ""),
+            ("hud/mod.toml", manifest),
+            ("hud/Scripts/main.lua", "new"),
+        ];
+        for (files, programs, fine) in [
+            (&[(MANIFEST, manifest), main][..], false, true),
+            (&nested[..], false, true),
+            // Without the mod, with another version, or with files outside of it.
+            (&[main][..], false, false),
+            (
+                &[
+                    (MANIFEST, "id = \"hud\"\nname = \"HUD\"\nversion = \"3\""),
+                    main,
+                ][..],
+                false,
+                false,
+            ),
+            (
+                &[("hud/mod.toml", manifest), ("x/Scripts/main.lua", "")][..],
+                false,
+                false,
+            ),
+            (
+                &[(MANIFEST, manifest), main, ("../a.lua", "")][..],
+                false,
+                false,
+            ),
+            // Programs have to be announced.
+            (
+                &[(MANIFEST, manifest), main, ("dlls/a.dll", "")][..],
+                false,
+                false,
+            ),
+            (
+                &[(MANIFEST, manifest), main, ("dlls/a.dll", "")][..],
+                true,
+                true,
+            ),
+        ] {
+            let player = Player::new();
+            player.add("1.0", "old");
+            let data = package(files);
+            let path = player.root.path().join("package");
+            std::fs::write(&path, &data).unwrap();
+            let update = ModUpdate {
+                version: "2.0".to_owned().try_into().unwrap(),
+                package: crate::fetch::tests::remote(&data, data.len() as u64),
+                programs,
+                changes: String::new(),
+            };
+            let id = "hud".parse().unwrap();
+            let result = install_update(&path, &id, &update, &player.folders);
+            assert_eq!(result.is_ok(), fine, "{files:?}: {result:?}");
+            assert_eq!(player.main(), "old");
+            player.restart();
+            assert_eq!(player.main(), if fine { "new" } else { "old" });
+            assert_eq!(
+                list_backups(&player.folders.backups).len(),
+                usize::from(fine)
+            );
+        }
     }
 }

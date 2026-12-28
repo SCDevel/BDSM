@@ -8,12 +8,15 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
+use crate::assets::{self, Assets};
 use crate::config::ModSettings;
-use crate::options::{ModOption, OptionError, check_key};
+use crate::fetch::WebAddress;
+use crate::options::{ModOption, OptionError, OptionValue, check_key};
+use crate::presets;
 
 /// Name of the manifest file in each mod folder.
 pub const MANIFEST: &str = "mod.toml";
@@ -61,6 +64,16 @@ pub enum ModError {
         /// The ID from the manifest.
         id: ModId,
     },
+    /// A preset has something that the mod has not.
+    #[error("the preset `{preset}` of mod `{id}` can't set `{option}` to that value")]
+    Preset {
+        /// The mod.
+        id: ModId,
+        /// Key of the preset.
+        preset: String,
+        /// Key of the option.
+        option: String,
+    },
     /// There is nothing for UE4SS to run.
     #[error("mod `{0}` has neither a Scripts nor a dlls folder")]
     NoCode(ModId),
@@ -95,7 +108,7 @@ pub enum ModIdError {
 }
 
 /// A mod's ID, which is also its folder name.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct ModId(String);
 
@@ -260,9 +273,34 @@ pub struct Manifest {
     /// Other files and folders that belong to the mod, such as `assets`.
     #[serde(default)]
     pub files: Vec<ExtraPart>,
+    /// Whether the mod draws its own settings page while it runs.
+    #[serde(default)]
+    pub settings_page: bool,
+    /// Other mods that this one can't run without.
+    #[serde(default)]
+    pub needs: Vec<ModId>,
+    /// Where a file tells the newest version of the mod.
+    #[serde(default)]
+    pub update: Option<WebAddress>,
+    /// Files that have to be downloaded before the mod can run.
+    #[serde(default, deserialize_with = "assets::read")]
+    pub assets: Assets,
     /// Settings the mod offers to players, in the order of the file.
     #[serde(default, deserialize_with = "options")]
     pub options: IndexMap<String, ModOption>,
+    /// Named settings that the mod comes with, in the order of the file.
+    #[serde(default)]
+    pub presets: IndexMap<String, ModPreset>,
+}
+
+/// Named settings that a mod comes with.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModPreset {
+    /// Name shown to players.
+    pub name: String,
+    /// The settings. Options that aren't named stay as they are.
+    pub options: BTreeMap<String, OptionValue>,
 }
 
 fn modes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Mode>, D::Error> {
@@ -304,8 +342,20 @@ pub struct InstalledMod {
     pub manifest: Manifest,
     /// Fingerprint of the mod's code.
     pub hash: String,
-    /// Whether the mod is started.
+    /// What the player chose.
     pub status: Status,
+    /// Needed mods that are missing or off. The mod isn't started then.
+    pub unmet: Vec<ModId>,
+    /// Whether the mod's assets are there. It isn't started without them.
+    pub assets_ready: bool,
+}
+
+impl InstalledMod {
+    /// Whether the mod is started.
+    #[must_use]
+    pub fn runs(&self) -> bool {
+        self.status == Status::On && self.unmet.is_empty() && self.assets_ready
+    }
 }
 
 /// A folder in `mods/` that can't be used.
@@ -361,7 +411,43 @@ pub fn load_all(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Resul
             }),
         }
     }
+    find_unmet(&mut mods.installed);
     Ok(mods)
+}
+
+/// Finds the mods whose assets are missing. `folder` has one folder for each mod.
+pub fn check_assets(mods: &mut Mods, folder: &Path) {
+    for item in &mut mods.installed {
+        let own = folder.join(item.manifest.id.as_str());
+        item.assets_ready = assets::are_there(&own, &item.manifest);
+    }
+    find_unmet(&mut mods.installed);
+}
+
+/// Finds the mods that can't run because of others. That can go on in a chain.
+fn find_unmet(mods: &mut [InstalledMod]) {
+    loop {
+        let running: BTreeSet<ModId> = mods
+            .iter()
+            .filter(|item| item.runs())
+            .map(|item| item.manifest.id.clone())
+            .collect();
+        let mut changed = false;
+        for item in &mut *mods {
+            let unmet: Vec<ModId> = item
+                .manifest
+                .needs
+                .iter()
+                .filter(|id| !running.contains(id))
+                .cloned()
+                .collect();
+            changed |= unmet != item.unmet;
+            item.unmet = unmet;
+        }
+        if !changed {
+            return;
+        }
+    }
 }
 
 /// Refuses folders that UE4SS would mistake for another mod.
@@ -436,6 +522,16 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
             id: manifest.id,
         });
     }
+    for (preset, content) in &manifest.presets {
+        let known = presets::usable(&content.options, &manifest);
+        if let Some(option) = content.options.keys().find(|key| !known.contains_key(*key)) {
+            return Err(ModError::Preset {
+                id: manifest.id.clone(),
+                preset: preset.clone(),
+                option: option.clone(),
+            });
+        }
+    }
     if !folder.join("Scripts").is_dir() && !folder.join("dlls").is_dir() {
         return Err(ModError::NoCode(manifest.id));
     }
@@ -449,19 +545,41 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         manifest,
         hash,
         status,
+        unmet: Vec::new(),
+        assets_ready: true,
     })
 }
 
-/// Builds the `mods.txt` that tells UE4SS which mods to start.
+/// Builds the `mods.txt` that tells UE4SS which mods to start. Mods come after those
+/// that they need. With `safe`, none is started.
 #[must_use]
-pub fn ue4ss_mod_list(mods: &[InstalledMod]) -> String {
+pub fn ue4ss_mod_list(mods: &[InstalledMod], safe: bool) -> String {
     let mut text = String::from("; Written by BDSM at every start. Edit bdsm.toml instead.\n");
-    for item in mods {
-        let started = u8::from(item.status == Status::On);
+    // Every mod depends on more mods than any that has to start before it. Those that need
+    // each other are equal, and keep the order of the list.
+    let mut sorted: Vec<&InstalledMod> = mods.iter().collect();
+    sorted.sort_by_cached_key(|item| depends_on(item, mods));
+    for item in sorted {
+        let started = u8::from(item.runs() && !safe);
         // Writing to a String can't fail.
         let _ = writeln!(text, "{} : {started}", item.manifest.id);
     }
     text
+}
+
+/// Counts the mods in `among` that have to start for this one, including itself.
+fn depends_on(item: &InstalledMod, among: &[InstalledMod]) -> usize {
+    let mut found = BTreeSet::from([&item.manifest.id]);
+    let mut open = vec![item];
+    while let Some(item) = open.pop() {
+        for other in among {
+            let id = &other.manifest.id;
+            if item.manifest.needs.contains(id) && found.insert(id) {
+                open.push(other);
+            }
+        }
+    }
+    found.len()
 }
 
 /// Lists the files that belong to a mod, by their path inside its folder and
@@ -612,7 +730,7 @@ mod tests {
         assert_eq!(mystery.folder, "mystery");
         assert!(matches!(mystery.problem, ModError::MissingManifest(_)));
         assert!(matches!(other.problem, ModError::WrongFolderName { .. }));
-        assert!(!ue4ss_mod_list(&mods.installed).contains("other"));
+        assert!(!ue4ss_mod_list(&mods.installed, false).contains("other"));
     }
 
     #[test]
@@ -655,7 +773,7 @@ mod tests {
             let settings = BTreeMap::from([("hud".parse().unwrap(), chosen)]);
             let mods = load_all(root.path(), &settings).unwrap().installed;
             assert_eq!(mods[0].status, status);
-            assert!(ue4ss_mod_list(&mods).ends_with(line));
+            assert!(ue4ss_mod_list(&mods, false).ends_with(line));
             assert!(!path.join(FORCE_START).exists());
         }
     }
@@ -671,6 +789,84 @@ mod tests {
     }
 
     #[test]
+    fn mods_need_others_and_start_after_them() {
+        let root = tempfile::tempdir().unwrap();
+        for (id, needs) in [
+            ("a", "\"b\""),
+            ("b", "\"c\""),
+            ("c", ""),
+            ("x", "\"y\""),
+            ("y", "\"x\""),
+            ("z", "\"gone\""),
+        ] {
+            add_mod(
+                root.path(),
+                id,
+                &format!("{}needs = [{needs}]\n", manifest(id)),
+            );
+        }
+        let on = |ids: &[&str]| {
+            let settings = ids
+                .iter()
+                .map(|id| {
+                    let on = ModSettings {
+                        enabled: Some(true),
+                        ..ModSettings::default()
+                    };
+                    (id.parse().unwrap(), on)
+                })
+                .collect();
+            load_all(root.path(), &settings).unwrap()
+        };
+        let all = on(&["a", "b", "c", "x", "y", "z"]);
+        let list = ue4ss_mod_list(&all.installed, false);
+        let place = |id: &str| list.find(&format!("\n{id} : 1\n")).unwrap();
+        assert!(place("c") < place("b") && place("b") < place("a"), "{list}");
+        assert!(list.contains("x : 1\n") && list.contains("y : 1\n") && list.contains("z : 0\n"));
+        assert_eq!(all.installed[5].unmet, ["gone".parse().unwrap()]);
+        // Mods that need each other start before others that need them.
+        let path = root.path().join("a/mod.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("[\"b\"]", "[\"x\"]")).unwrap();
+        let list = ue4ss_mod_list(&load(root.path()).installed, false);
+        let place = |id: &str| list.find(&format!("\n{id} :")).unwrap();
+        assert!(place("a") > place("x") && place("a") > place("y"), "{list}");
+        std::fs::write(&path, text).unwrap();
+        assert!(!ue4ss_mod_list(&all.installed, true).contains(": 1"));
+        // Without c, neither of the others can run.
+        let some = on(&["a", "b"]);
+        assert!(some.installed.iter().all(|item| !item.runs()));
+        assert_eq!(some.installed[0].unmet, ["b".parse().unwrap()]);
+    }
+
+    #[test]
+    fn presets_only_have_values_of_the_mod() {
+        let option =
+            "[options.size]\nname = \"Size\"\ntype = \"number\"\ndefault = 1\nmin = 0\nmax = 2\n";
+        for (preset, fine) in [
+            ("size = 2", true),
+            ("", true),
+            ("size = 3", false),
+            ("other = 1", false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            add_mod(
+                root.path(),
+                "hud",
+                &format!(
+                    "{}{option}[presets.hard]\nname = \"Hard\"\noptions = {{ {preset} }}\n",
+                    manifest("hud")
+                ),
+            );
+            assert_eq!(
+                load(root.path()).installed.len(),
+                usize::from(fine),
+                "{preset}"
+            );
+        }
+    }
+
+    #[test]
     fn hash_follows_code_but_not_other_files() {
         let root = tempfile::tempdir().unwrap();
         let path = add_mod(root.path(), "hud", &manifest("hud"));
@@ -681,5 +877,32 @@ mod tests {
 
         std::fs::write(path.join("Scripts/main.lua"), "print('bye')").unwrap();
         assert_ne!(load(root.path()).installed[0].hash, first);
+    }
+
+    #[test]
+    fn mods_wait_for_their_assets_and_so_do_those_that_need_them() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("mods");
+        let asset = format!(
+            "[assets.\"a.txt\"]\nurl = \"https://example.com/a\"\nsize = 1\nsha256 = \"{}\"\n",
+            "0".repeat(64)
+        );
+        add_mod(&folder, "base", &(manifest("base") + &asset));
+        add_mod(&folder, "top", &(manifest("top") + "needs = [\"base\"]\n"));
+        let on = ["base", "top"].map(|id| {
+            let settings = ModSettings {
+                enabled: Some(true),
+                ..ModSettings::default()
+            };
+            (id.parse().unwrap(), settings)
+        });
+        let mut mods = load_all(&folder, &BTreeMap::from(on)).unwrap();
+        let assets = root.path().join("assets");
+        check_assets(&mut mods, &assets);
+        assert!(mods.installed.iter().all(|item| !item.runs()));
+        std::fs::create_dir_all(assets.join("base")).unwrap();
+        std::fs::write(assets.join("base/a.txt"), "x").unwrap();
+        check_assets(&mut mods, &assets);
+        assert!(mods.installed.iter().all(InstalledMod::runs));
     }
 }

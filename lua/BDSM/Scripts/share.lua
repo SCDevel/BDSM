@@ -29,11 +29,10 @@ local WORKING = 100 -- steps between two signs of life while packing
 local PACK_ATTEMPTS = 6000
 
 local REASONS = {
-    gone = "The host doesn't use this copy of the mod any more. Try to join again.",
-    files = "The host's copy can't be sent. Its files were changed while the game runs, or have names that not every"
-        .. " computer can use.",
+    gone = "The host no longer uses this version of the mod. Join again.",
+    files = "The host's copy can't be sent. Its files changed while the game was running, or have unsupported names.",
 }
-local NO_ANSWER = "The host didn't answer. They may have turned off mod downloads, or closed the game."
+local NO_ANSWER = "The host did not respond. Mod sync may be off, or the game closed."
 
 -- Set by the menu: returns the mod that a friend may have, and gets told about it.
 share.find = function() end
@@ -121,7 +120,8 @@ local function finish(ok, message)
     local job = download
     download = nil
     if not ok then log("download failed: " .. message) end
-    pcall(steam.send, job.friend, "C")
+    -- Steam would also drop the next question that follows this.
+    if not (ok and job.more) then pcall(steam.send, job.friend, "C") end
     job.done(ok, message)
 end
 
@@ -135,7 +135,7 @@ local function from_host(text)
     size, unpacked = math.tointeger(tonumber(size)), math.tointeger(tonumber(unpacked))
     if not size or not unpacked or size < 1 or version ~= job.version or #hash ~= 64
         or hash:sub(1, #job.wanted) ~= job.wanted then
-        return finish(false, "The host offered something else than the mod it uses.")
+        return finish(false, "The offered mod doesn't match the one the host uses.")
     end
     job.offer = { size = size, unpacked = unpacked, programs = programs == "1", hash = hash }
     job.offered(job.offer)
@@ -149,7 +149,7 @@ local function receive_parts()
             part_size(job.offer.size, number))
         if result == nil then return end
         if not result then
-            return finish(false, "A part of the download was wrong, or could not be saved. Is there enough free space?")
+            return finish(false, "Part of the download was invalid or could not be saved. Check the free disk space.")
         end
         job.saved, job.quiet = number, 0
         if number == parts_in(job.offer.size) then
@@ -204,17 +204,18 @@ end
 
 -- Asks the friend who hosts about a mod. `wanted`: its version and the start of
 -- its hash. Calls `job.offered(offer)` with the `size`, the `unpacked` size, whether
--- it has `programs`, and the whole `hash`. After `share.agree`, calls
+-- it has `programs`, and the whole `hash`. With `job.more`, another question follows,
+-- so the host is not told that this was all. After `share.agree`, calls
 -- `job.progress(bytes)`, and at the end `job.done(ok, message)`, with the offer if it
 -- worked.
 function share.ask(friend, id, wanted, job)
-    if download then return job.done(false, "Another download is still running.") end
+    if download then return job.done(false, "Another download is in progress.") end
     if not steam.is_friend(friend) then return job.done(false, "Mods can only be downloaded from Steam friends.") end
     job.friend, job.id, job.version, job.wanted = friend, id, wanted.version, wanted.hash
     job.quiet, job.saved = 0, 0
     download = job
     if not steam.send(friend, ("G2 %s %s"):format(id, wanted.hash)) then
-        finish(false, "Steam could not reach the host. Try again.")
+        finish(false, "Steam could not connect to the host. Try again.")
     end
 end
 
@@ -231,8 +232,14 @@ function share.agree()
     end)
 end
 
-function share.cancel()
-    if download then finish(false, "Cancelled. Nothing was changed.") end
+-- Forgets the offer, to ask for the next one.
+function share.put_back() download = nil end
+
+-- Tells the host that no more questions follow.
+function share.bye(friend) pcall(steam.send, friend, "C") end
+
+function share.cancel(reason)
+    if download then finish(false, reason or "Cancelled. Nothing was changed.") end
 end
 
 function share.start(run_dir, repeated)

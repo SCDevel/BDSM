@@ -12,6 +12,8 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
+use crate::players::PlayerId;
+use crate::presets::Values;
 use crate::update::Channel;
 
 /// The settings file of a new installation.
@@ -65,6 +67,8 @@ pub struct Config {
     pub updates: Channel,
     /// Whether friends who join can download the mods they need.
     pub share_mods: bool,
+    /// Players who can't join this player's games, with the name they had.
+    pub blocked: BTreeMap<PlayerId, String>,
     /// What the player chose for each mod.
     pub mods: BTreeMap<ModId, ModSettings>,
 }
@@ -86,6 +90,8 @@ pub enum Change {
     Enabled(ModId, bool),
     /// Sets an option of a mod.
     Option(ModId, String, OptionValue),
+    /// Sets several options of a mod.
+    Options(ModId, Values),
     /// Sets the key that opens the menu.
     MenuKey(KeyName),
     /// Sets the key that opens the console.
@@ -96,6 +102,10 @@ pub enum Change {
     Updates(Channel),
     /// Sets whether friends can download mods.
     ShareMods(bool),
+    /// Keeps a player out.
+    Block(PlayerId, String),
+    /// Lets a player in again.
+    Unblock(PlayerId),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -108,6 +118,7 @@ struct RawConfig {
     host_port: Option<HostPort>,
     updates: Option<Channel>,
     share_mods: Option<bool>,
+    blocked: BTreeMap<PlayerId, String>,
     mods: BTreeMap<ModId, ModSettings>,
 }
 
@@ -133,6 +144,7 @@ impl TryFrom<RawConfig> for Config {
             host_port: raw.host_port.unwrap_or_default(),
             updates: raw.updates.unwrap_or_default(),
             share_mods: raw.share_mods.unwrap_or(true),
+            blocked: raw.blocked,
             mods: raw.mods,
         })
     }
@@ -173,6 +185,33 @@ pub fn save(path: &Path, change: &Change) -> Result<(), ConfigError> {
     write(path, &text)
 }
 
+/// Gives the settings of a mod to another ID, unless that has some already.
+///
+/// # Errors
+///
+/// Returns [`ConfigError`] if the file can't be read or written, or has invalid
+/// settings. It stays unchanged then.
+pub fn rename_mod(path: &Path, old: &ModId, new: &ModId) -> Result<(), ConfigError> {
+    let Some(text) = read(path)? else {
+        return Ok(());
+    };
+    let mut document: DocumentMut = text.parse().map_err(|error| invalid(path, error))?;
+    let Some(mods) = document
+        .get_mut("mods")
+        .and_then(Item::as_table_like_mut)
+        .filter(|mods| !mods.contains_key(new.as_str()))
+    else {
+        return Ok(());
+    };
+    let Some(settings) = mods.remove(old.as_str()) else {
+        return Ok(());
+    };
+    mods.insert(new.as_str(), settings);
+    let text = document.to_string();
+    parse(path, &text)?;
+    write(path, &text)
+}
+
 fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
     let root = document.as_table_mut();
     match change {
@@ -180,21 +219,39 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
             table(table(root, "mods")?, id.as_str())?.insert("enabled", value(*enabled));
         }
         Change::Option(id, key, new) => {
-            let new = match new {
-                OptionValue::Toggle(on) => value(*on),
-                OptionValue::Number(number) => value(*number),
-                OptionValue::Text(text) => value(text),
-            };
-            let mods = table(root, "mods")?;
-            table(table(mods, id.as_str())?, "options")?.insert(key, new);
+            options_of(root, id)?.insert(key, option_item(new));
+        }
+        Change::Options(id, values) => {
+            let options = options_of(root, id)?;
+            for (key, new) in values {
+                options.insert(key, option_item(new));
+            }
         }
         Change::MenuKey(key) => set(root, "menu_key", key.as_str()),
         Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
         Change::Updates(channel) => set(root, "updates", channel.as_str()),
         Change::ShareMods(on) => set(root, "share_mods", *on),
+        Change::Block(id, name) => {
+            table(root, "blocked")?.insert(id.as_str(), value(name));
+        }
+        Change::Unblock(id) => {
+            table(root, "blocked")?.remove(id.as_str());
+        }
     }
     Some(())
+}
+
+fn options_of<'a>(root: &'a mut Table, id: &ModId) -> Option<&'a mut dyn TableLike> {
+    table(table(table(root, "mods")?, id.as_str())?, "options")
+}
+
+fn option_item(new: &OptionValue) -> Item {
+    match new {
+        OptionValue::Toggle(on) => value(*on),
+        OptionValue::Number(number) => value(*number),
+        OptionValue::Text(text) => value(text),
+    }
 }
 
 /// Sets a value, and keeps a comment behind the old one.
@@ -366,6 +423,23 @@ mod tests {
         assert_eq!(config.menu_key.as_str(), "G");
         assert_eq!(config.host_port.get(), 9000);
         assert_eq!(config.mods.len(), 1);
+    }
+
+    #[test]
+    fn players_are_blocked_and_let_in_again() {
+        let (_folder, path) = file("menu_key = \"F9\" # keep\n");
+        let id: PlayerId = "0123456789abcdef0123456789abcdef"
+            .to_owned()
+            .try_into()
+            .unwrap();
+        save(&path, &Change::Block(id.clone(), "A \"b\"\n[x]".into())).unwrap();
+        assert_eq!(Config::load(&path).unwrap().blocked[&id], "A \"b\"\n[x]");
+        save(&path, &Change::Unblock(id.clone())).unwrap();
+        save(&path, &Change::Unblock(id)).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert!(config.blocked.is_empty());
+        assert_eq!(config.menu_key.as_str(), "F9");
+        assert!(toml::from_str::<Config>("[blocked]\nx = \"y\"").is_err());
     }
 
     #[test]

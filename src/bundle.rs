@@ -64,7 +64,9 @@ pub fn unpack(folder: &Path) -> Result<usize, BundleError> {
 
 fn unpack_archive(archive: &[u8], folder: &Path) -> Result<usize, BundleError> {
     let mut archive = open(archive)?;
-    remove_old_scripts(&archive, folder)?;
+    remove_old(&archive, folder, &format!("{OWN_MOD}/Scripts"))?;
+    // Otherwise a copy would not be equal to what this version ships.
+    remove_old(&archive, folder, SHIPPED_MODS)?;
     let mut written = 0;
     for index in 0..archive.len() {
         if let Some((name, data)) = read_entry(&mut archive, index)? {
@@ -164,6 +166,15 @@ fn ship_mod(new: &ModFiles, last: &Path, target: &Path) -> Result<Shipped, Bundl
     Ok(result)
 }
 
+/// Returns whether two folders have the same files.
+///
+/// # Errors
+///
+/// Returns [`BundleError`] if a file can't be read.
+pub fn same_files(one: &Path, other: &Path) -> Result<bool, BundleError> {
+    Ok(read_folder(one)? == read_folder(other)?)
+}
+
 /// Reads all files in a folder. A missing folder has none.
 fn read_folder(folder: &Path) -> Result<ModFiles, BundleError> {
     fn add(folder: &Path, inside: &Path, files: &mut ModFiles) -> std::io::Result<()> {
@@ -226,19 +237,22 @@ fn write_if_changed(path: &Path, data: &[u8]) -> Result<bool, BundleError> {
     Ok(true)
 }
 
-/// Deletes scripts of BDSM's own mod that this version no longer has.
-fn remove_old_scripts(
+/// Deletes files below `inside` that this version no longer has.
+fn remove_old(
     archive: &zip::ZipArchive<Cursor<&[u8]>>,
     folder: &Path,
+    inside: &str,
 ) -> Result<(), BundleError> {
-    let scripts = folder.join(OWN_MOD).join("Scripts");
-    let Ok(entries) = std::fs::read_dir(&scripts) else {
+    let Ok(entries) = std::fs::read_dir(folder.join(inside)) else {
         return Ok(());
     };
-    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
-        let packed = format!("{OWN_MOD}/Scripts/{file}");
-        if path.is_file() && archive.index_for_name(&packed).is_none() {
+    for entry in entries.flatten() {
+        let packed = format!("{inside}/{}", entry.file_name().to_string_lossy());
+        let path = entry.path();
+        // Links are never followed.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_old(archive, folder, &packed)?;
+        } else if archive.index_for_name(&packed).is_none() {
             std::fs::remove_file(&path).map_err(|source| BundleError::Write { path, source })?;
         }
     }
@@ -317,6 +331,7 @@ mod tests {
         assert_eq!(start(&second), Shipped::Written);
         assert_eq!(read(), "2");
         assert!(!mods.join("hud/Scripts/a.lua").exists());
+        assert!(!data.join("mods/hud/Scripts/a.lua").exists());
         assert!(mods.join("hud/Scripts/b.lua").exists());
 
         std::fs::write(&manifest, "mine").unwrap();

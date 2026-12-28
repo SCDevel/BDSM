@@ -69,7 +69,7 @@ dependencies = [
 
 [[package]]
 name = "bdsm"
-version = "9.4.0-beta.10"
+version = "9.4.0"
 dependencies = [
  "anyhow",
  "bdsm-guard",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "bdsm-guard"
-version = "9.4.0-beta.10"
+version = "9.4.0"
 dependencies = [
  "minhook",
  "windows-sys 0.101.0",

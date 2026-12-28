@@ -42,5 +42,7 @@ fn open_log() -> std::io::Result<File> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;
     }
+    // Without it, there is only the new one.
+    let _ = bdsm::keep_previous(&path);
     File::create(path)
 }

@@ -2,6 +2,60 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0
+
+First full release, for Bodycam 0.9.4 (build 27627648). BDSM starts Bodycam for modding: with UE4SS, private games through Steam or by address, and a menu for mods. Anti-cheat is off, and the official servers can't be reached.
+
+Everyone in a game needs this version of BDSM; players with an older one are told so. New since 9.4.0-beta.10:
+
+**Playing with others**
+- The FRIENDS page shows whether your mods match before you join.
+- If they don't, SYNC MODS gets everything you need from the host at once: one list, one warning, then the game restarts and joins.
+- LOBBY FOR ALL on the PLAY page, or `bdsm lobby`, takes everyone in your match back to the main lobby.
+- Hosts can kick players, and block them. The PLAY page lists blocked players.
+- The HOSTING page is gone. Mod sync, which lets friends download required mods, is now under "Host a game" on the PLAY page.
+- Joining by address is only in the console now: `bdsm join`. New commands for the port: `bdsm port`, `bdsm port check` and `bdsm port set <port>`.
+- Texts in the menu and messages are shorter and clearer.
+- Games joined by address can have a password. It is never sent or saved.
+- No more false messages about players who joined and left when the map changes.
+- Guests in a party no longer see the host's buttons.
+
+**Mods**
+- Presets: switch a mod's settings at once, and save, name and share your own. They are files in `presets/`.
+- Saved presets can be renamed, and all buttons of a preset are on one line. DELETE asks once more.
+- Mods can name files on websites that they need. BDSM checks them by hash when you turn the mod on, and downloads missing ones only if you agree.
+- Mods can be updated from the MODS page, if their author supports it. Nothing is installed without your agreement.
+- Search and filter on the MODS page.
+- The MODS page shows errors of mods.
+- Downloads have a progress bar, and can be cancelled.
+- Mods can name other mods that they need. Turning a mod on turns those on too.
+- **Zombies: Extended Edition** 0.10.0 has a settings page and the presets Easy, Normal and Hard. Its ID is now `zombies_extended`; your settings are kept.
+
+**When something goes wrong**
+- After a crash, BDSM offers to start without mods this time. `BDSM.exe --safe` does it at any time.
+- `logs.zip` has the logs of the last start too, and a summary of the last crashes.
+- An updated Zombies mod is no longer listed as "not the copy that comes with BDSM" when the new version has fewer files.
+- Text fields in the menu are readable while you type.
+- The menu no longer opens twice if the tablet takes long to open.
+
+**For mod authors**
+- The API is documented in `docs/`, and split into separate files.
+- `BDSM.settings_page`: your own window in the menu, with tabs, buttons, values and presets, with `settings_page = true` in `mod.toml`.
+- `BDSM.host_options`: options that follow the host's. `personal = true` in `mod.toml` leaves an option to each player.
+- `BDSM.set_option` changes an option of your mod and saves it.
+- `BDSM.message` can show a text to another player.
+- `needs`, `[presets]`, `[assets]` and `update` in `mod.toml`, and `BDSM.asset` for the path of a downloaded file.
+
+**Not tested between two players yet:** SYNC MODS, kicking and blocking, passwords, and settings that follow the host. Updating a mod from a website has only passed automatic tests. Please report problems under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known problems:**
+- Zombies: after a map vote, no zombies may appear on the next map. If it happens, press LOBBY FOR ALL and start the match again.
+- A player who joined reported that aiming down sights sometimes doesn't work fully. The cause isn't known yet.
+
+**Known limits:** send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM, so use the BDSM tab. `.pak` mods don't load.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. An earlier beta offers this update at the start, if updates are set to stable or beta.
+
 ## 9.4.0-beta.10
 
 Tenth beta, for Bodycam 0.9.4 (build 27627648). Everyone in a game needs this version of BDSM; players with an older one are told so.

@@ -14,10 +14,12 @@ use crate::config::HostPort;
 use crate::keys::KeyName;
 use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
+use crate::players::PlayerId;
+use crate::presets::Values;
 use crate::update::Channel;
 
 /// Larger than any real request.
-const MAX_SIZE: u64 = 4096;
+const MAX_SIZE: u64 = 64 * 1024;
 
 /// Something the player did in the menu.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -38,6 +40,13 @@ pub enum Request {
         key: String,
         /// Its new value.
         value: OptionValue,
+    },
+    /// Save several options of a mod at once.
+    SetOptions {
+        /// The mod.
+        id: ModId,
+        /// The new values, by the key of the option.
+        values: Values,
     },
     /// Save the key that opens the menu.
     SetMenuKey {
@@ -100,8 +109,65 @@ pub enum Request {
         /// Which copy.
         number: u32,
     },
+    /// Save the current settings of a mod under a name.
+    SavePreset {
+        /// The mod.
+        id: ModId,
+        /// Name of the preset.
+        name: String,
+    },
+    /// Delete a preset that the player saved.
+    DeletePreset {
+        /// Name of the file.
+        file: String,
+    },
+    /// Give a preset that the player saved another name.
+    RenamePreset {
+        /// Name of the file.
+        file: String,
+        /// New name of the preset.
+        name: String,
+    },
+    /// Check a mod's assets. The answer lists those that have to be downloaded.
+    CheckAssets {
+        /// The mod.
+        id: ModId,
+    },
+    /// Download a mod's missing assets, after the player agreed.
+    DownloadAssets {
+        /// The mod.
+        id: ModId,
+    },
+    /// Look for newer versions of the installed mods.
+    CheckModUpdates,
+    /// Download a version that was found, and install it at the next start.
+    UpdateMod {
+        /// The mod.
+        id: ModId,
+        /// The version that the player agreed to.
+        version: ModVersion,
+    },
+    /// Ask how many bytes of the download have arrived.
+    DownloadProgress,
+    /// Stop the download.
+    CancelDownload,
+    /// Keep a player out of this player's games.
+    BlockPlayer {
+        /// The player.
+        player: PlayerId,
+        /// The name to show for them.
+        name: String,
+    },
+    /// Let a blocked player in again.
+    UnblockPlayer {
+        /// The player.
+        player: PlayerId,
+    },
     /// Start the game again after it closes. The menu closes it.
-    Restart,
+    Restart {
+        /// The Steam friend whose game to join then.
+        join: Option<SteamId>,
+    },
     /// Look for a newer version. The answer is its number, or empty.
     CheckUpdate,
     /// Check whether others can reach the port for hosting.
@@ -113,6 +179,30 @@ pub enum Request {
     },
     /// Collect the logs in one file, for a problem report.
     CollectLogs,
+}
+
+/// The Steam ID of a player, as text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct SteamId(String);
+
+impl SteamId {
+    /// Returns the ID as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SteamId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.is_empty() || text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("that is not a Steam ID");
+        }
+        Ok(Self(text))
+    }
 }
 
 /// A folder that the menu can open.
@@ -129,6 +219,8 @@ pub enum Folder {
 pub enum Answer {
     /// Right away.
     Now(String),
+    /// Right away, but without a line in the log, for what is asked all the time.
+    Quietly(String),
     /// When this is done. It runs on its own thread, so that it doesn't hold up
     /// other requests.
     Later(Box<dyn FnOnce() -> anyhow::Result<String> + Send>),
@@ -180,6 +272,7 @@ impl Requests {
             std::fs::remove_file(&path)?;
             match request.and_then(&mut handle) {
                 Ok(Answer::Now(message)) => reply(&self.folder, number, Ok(message))?,
+                Ok(Answer::Quietly(message)) => write_reply(&self.folder, number, true, &message)?,
                 Ok(Answer::Later(work)) => {
                     let folder = self.folder.clone();
                     std::thread::spawn(move || {
@@ -205,6 +298,10 @@ fn reply(folder: &Path, number: u32, result: anyhow::Result<String>) -> std::io:
     if !message.is_empty() {
         tracing::info!(ok, "menu: {message}");
     }
+    write_reply(folder, number, ok, &message)
+}
+
+fn write_reply(folder: &Path, number: u32, ok: bool, message: &str) -> std::io::Result<()> {
     let new = folder.join(format!("{number}.new"));
     std::fs::write(
         &new,

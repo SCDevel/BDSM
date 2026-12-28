@@ -4,6 +4,17 @@ version = "1.0.0"
 side = "client"      # only affects the player who has it; leave out if everyone needs it
 # modes = ["zb"]     # if everyone needs it, but only in these modes; see: bdsm maps
 # files = ["assets"]   # more files and folders that belong to the mod, besides Scripts and dlls
+settings_page = true  # SETTINGS opens the page that main.lua draws; leave out for a plain list
+
+# needs = ["other-mod"]   # mods that this one can't run without
+
+# update = "https://example.com/example-mod/update.toml"   # tells the newest version
+
+# A file that BDSM downloads after asking the player; see docs/modding/mod-toml.md.
+# [assets."pictures/logo.png"]
+# url = "https://example.com/example-mod/logo.png"
+# size = 13504
+# sha256 = "262084257c2103702ef8a25705e3f8dbc1fa3823103ad7b954d54bdb77e6d89d"
 
 [options.greeting]
 name = "Greeting"
@@ -30,3 +41,12 @@ choices = ["red", "green", "blue"]
 name = "Wave"
 type = "key"
 default = "G"
+
+# Named settings. Players can save their own too.
+[presets.slow]
+name = "Slow and blue"
+options = { speed = 0.5, colour = "blue" }
+
+[presets.fast]
+name = "Fast and red"
+options = { speed = 2.0, colour = "red" }
