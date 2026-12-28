@@ -40,6 +40,30 @@ same(table.concat(rounds.pack(40, 17), ","), "17,17,6")
 same(#rounds.pack(0, 17), 0)
 same(#rounds.pack(10, 0), 0)
 
+local boxes = require("boxes")
+local function refills(name)
+    local list = {}
+    for round = 1, 11 do if boxes.refill(boxes.styles[name], round) then list[#list + 1] = round end end
+    return table.concat(list, ",")
+end
+same(refills("every round"), "2,3,4,5,6,7,8,9,10,11")
+same(refills("every 3 rounds"), "4,7,10")
+same(refills("every 5 rounds"), "6,11")
+same(refills("only once"), "")
+same(refills("game default"), "")
+-- Every choice in mod.toml has a style and the other way round.
+local known = 0
+for line in io.lines("dev/zombies/mod.toml") do
+    if line:find("^choices") then
+        for name in line:gmatch('"([^"]+)"') do
+            known = known + 1
+            assert(boxes.styles[name], name)
+        end
+    end
+end
+for _ in pairs(boxes.styles) do known = known - 1 end
+same(known, 0)
+
 -- Stand-ins for UE4SS: timers run when the test says so.
 local shared, timers, saved = {}, {}, {}
 ModRef = {

@@ -1,6 +1,6 @@
 id = "zombies"
-name = "Zombies: limited ammo"
-version = "0.2.0"
+name = "Zombies: Extended Edition"
+version = "0.3.0"
 
 # The loaded magazine counts too: 6 magazines of 17 are 102 rounds.
 [options.starting_magazines]
@@ -26,3 +26,11 @@ default = 33
 min = 1
 max = 100
 step = 1
+
+# "game default" leaves the boxes to the game's own timer. The other choices
+# switch that timer off, except "every round + timer", which uses both.
+[options.box_refill]
+name = "Mystery boxes refill"
+type = "choice"
+default = "every round"
+choices = ["every round", "every round + timer", "every 2 rounds", "every 3 rounds", "every 5 rounds", "only once", "game default"]

@@ -93,7 +93,7 @@ end)
 print("speed: " .. options.speed .. "\n")
 ```
 
-[dev/example-mod](dev/example-mod) shows every kind of option. [dev/zombies](dev/zombies) is a real mod: limited ammo and boxes that refill every round in zombies. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
+[dev/example-mod](dev/example-mod) shows every kind of option. [dev/zombies](dev/zombies) is a real mod: limited ammo and a choice of when mystery boxes refill in zombies. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
 
 ## Building
 

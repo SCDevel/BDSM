@@ -1,17 +1,23 @@
 -- Changes the zombies mode:
 --   * guns have a limited number of magazines instead of endless ones;
---   * mystery boxes can be used again in every round;
+--   * mystery boxes can be used again in every round, or as chosen;
 --   * checking the magazine (hold R) also shows all rounds that are left.
 -- The host decides about magazines and boxes. Other modes are not changed.
 
-local options = require("BDSM").options("zombies")
-local rounds = require("rounds")
+local rounds, boxes = require("rounds"), require("boxes")
+local apply_style -- set below
+local options = require("BDSM").options("zombies", function(key)
+    if key == "box_refill" then apply_style() end
+end)
 
 local INTERVAL = 500
 -- Lets the game finish equipping a gun before its magazines are replaced.
 local EQUIP_DELAY = 50
 -- A box's gun that nobody took is still this close to it, in centimetres.
 local BOX_REACH = 200
+
+-- Stands for "never" as the time after which the game refills a box, in seconds.
+local NEVER = 1000000
 
 local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
@@ -232,6 +238,39 @@ local function reset_boxes()
     return count
 end
 
+-- Boxes' own times, by name. The game reads a box's time when it is opened.
+local times = {}
+
+local function set_timers(on)
+    for _, box in ipairs(FindAllOf("BP_RandomItemBoxMaster_C") or {}) do
+        if valid(box) and in_level(box) then
+            local name = box:GetFullName()
+            if on then
+                if times[name] then box.RespawnTime = times[name] end
+                times[name] = nil
+            elseif not times[name] then
+                times[name] = box.RespawnTime
+                box.RespawnTime = NEVER
+            end
+        end
+    end
+end
+
+local function box_style() return boxes.styles[options.box_refill] or boxes.styles["game default"] end
+
+-- After a change in the menu. Boxes that were opened while the timer was off
+-- would stay empty, so they are refilled when it is switched on.
+function apply_style()
+    try("box style", function()
+        if not match() or not game:HasAuthority() then return end
+        local style = box_style()
+        local was_off = next(times) ~= nil
+        set_timers(style.timer == true)
+        if style.timer and was_off then reset_boxes() end
+        say("mystery boxes refill: %s", tostring(options.box_refill))
+    end)
+end
+
 -- 3. Magazine check ---------------------------------------------------------
 
 local function show_total(gun, loaded, size)
@@ -272,7 +311,7 @@ local wave
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then
         wave, supplied, armed = nil, {}, {}
-        in_hand, reloading = {}, {}
+        in_hand, reloading, times = {}, {}, {}
         return
     end
     try("hooks", hook_loaded)
@@ -285,7 +324,12 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     try("rounds", function()
         if not game:HasAuthority() or not valid(game.WaveManagerComponent) then return end
         local now = game.WaveManagerComponent.CurrentWave
-        if wave and wave > 0 and now > wave then say("round %d: %d boxes can be used again", now, reset_boxes()) end
+        if now == wave then return end
+        if not wave then say("mystery boxes refill: %s", tostring(options.box_refill)) end
+        -- Again in every round, for boxes in parts of the map that load later.
+        local style = box_style()
+        set_timers(style.timer == true)
+        if wave and boxes.refill(style, now) then say("round %d: refilled %d boxes", now, reset_boxes()) end
         wave = now
     end)
 end)
