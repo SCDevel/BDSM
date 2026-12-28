@@ -6,7 +6,7 @@
 
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, SocketAddrV4, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// Public servers that can answer to another port.
@@ -62,14 +62,18 @@ pub fn check(port: u16, servers: &[impl ToSocketAddrs]) -> io::Result<Outside> {
         .iter()
         .filter_map(|server| server.to_socket_addrs().ok()?.find(|addr| addr.is_ipv4()))
         .collect();
+    ask(&hosting, &asking, &servers)
+}
 
+/// Asks the servers to answer at `hosting`.
+fn ask(hosting: &UdpSocket, asking: &UdpSocket, servers: &[SocketAddr]) -> io::Result<Outside> {
     let id = new_id();
-    let Some(public) = exchange(&asking, &asking, &request(id, None), id, &servers)? else {
+    let Some(public) = exchange(asking, asking, &request(id, None), id, servers)? else {
         return Ok(Outside::NoServer);
     };
     let id = new_id();
-    let redirected = request(id, Some(port));
-    let answer = exchange(&asking, &hosting, &redirected, id, &servers)?;
+    let redirected = request(id, Some(hosting.local_addr()?.port()));
+    let answer = exchange(asking, hosting, &redirected, id, servers)?;
     Ok(if answer.is_some() {
         Outside::Reachable(*public.ip())
     } else {
@@ -83,7 +87,7 @@ fn exchange(
     receiver: &UdpSocket,
     request: &[u8],
     id: [u8; 12],
-    servers: &[std::net::SocketAddr],
+    servers: &[SocketAddr],
 ) -> io::Result<Option<SocketAddrV4>> {
     let mut buffer = [0; 1500];
     for _ in 0..ATTEMPTS {
@@ -163,8 +167,6 @@ fn new_id() -> [u8; 12] {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
-
     use super::*;
 
     /// Starts a small STUN server that may ignore `RESPONSE-PORT`.
@@ -191,29 +193,32 @@ mod tests {
         address
     }
 
-    fn free_port() -> u16 {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        socket.local_addr().unwrap().port()
+    /// Like `check`, but the ports are only open on this computer's own address.
+    /// On Windows, another test could otherwise get the same port there, and
+    /// with it the answers.
+    fn check_locally(server: SocketAddr) -> Outside {
+        let open = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        ask(&open(), &open(), &[server]).unwrap()
     }
 
     const PUBLIC: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 5);
 
     #[test]
     fn answer_at_the_hosting_port_means_reachable() {
-        let result = check(free_port(), &[server(true)]).unwrap();
+        let result = check_locally(server(true));
         assert_eq!(result, Outside::Reachable(PUBLIC));
     }
 
     #[test]
     fn answer_at_the_asking_port_does_not_count() {
-        let result = check(free_port(), &[server(false)]).unwrap();
+        let result = check_locally(server(false));
         assert_eq!(result, Outside::NotReached(PUBLIC));
     }
 
     #[test]
     fn silent_server_is_told_apart_from_a_closed_port() {
         let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let result = check(free_port(), &[silent.local_addr().unwrap()]).unwrap();
+        let result = check_locally(silent.local_addr().unwrap());
         assert_eq!(result, Outside::NoServer);
     }
 
@@ -241,6 +246,8 @@ mod tests {
     #[test]
     #[ignore = "asks public servers"]
     fn public_servers_answer() {
-        assert_ne!(check(free_port(), SERVERS).unwrap(), Outside::NoServer);
+        let open = || UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = open().local_addr().unwrap().port();
+        assert_ne!(check(port, SERVERS).unwrap(), Outside::NoServer);
     }
 }
