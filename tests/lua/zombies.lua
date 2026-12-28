@@ -63,7 +63,6 @@ local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Relo
 local OPEN = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C:SpawnItem"
 local HIT = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Fire/GA_Fire_Base.GA_Fire_Base_C:ProcessHitEvent"
 local CHECK = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:SetMagCheckHudVisibility"
-local PACE = "/Game/BodycamZombies/ZombieAI/BP_NormalZombie.BP_NormalZombie_C:AdaptSpeed"
 local BULLETS = "FXMaterialDataTable_GenericBullets$"
 local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
 
@@ -208,7 +207,7 @@ same(red.bIsOpen or red.locked, false)
 red:open()
 local special = red.SpawnedItems[1]
 same(red.SpawnedItems[2].alive, false) -- one gun, not the two of the loadout
-same(#special.ItemTags.GameplayTags, 5)
+same(#special.ItemTags.GameplayTags, 4)
 round(4)
 same(special.alive and red.bIsOpen, true)
 round(5) -- nobody took it
@@ -258,8 +257,8 @@ same(red.bIsOpen, true)
 
 local function new_zombie()
     local zombie = object("Zombie", {
-        CharacterSet = { Health = { CurrentValue = 100.0, BaseValue = 100.0 } }, CustomTimeDilation = 1.0, Speed = 75.0,
-        CharacterMovement = { MaxWalkSpeed = 450.0 }, AbilitySystemComponent = {}, TargetToGo = pawn,
+        CharacterSet = { Health = { CurrentValue = 100.0, BaseValue = 100.0 } }, CustomTimeDilation = 1.0,
+        AbilitySystemComponent = {},
     })
     zombie.WW_SurvivorStatus = {
         IsDeadOrDying = function() return zombie.CharacterSet.Health.CurrentValue <= 0 end,
@@ -278,7 +277,7 @@ local function new_zombie()
 end
 function abilities:BP_ApplyGameplayEffectToTarget() self.kills = (self.kills or 0) + 1 end
 
-local kinds = { "hollow", "piercing", "incendiary", "subsonic", "tracer", "cryogenic" }
+local kinds = { "hollow", "piercing", "incendiary", "tracer", "cryogenic" }
 local function gun_with(id)
     local new = new_gun({ 17, 17 })
     for place, name in ipairs(kinds) do
@@ -330,16 +329,6 @@ steps(15)
 same(zombie.light.alive, true)
 step()
 same(zombie.light.alive, false)
-
-local function pace()
-    local far = new_zombie()
-    hooks[PACE][1](param(far))
-    return far.CharacterMovement.MaxWalkSpeed
-end
-same(pace(), 450.0)
-equip(gun_with("subsonic"))
-step()
-same(pace(), 75.0 + 375.0 * 0.25)
 
 equip(gun_with("piercing"))
 step()

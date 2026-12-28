@@ -9,7 +9,6 @@ local special = {}
 local HOLLOW_EXTRA = 0.6                       -- 60 % more damage
 local BURN = { steps = 10, share = 0.05 }      -- of the zombie's full health, per step
 local COLD = { steps = 8, pace = 0.4 }
-local FAR_RUSH = 0.25                          -- how much of the usual rush is left
 local WALL_KEEPS = 0.6                         -- damage left behind a wall, at least
 local LIGHTS = {
     tracer = { steps = 16, intensity = 30, radius = 700, colour = { R = 1, G = 0.85, B = 0.6, A = 1 } },
@@ -18,7 +17,6 @@ local LIGHTS = {
 }
 
 local ZOMBIE = "/Game/BodycamZombies/ZombieAI/Zombie.Zombie_C"
-local NORMAL_ZOMBIE = "/Game/BodycamZombies/ZombieAI/BP_NormalZombie.BP_NormalZombie_C"
 local FIRE = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Fire/GA_Fire_Base.GA_Fire_Base_C"
 local KILL = "/Game/BodycamCore/AbilitySystem/GameplayEffects/GE_InstantKill.GE_InstantKill_C"
 local BULLETS =
@@ -149,15 +147,6 @@ local function step_zombie(state)
     end
 end
 
--- Zombies that are far away run to the player and walk once they are near. This
--- slows that run for those who go for a player with a subsonic gun.
-local quiet = {} -- players with such a gun in hand, by name
-local function speed_set(zombie)
-    if not next(quiet) or not valid(zombie.TargetToGo) or not quiet[zombie.TargetToGo:GetFullName()] then return end
-    local movement, pace = zombie.CharacterMovement, zombie.Speed
-    if movement.MaxWalkSpeed > pace then movement.MaxWalkSpeed = pace + (movement.MaxWalkSpeed - pace) * FAR_RUSH end
-end
-
 -- Armor piercing changes what bullets keep behind each material, on the machine
 -- of the player who shoots and only while they hold such a gun. In the normal
 -- game a bullet keeps 90 % behind a body and about 30 % behind a wall.
@@ -186,11 +175,9 @@ end
 
 -- Every half second. `held` lists the players' pawns with the gun in their hand.
 function special.step(held)
-    quiet = {}
     local piercing = false
     for _, player in ipairs(held) do
         local kind = special.of(player.gun)
-        if kind and kind.id == "subsonic" then quiet[player.pawn:GetFullName()] = true end
         if kind and kind.id == "piercing" and player.pawn:IsLocallyControlled() then piercing = true end
     end
     set_piercing(piercing)
@@ -210,14 +197,13 @@ function special.step(held)
 end
 
 function special.left_match()
-    affected, quiet = {}, {}
+    affected = {}
     set_piercing(false)
 end
 
 -- Blueprint functions to follow, see main.lua.
 special.hooks = {
     [FIRE .. ":ProcessHitEvent"] = function(self, hit, damage) struck(self:get(), hit:get(), damage:get()) end,
-    [NORMAL_ZOMBIE .. ":AdaptSpeed"] = function(self) speed_set(self:get()) end,
 }
 
 return special

@@ -7,7 +7,6 @@ kinds.list = {
     { id = "hollow", name = "Hollow point" },
     { id = "piercing", name = "Armor piercing" },
     { id = "incendiary", name = "Incendiary" },
-    { id = "subsonic", name = "Subsonic" },
     { id = "tracer", name = "Tracer" },
     { id = "cryogenic", name = "Cryogenic" },
 }
