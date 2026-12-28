@@ -3,10 +3,12 @@
 ## Put new changes below this line (for next release).
 
 - **Zombies: Extended Edition**, new red boxes. They now give a random gun like the other mystery boxes, instead of the guns from your loadout, and each gun has special ammo:
-  - Hollow point: more damage. Armor piercing: no damage lost behind zombies, and less behind walls. Incendiary: burns zombies for 5 seconds. Tracer: lights up the zombies you hit. Cryogenic: slows zombies for 4 seconds.
+  - Hollow point: more damage. Armor piercing: no damage lost behind zombies and their helmets, and less behind walls. Incendiary: burns zombies for 5 seconds. Tracer: lights up the zombies you hit. Cryogenic: slows zombies for 4 seconds.
   - You choose the first round they are available, how many rounds until they refill, whether they give one gun or one per player, how much more ammo the guns have, and which kinds of ammo there are. A gun that nobody takes before the next refill is lost.
+  - Damage and times of each kind can be adjusted. Tracers can also make lit zombies take more damage; that is off by default.
   - Holding R also shows the kind of ammo.
-- Zombies: a box that refills now closes for all players, not only for the host. Not tried with a second player yet.
+- Zombies: the host's settings now count for everyone in the game. Before, each player's own settings applied on their computer.
+- Zombies: a box that refills now closes for all players, not only for the host.
 
 ## 9.4.0-beta.3
 

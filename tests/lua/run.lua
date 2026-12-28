@@ -71,6 +71,14 @@ end
 same(next(switches), nil)
 same(kinds.choose({}), nil)
 
+-- The host's settings survive the way to other players; anything odd is dropped.
+local sync = require("sync")
+local settings = { limit_ammo = false, red_ammo = 1.1, box_refill = "every round + timer" }
+local arrived = sync.unpack(sync.pack(settings), { limit_ammo = true, red_ammo = 1.0, box_refill = "" })
+for key, value in pairs(settings) do same(arrived[key], value) end
+same(next(sync.unpack("a=1\nlimit_ammo=1\nred_ammo=nan\nred_ammo=-1\nred_ammo=inf\nred_ammo=x\nred_ammo=1e9",
+    { limit_ammo = true, red_ammo = 1.0 })), nil)
+
 -- Every choice in mod.toml has a style and the other way round.
 local known = 0
 for line in io.lines("mods/zombies/mod.toml") do

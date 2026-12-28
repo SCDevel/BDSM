@@ -45,7 +45,7 @@ unwrap_used = "warn"
 
 [package]
 name = "bdsm"
-description = "BoDycam Scripting/Multiplayer: starts Bodycam in an isolated modding environment"
+description = "BoDycam Scripting & Multiplayer: starts Bodycam in an isolated modding environment"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

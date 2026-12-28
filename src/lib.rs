@@ -1,4 +1,4 @@
-//! BDSM (BoDycam Scripting/Multiplayer) starts Bodycam in an isolated modding
+//! BDSM (BoDycam Scripting & Multiplayer) starts Bodycam in an isolated modding
 //! environment: no anti-cheat, no official servers, separate saves, and UE4SS
 //! for mods. The game's own files are never changed.
 

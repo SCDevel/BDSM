@@ -25,9 +25,8 @@ local function class_name(box) return box:GetClass():GetFName():ToString() end
 function crates.is_red(box) return class_name(box) == "BP_WeaponsBoxLoadout_C" end
 function crates.is_normal(box) return class_name(box) == "BP_WeaponsBox_C" end
 
--- Without this the game may not send a changed value to the other players.
 local function send(actor, place, name)
-    StaticFindObject("/Script/Engine.Default__NetPushModelHelpers"):MarkPropertyDirtyFromRepIndex(actor, place, FName(name))
+    tools.changed(actor, place, name)
     actor:FlushNetDormancy()
 end
 

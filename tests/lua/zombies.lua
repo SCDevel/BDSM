@@ -5,6 +5,8 @@ package.path = "mods/zombies/Scripts/?.lua;" .. package.path
 local options = {
     limit_ammo = true, starting_magazines = 3.0, min_magazines = 5.0, max_magazines = 5.0, box_refill = "every round",
     red_boxes = true, red_ammo = 1.5, red_first = 3.0, red_every = 2.0, red_guns = "one",
+    hollow_damage = 60.0, piercing_walls = 60.0, burn_damage = 50.0, burn_time = 5.0, tracer_damage = 0.0, tracer_time = 8.0,
+    cold_speed = 40.0, cold_time = 4.0,
 }
 local changed
 package.loaded.BDSM = { options = function(_, run) changed = run return options end }
@@ -15,7 +17,7 @@ end
 
 -- UE4SS ---------------------------------------------------------------------
 
-local log = {}
+local log, hosting = {}, true
 function print(text) log[#log + 1] = text end
 local hooks, later, step = {}, {}, nil
 function RegisterHook(path, before, after) hooks[path] = { before, after } end
@@ -42,7 +44,8 @@ local function object(class, members)
     function me:IsValid() return self.alive end
     function me:GetFullName() return class .. " Map:PersistentLevel." .. name end
     function me:GetAddress() return address end
-    function me:HasAuthority() return true end
+    function me:HasAuthority() return hosting end
+    function me:IsA() return true end
     function me:GetClass() return { GetFName = function() return class end } end
     function me:FlushNetDormancy() end
     function me:K2_DestroyActor() self.alive = false end
@@ -63,6 +66,8 @@ local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Relo
 local OPEN = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C:SpawnItem"
 local HIT = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Fire/GA_Fire_Base.GA_Fire_Base_C:ProcessHitEvent"
 local CHECK = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:SetMagCheckHudVisibility"
+local SHOT = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:Multicast - ProcessCosmeticData"
+local MESSAGE = "/Script/Engine.PlayerController:ClientMessage"
 local BULLETS = "FXMaterialDataTable_GenericBullets$"
 local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
 
@@ -70,13 +75,16 @@ local tags = 1
 local ammo = object("WeaponAttributeSet", { CurrentAmmo = { CurrentValue = 17.0 }, AmmoCapacity = { CurrentValue = 17.0 } })
 local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function() return tags end })
 local pawn = object("Pawn", { IsLocallyControlled = function() return true end })
+function pawn:GetWep(found) found.WEP = self.gun end
+local own_player = object("Controller", { IsLocalController = function() return true end })
+local own_state = object("State", { PawnPrivate = pawn, GetOwner = function() return own_player end })
 local library = object("Library", {
     GetAbilitySystemComponent = function() return abilities end,
     RemoveLooseGameplayTags = function() tags = 0 end,
     AddLooseGameplayTags = function() tags = tags + 1 end,
 })
 local waves = object("Waves", { CurrentWave = 1 })
-local state = object("GT_zombie_C", { PlayerArray = { { PawnPrivate = pawn } }, WaveManagerComponent = waves })
+local state = object("GT_zombie_C", { PlayerArray = { own_state }, WaveManagerComponent = waves })
 
 local rows = { SurfaceType2 = { [KEEPS] = 0.3 }, SurfaceType8 = { [KEEPS] = 0.9 }, SurfaceType1 = { [KEEPS] = 0.0 } }
 local bullets = object("DataTable", { FindRow = function(_, name) return rows[name] end })
@@ -115,7 +123,7 @@ local function new_gun(magazines, owner)
     return gun
 end
 local function equip(gun)
-    gun.CharacterOwner = pawn
+    gun.CharacterOwner, pawn.gun = pawn, gun
     gun.MagazineManager:RemoveMag(0)
     hooks[MAGAZINES .. "TryInitialize"][1](param(gun.MagazineManager), param(abilities))
     run_later()
@@ -224,7 +232,7 @@ round(7)
 same(special.alive, true) -- a taken gun stays
 
 options.red_guns = "one per player"
-state.PlayerArray[2] = { PawnPrivate = pawn }
+state.PlayerArray[2] = own_state
 red:open()
 red.SpawnedItems[1].CharacterOwner = pawn
 step()
@@ -264,7 +272,6 @@ local function new_zombie()
         IsDeadOrDying = function() return zombie.CharacterSet.Health.CurrentValue <= 0 end,
         GetMaxHealth = function() return 100.0 end,
     }
-    function zombie:IsA() return true end
     function zombie:FinishAddComponent() end
     function zombie:AddComponentByClass()
         self.light = object("Light", { K2_DestroyComponent = function(light) light.alive = false end })
@@ -285,17 +292,24 @@ local function gun_with(id)
     end
     return new
 end
+-- What the game sends to everyone with a shot.
+local function hit_of(zombie)
+    return { Component = { Get = function() return object("Mesh", { GetOwner = function() return zombie end }) end } }
+end
+local function see(gun, zombie)
+    local data = { ImpactHits_13_24D7265B42A438FA8A9668AF915D9E67 = { { ImpactHit_8_C2C935CC492071E7D8DA739EACFC6FEB = hit_of(zombie) } } }
+    hooks[SHOT][1](param(gun), param(data))
+end
 -- Hits a zombie; returns all damage of the hit, counted by the game's function.
 local function shoot(id, zombie)
     local damage = 0
     local fire = { WEP = gun_with(id), IsValid = function() return true end }
     fire.GetAbilitySystemComponentFromActorInfo = ability.GetAbilitySystemComponentFromActorInfo
-    local hit = { Component = { Get = function() return object("Mesh", { GetOwner = function() return zombie end }) end } }
     function fire:ProcessHitEvent(again, amount)
         damage = damage + amount
         hooks[HIT][1](param(self), param(again), param(amount))
     end
-    fire:ProcessHitEvent(hit, 1.0)
+    fire:ProcessHitEvent(hit_of(zombie), 1.0)
     return damage
 end
 local function steps(number) for _ = 1, number do step() end end
@@ -325,16 +339,32 @@ same(zombie.CustomTimeDilation, 1.0)
 
 zombie = new_zombie()
 shoot("tracer", zombie)
+options.tracer_damage = 25.0
+same(shoot("none", zombie), 1.25)
+same(shoot("hollow", zombie), 1.85)
 steps(15)
 same(zombie.light.alive, true)
 step()
 same(zombie.light.alive, false)
+same(shoot("none", zombie), 1.0)
+
+-- Changed strengths count from the next hit on.
+options.burn_time, options.burn_damage = 2.0, 80.0
+zombie = new_zombie()
+shoot("incendiary", zombie)
+steps(1)
+same(zombie.CharacterSet.Health.CurrentValue, 80.0)
+steps(9)
+same(math.floor(zombie.CharacterSet.Health.CurrentValue + 0.5), 20)
 
 equip(gun_with("piercing"))
 step()
 same(rows.SurfaceType8[KEEPS], 1.0)
 same(rows.SurfaceType2[KEEPS], 0.6)
 same(rows.SurfaceType1[KEEPS], 0.0)
+options.piercing_walls = 80.0
+step()
+same(rows.SurfaceType2[KEEPS], 0.8)
 equip(gun_with("none"))
 step()
 same(rows.SurfaceType8[KEEPS], 0.9)
@@ -371,6 +401,49 @@ options.limit_ammo = true
 changed("limit_ammo")
 same(tags, 0)
 holds(gun, "30,30,30,30")
+
+-- Several players -------------------------------------------------------------------------
+
+-- The host sends its settings to others once, and again when they change.
+local messages = {}
+local other = object("Controller", { IsLocalController = function() return false end })
+function other:ClientMessage(text, kind) messages[#messages + 1] = { text = text, kind = kind } end
+state.PlayerArray[2] = object("State", { PawnPrivate = none, GetOwner = function() return other end })
+steps(3)
+same(#messages, 1)
+options.cold_speed, options.limit_ammo = 20.0, false
+steps(3)
+same(#messages, 2)
+round(11)
+step() -- again in every round
+same(#messages, 3)
+state.PlayerArray[2] = nil
+
+-- The same mod as a guest, with other settings: those of the host count.
+local function receive(message) hooks[MESSAGE][1](param({}), param(message.text), param(message.kind)) end
+hosting = false
+options.cold_speed, options.limit_ammo, options.red_first = 90.0, true, 1.0
+tags = 1
+step()
+same(tags, 0)
+receive({ text = "cold_speed=10.0", kind = "Event" }) -- not from this mod
+receive(messages[3])
+step()
+same(tags, 1) -- endless, as the host wants it
+zombie = new_zombie()
+see(gun_with("cryogenic"), zombie) -- somebody else's shot
+same(zombie.CustomTimeDilation, 0.2)
+same(zombie.light.alive, true)
+steps(8)
+same(zombie.CustomTimeDilation, 1.0)
+same(zombie.light.alive, false)
+zombie = new_zombie()
+same(shoot("hollow", zombie), 1.0) -- only the host adds damage
+shoot("incendiary", zombie)
+steps(3)
+same(zombie.CharacterSet.Health.CurrentValue, 100.0)
+same(zombie.light.alive, true)
+hosting = true
 
 -- Leaving a match while holding such a gun must not keep the changed numbers.
 equip(gun_with("piercing"))

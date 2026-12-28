@@ -5,23 +5,32 @@
 --   * red boxes give random guns with special ammo, see red.lua and special.lua;
 --   * checking the magazine (hold R) also shows all rounds that are left, if
 --     ammo is limited, and the kind of special ammo.
--- The host decides about magazines and boxes, so everyone needs the mod. Other
+-- The host decides, also about the settings, but everyone needs the mod. Other
 -- modes are not changed.
 
 local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
-local red, special = require("red"), require("special")
+local red, special, sync = require("red"), require("special"), require("sync")
 local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
 
 local apply_style, apply_limit, apply_red -- set below
-local options = require("BDSM").options("zombies", function(key)
+local guest, hosts = false, {} -- whether someone else hosts, and their settings
+local own = require("BDSM").options("zombies", function(key)
     if key == "box_refill" then apply_style() end
     if key == "limit_ammo" then apply_limit() end
     if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red() end
 end)
+-- The settings that count: the host's, if they have arrived.
+local options = setmetatable({}, { __index = function(_, key)
+    if guest and hosts[key] ~= nil then return hosts[key] end
+    return own[key]
+end })
 
 local INTERVAL = 500
 -- Lets the game finish equipping a gun before its magazines are replaced.
 local EQUIP_DELAY = 50
+
+-- Its place among the values that the game sends to other players.
+local CURRENT_AMMO = 24
 
 local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
@@ -236,6 +245,7 @@ local function reload_ended(ability, cancelled)
         local filled = math.min(size, loaded + lost)
         ammo.CurrentAmmo.BaseValue = filled
         ammo.CurrentAmmo.CurrentValue = filled
+        tools.changed(ammo, CURRENT_AMMO, "CurrentAmmo")
         spare = math.floor(spare + lost - (filled - loaded))
         say("reload: put %g rounds back, now %g + %d", lost, filled, spare)
     end
@@ -330,7 +340,7 @@ local waiting = {
         end
     end,
 }
-for path, run in pairs(special.hooks) do
+for path, run in pairs(special.hooks(options)) do
     waiting[path] = function(...) if match() then run(...) end end
 end
 local function hook_loaded()
@@ -342,16 +352,24 @@ local function hook_loaded()
     end
 end
 
--- The players' pawns with the gun each has in hand.
-local function held_guns()
-    local held = {}
+sync.listen(own, function(settings)
+    local limited = options.limit_ammo
+    hosts = settings
+    if options.limit_ammo ~= limited then apply_limit() end
+end)
+
+-- The gun that the player at this computer has in hand, or nil.
+local PLAYER = "/BodycamAnimationFramework/Blueprints/Bodycam_Player.Bodycam_Player_C"
+local function own_gun()
+    local gun
     each_player(function(pawn)
-        local abilities = ability_library():GetAbilitySystemComponent(pawn)
-        local manager = valid(abilities) and in_hand[abilities:GetFullName()]
-        local gun = valid(manager) and manager:GetOwner()
-        if valid(gun) then held[#held + 1] = { pawn = pawn, gun = gun } end
+        -- While dead, a player has another kind of pawn, without a gun.
+        if not pawn:IsLocallyControlled() or not pawn:IsA(StaticFindObject(PLAYER)) then return end
+        local found = {}
+        pawn:GetWep(found)
+        if valid(found.WEP) then gun = found.WEP end
     end)
-    return held
+    return gun
 end
 
 local wave
@@ -360,16 +378,21 @@ local function left_match()
     in_hand, taken_from, reloading = {}, {}, {}
     crates.left_match()
     red.left_match()
+    sync.again()
     try("special ammo", special.left_match)
 end
 
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then return left_match() end
+    guest = not game:HasAuthority()
     try("hooks", hook_loaded)
     if options.limit_ammo then try("players", each_player, make_finite) end
-    try("special ammo", function() special.step(held_guns()) end)
+    local gun
+    try("own gun", function() gun = own_gun() end)
+    try("special ammo", special.step, gun, options)
     try("rounds", function()
         if not hosting() then return end
+        sync.send(own, game.PlayerArray)
         red.step(options, #game.PlayerArray, in_use)
         local now = game.WaveManagerComponent.CurrentWave
         if now == wave then return end
@@ -377,6 +400,7 @@ LoopInGameThreadWithDelay(INTERVAL, function()
             apply_style()
             apply_red()
         else
+            sync.again()
             -- Again in every round, for boxes in parts of the map that load later.
             set_timers()
             if boxes.refill(box_style(), now) then say("round %d: refilled %d boxes", now, reset_boxes()) end

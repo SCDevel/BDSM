@@ -1,6 +1,6 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.6.0"
+version = "0.7.0"
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]
@@ -120,3 +120,80 @@ name = "Cryogenic: slows zombies"
 section = "Special ammo"
 type = "toggle"
 default = true
+
+[options.hollow_damage]
+name = "Hollow point: extra damage %"
+section = "Special ammo strength"
+type = "number"
+default = 60
+min = 10
+max = 300
+step = 10
+
+# The damage a bullet keeps behind a wall, unless the game already leaves more.
+# Behind zombies and their helmets it always keeps all of it.
+[options.piercing_walls]
+name = "Armor piercing: % behind walls"
+section = "Special ammo strength"
+type = "number"
+default = 60
+min = 0
+max = 100
+step = 5
+
+# Of the zombie's full health, over the whole time.
+[options.burn_damage]
+name = "Incendiary: % of health burned"
+section = "Special ammo strength"
+type = "number"
+default = 50
+min = 5
+max = 100
+step = 5
+
+[options.burn_time]
+name = "Incendiary: seconds"
+section = "Special ammo strength"
+type = "number"
+default = 5
+min = 1
+max = 30
+step = 1
+
+# For all hits on a zombie that is lit up, with any gun.
+[options.tracer_damage]
+name = "Tracer: extra damage %"
+section = "Special ammo strength"
+type = "number"
+default = 0
+min = 0
+max = 300
+step = 10
+
+[options.tracer_time]
+name = "Tracer: seconds"
+section = "Special ammo strength"
+type = "number"
+default = 8
+min = 1
+max = 60
+step = 1
+
+# How fast a zombie still is.
+[options.cold_speed]
+name = "Cryogenic: speed %"
+section = "Special ammo strength"
+type = "number"
+default = 40
+min = 10
+max = 90
+step = 5
+
+[options.cold_time]
+name = "Cryogenic: seconds"
+section = "Special ammo strength"
+type = "number"
+default = 4
+min = 1
+max = 30
+step = 1

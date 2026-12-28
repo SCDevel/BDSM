@@ -1,6 +1,6 @@
 # BDSM
 
-**BoDycam Scripting/Multiplayer** starts [Bodycam](https://store.steampowered.com/app/2406770/) in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games with friends, through Steam or by direct connection.
+**BoDycam Scripting & Multiplayer** starts [Bodycam](https://store.steampowered.com/app/2406770/) in an isolated environment for modding, with [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS) for mods and private games with friends, through Steam or by direct connection.
 
 - Anti-cheat is off, and the official servers are always unreachable. You can't use BDSM for official matchmaking.
 - Your game files are never changed. Your normal saves are only copied.
