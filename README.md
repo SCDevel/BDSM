@@ -44,6 +44,7 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
 | `bdsm settings` | open the menu |
+| `bdsm ammo <type>` | zombies mod, host only: change the ammo of the gun in your hand to `hollow`, `piercing`, `incendiary`, `tracer`, `cryogenic` or `none` |
 | `bdsm help` | list the commands |
 
 ### With Steam friends
@@ -65,7 +66,7 @@ Not working yet: `.pak` mods.
 
 ## Mods
 
-BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, dead zombies can have ammo, and you choose when mystery boxes refill. It is off until you turn it on. The host's settings count, and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
+BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, dead zombies can have ammo, and you choose when mystery boxes refill. It is off until you turn it on. For trying things out, its settings have a "Testing" section: infinite health, and special ammo in every gun. The host's settings count, and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
 
 Put another mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
 

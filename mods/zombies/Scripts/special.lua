@@ -35,6 +35,19 @@ function special.mark(gun, place)
     tools.changed(gun, ITEM_TAGS, "ItemTags")
 end
 
+-- Changes the kind of a gun that may have one already; nil is normal ammo.
+function special.change(gun, place)
+    local tags, others = gun.ItemTags.GameplayTags, {}
+    for index = 1, #tags do
+        local name = tags[index].TagName:ToString()
+        if name ~= MARK then others[#others + 1] = name end
+    end
+    tags:Empty()
+    for index, name in ipairs(others) do tags[index].TagName = FName(name) end
+    special.mark(gun, place or 0)
+    gun:FlushNetDormancy()
+end
+
 -- The kind of ammo in this gun, or nil.
 function special.of(gun)
     local tags, count = gun.ItemTags.GameplayTags, 0
@@ -82,6 +95,40 @@ local function light_up(state, id, seconds)
     state.light, state.look = light, look
 end
 
+-- Frost: the game's own burst of ice, where a bullet hits, and again and again
+-- from the body while the zombie is slowed.
+local ICE = "/Game/BallisticsVFX/Particles/Impacts/DynamicImpacts/Ice/Ice_impact_2_Dyn.Ice_impact_2_Dyn"
+local CHEST = 40 -- above the hips, in centimetres
+local NO_TURN = { Pitch = 0, Yaw = 0, Roll = 0 }
+local function same_size(size) return { X = size, Y = size, Z = size } end
+
+-- Not for use inside a hook, because this can load the effect: see main.lua.
+local function show_ice(zombie, place, size)
+    local effect = StaticFindObject(ICE)
+    if not valid(effect) then effect = LoadAsset(ICE) end
+    if not valid(effect) then error("the game has no ice effect") end
+    StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnEmitterAtLocation(
+        zombie, effect, place, NO_TURN, same_size(size), true, 0, true)
+end
+
+local function burst(state, hit)
+    if state.bursting then return end -- one per shot, also for shotguns
+    local point = hit.ImpactPoint
+    local place = { X = point.X, Y = point.Y, Z = point.Z }
+    state.bursting = true
+    ExecuteInGameThreadWithDelay(1, function()
+        state.bursting = nil
+        tools.try("frost where a bullet hits", function()
+            if valid(state.zombie) then show_ice(state.zombie, place, 1.5) end
+        end)
+    end)
+end
+
+local function breathe_frost(state)
+    local hips = state.zombie.Mesh:GetSocketLocation(FName("Pelvis"))
+    show_ice(state.zombie, { X = hips.X, Y = hips.Y, Z = hips.Z + CHEST }, 1)
+end
+
 local function end_cold(state)
     state.cold_steps = nil
     state.zombie.CustomTimeDilation = 1.0
@@ -103,7 +150,8 @@ local shown = {
         light_up(state, "tracer", options.tracer_time)
         state.marked_steps = state.light_steps
     end,
-    cryogenic = function(state, options)
+    cryogenic = function(state, options, hit)
+        burst(state, hit)
         light_up(state, "cryogenic", options.cold_time)
         state.cold_steps = state.light_steps
         -- Also slowed for guests, or the zombie would jump back and forth there.
@@ -118,8 +166,9 @@ local function shot(gun, data, options)
     if not show then return end
     local hits = data[HITS]
     for index = 1, #hits do
-        local zombie = zombie_of(hits[index][HIT])
-        if zombie then show(state_of(zombie), options) end
+        local hit = hits[index][HIT]
+        local zombie = zombie_of(hit)
+        if zombie then show(state_of(zombie), options, hit) end
     end
 end
 
@@ -153,7 +202,7 @@ local function struck(ability, hit, damage, options)
             state.shooter = ability:GetAbilitySystemComponentFromActorInfo()
         end
     end
-    if shown[id] then shown[id](state_of(zombie), options) end
+    if shown[id] then shown[id](state_of(zombie), options, hit) end
 end
 
 local function burn(state)
@@ -183,7 +232,11 @@ local function step_zombie(state)
     if state.burn_steps then burn(state) end
     if state.cold_steps then
         state.cold_steps = state.cold_steps - 1
-        if state.cold_steps <= 0 then end_cold(state) end
+        if state.cold_steps <= 0 then
+            end_cold(state)
+        elseif state.cold_steps % 2 == 0 then
+            tools.try("frost on a zombie", breathe_frost, state)
+        end
     end
     if state.marked_steps then
         state.marked_steps = state.marked_steps > 1 and state.marked_steps - 1 or nil

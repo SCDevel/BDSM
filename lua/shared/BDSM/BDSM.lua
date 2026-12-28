@@ -75,6 +75,54 @@ function BDSM.each_message(show)
     for line in waiting:gmatch("[^\n]+") do show(line) end
 end
 
+-- Commands of mods, one per line: the name, a tab, and how it is used.
+local COMMANDS = "bdsm:commands"
+local function call_of(name) return "bdsm:command:" .. name end
+
+-- Adds the console command `bdsm <name>`. `usage` explains it in `bdsm help`.
+-- `run(...)` gets the words after the name, on the game thread. It can answer
+-- with BDSM.message.
+--
+--     require("BDSM").command("greet", "bdsm greet <name>   say hello", function(name) ... end)
+function BDSM.command(name, usage, run)
+    local known = false
+    for _, command in ipairs(BDSM.commands()) do known = known or command.name == name end
+    if not known then
+        local list = ModRef:GetSharedVariable(COMMANDS) or ""
+        ModRef:SetSharedVariable(COMMANDS, list .. name .. "\t" .. usage:gsub("%c", " ") .. "\n")
+    end
+    LoopInGameThreadWithDelay(INTERVAL, function()
+        local words = ModRef:GetSharedVariable(call_of(name)) or ""
+        if words == "" then return end
+        ModRef:SetSharedVariable(call_of(name), "")
+        local list = {}
+        for word in words:gmatch("%S+") do list[#list + 1] = word end
+        local ok, problem = pcall(run, table.unpack(list))
+        if not ok then print(("[BDSM] command %s: %s\n"):format(name, tostring(problem))) end
+    end)
+end
+
+-- For BDSM's console: the commands of all mods that run.
+function BDSM.commands()
+    local list = {}
+    for name, usage in (ModRef:GetSharedVariable(COMMANDS) or ""):gmatch("([^\t\n]+)\t([^\n]*)\n") do
+        list[#list + 1] = { name = name, usage = usage }
+    end
+    return list
+end
+
+-- For BDSM's console: runs a mod's command. Returns false if there is none.
+function BDSM.call(name, words)
+    for _, command in ipairs(BDSM.commands()) do
+        if command.name == name then
+            -- Never empty, so that the mod notices a call without words.
+            ModRef:SetSharedVariable(call_of(name), table.concat(words, " ") .. " ")
+            return true
+        end
+    end
+    return false
+end
+
 -- Windows' codes for keys that UE4SS's `Key` table doesn't have.
 BDSM.MODIFIERS = {
     LEFT_SHIFT = 0xA0, RIGHT_SHIFT = 0xA1,

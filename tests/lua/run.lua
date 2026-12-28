@@ -160,6 +160,25 @@ same(pcall(BDSM.options, "nope"), false)
 mods.enable(hud, true, function() end)
 same(hud.status, "on")
 
+-- A mod's console command: BDSM's console hands it over, the mod runs it once.
+local calls = {}
+local function greet(...) calls[#calls + 1] = table.concat({ ... }, "+") end
+same(#BDSM.commands(), 0)
+same(BDSM.call("greet", {}), false)
+BDSM.command("greet", "bdsm greet <name>\tsay\nhello", greet)
+BDSM.command("greet", "again, after the mod was reloaded", greet)
+table.remove(timers) -- the reloaded mod's; only one runs
+same(#BDSM.commands(), 1)
+same(BDSM.commands()[1].usage, "bdsm greet <name> say hello")
+same(BDSM.call("greet", { "a", "b" }), true)
+timers[#timers]()
+timers[#timers]()
+same(BDSM.call("greet", {}), true)
+timers[#timers]()
+same(table.concat(calls, ","), "a+b,")
+same(BDSM.call("gree", {}), false)
+table.remove(timers)
+
 size.value = 0.3
 same(mods.step(size, 1), 0.4)
 size.value = 1.1

@@ -29,6 +29,7 @@ local pages = {}
 
 -- Filled in by main.lua: the console commands, and what the buttons do.
 pages.commands = {}
+pages.mod_commands = function() return {} end
 pages.actions = {}
 
 local CHECK_ATTEMPTS = 200
@@ -419,6 +420,7 @@ local function about_page(session)
         { heading = "Console commands" },
     }
     for _, line in ipairs(pages.commands) do rows[#rows + 1] = { text = line } end
+    for _, command in ipairs(pages.mod_commands()) do rows[#rows + 1] = { text = command.usage } end
     return rows
 end
 

@@ -111,6 +111,7 @@ local COMMANDS = {
     settings = function() menu.open() end,
     help = function(_, say)
         for _, line in ipairs(USAGE) do say(line) end
+        for _, command in ipairs(BDSM.commands()) do say(command.usage) end
     end,
 }
 
@@ -124,6 +125,7 @@ RegisterConsoleCommandHandler("bdsm", function(_, parts, output)
     local name = (parts[1] or "help"):lower()
     local command = COMMANDS[name]
     if not command then
+        if BDSM.call(name, args) then return true end
         say("there is no command '" .. name .. "'; see: bdsm help")
         return true
     end
@@ -133,6 +135,7 @@ RegisterConsoleCommandHandler("bdsm", function(_, parts, output)
 end)
 
 pages.commands = USAGE
+pages.mod_commands = BDSM.commands
 pages.actions = {
     host = host,
     party = party,

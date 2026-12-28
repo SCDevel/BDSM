@@ -9,10 +9,11 @@ local options = {
     cold_speed = 40.0, cold_time = 4.0,
 }
 local changed
-local notes = {}
+local notes, command = {}, nil
 package.loaded.BDSM = {
     options = function(_, run) changed = run return options end,
     message = function(text) notes[#notes + 1] = text end,
+    command = function(name, _, run) command = name == "ammo" and run end,
 }
 
 local function same(got, wanted)
@@ -75,9 +76,13 @@ local MESSAGE = "/Script/Engine.PlayerController:ClientMessage"
 local BULLETS = "FXMaterialDataTable_GenericBullets$"
 local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
 
-local tags = 1
+local tags, immune, ice = 1, 0, {}
+local statics = object("Statics", { SpawnEmitterAtLocation = function(_, _, _, place) ice[#ice + 1] = place end })
+function LoadAsset() error("the effect is there already") end
 local ammo = object("WeaponAttributeSet", { CurrentAmmo = { CurrentValue = 17.0 }, AmmoCapacity = { CurrentValue = 17.0 } })
-local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function() return tags end })
+local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function(_, tag)
+    return tag.TagName == "Gameplay.DamageImmunity" and immune or tags
+end })
 local pawn = object("Pawn", { IsLocallyControlled = function() return true end })
 function pawn:GetWep(found) found.WEP = self.gun end
 function pawn:K2_GetActorLocation() return { X = 0.0, Y = 0.0, Z = 90.0 } end
@@ -85,8 +90,12 @@ local own_player = object("Controller", { IsLocalController = function() return 
 local own_state = object("State", { PawnPrivate = pawn, GetOwner = function() return own_player end })
 local library = object("Library", {
     GetAbilitySystemComponent = function() return abilities end,
-    RemoveLooseGameplayTags = function() tags = 0 end,
-    AddLooseGameplayTags = function() tags = tags + 1 end,
+    RemoveLooseGameplayTags = function(_, _, list)
+        if list.GameplayTags[1].TagName == "Gameplay.DamageImmunity" then immune = immune - 1 else tags = 0 end
+    end,
+    AddLooseGameplayTags = function(_, _, list)
+        if list.GameplayTags[1].TagName == "Gameplay.DamageImmunity" then immune = immune + 1 else tags = tags + 1 end
+    end,
 })
 local waves = object("Waves", { CurrentWave = 1 })
 local state = object("GT_zombie_C", { PlayerArray = { own_state }, WaveManagerComponent = waves })
@@ -101,6 +110,7 @@ function StaticFindObject(path)
     if path:find("BlueprintLibrary") then return library end
     if path:find("NetPushModelHelpers") then return push end
     if path:find(BULLETS) then return bullets end
+    if path:find("Default__GameplayStatics", 1, true) then return statics end
     return object(path)
 end
 function StaticConstructObject()
@@ -315,6 +325,7 @@ local function new_zombie()
     local zombie = object("Zombie", {
         CharacterSet = { Health = { CurrentValue = 100.0, BaseValue = 100.0 } }, CustomTimeDilation = 1.0,
         AbilitySystemComponent = {},
+        Mesh = { GetSocketLocation = function() return { X = 1.0, Y = 2.0, Z = 90.0 } end },
     })
     zombie.WW_SurvivorStatus = {
         IsDeadOrDying = function() return zombie.CharacterSet.Health.CurrentValue <= 0 end,
@@ -342,7 +353,7 @@ local function gun_with(id)
 end
 -- What the game sends to everyone with a shot.
 local function hit_of(zombie)
-    return { Component = { Get = function() return object("Mesh", { GetOwner = function() return zombie end }) end } }
+    return { ImpactPoint = { X = 5.0, Y = 6.0, Z = 7.0 }, Component = { Get = function() return object("Mesh", { GetOwner = function() return zombie end }) end } }
 end
 local function see(gun, zombie)
     local data = { ImpactHits_13_24D7265B42A438FA8A9668AF915D9E67 = { { ImpactHit_8_C2C935CC492071E7D8DA739EACFC6FEB = hit_of(zombie) } } }
@@ -391,10 +402,18 @@ same(zombie.AbilitySystemComponent.killed, true)
 abilities.alive = true
 
 zombie = new_zombie()
+ice = {}
 shoot("cryogenic", zombie)
+see(gun_with("cryogenic"), zombie) -- the same shot, as it is sent to everyone
 same(zombie.CustomTimeDilation, 0.4)
+same(#ice, 0) -- not inside the hook
+run_later()
+same(#ice, 1)
+same(ice[1].X, 5.0)
 steps(8)
 same(zombie.CustomTimeDilation, 1.0)
+same(#ice, 4) -- and from the body, every second
+same(ice[4].Z, 130.0)
 
 zombie = new_zombie()
 shoot("tracer", zombie)
@@ -543,6 +562,63 @@ step()
 search()
 same(ammo.CurrentAmmo.CurrentValue, 5.0)
 dead = {}
+
+-- For testing -----------------------------------------------------------------------------
+
+local function kind_of(gun)
+    local special = package.loaded.special.of(gun)
+    return special and special.id
+end
+pawn.CharacterSet = { Health = { CurrentValue = 30.0, BaseValue = 30.0 } }
+function pawn:GetSurvivorStatuts(found) found.SurvivorComponant = { GetMaxHealth = function() return 100.0 end } end
+step()
+same(immune, 0)
+same(pawn.CharacterSet.Health.CurrentValue, 30.0)
+options.infinite_health = true
+steps(2)
+same(immune, 1)
+same(pawn.CharacterSet.Health.CurrentValue, 100.0)
+pawn.CharacterSet.Health.CurrentValue = 0.0 -- nobody comes back from the dead
+step()
+same(pawn.CharacterSet.Health.CurrentValue, 0.0)
+options.infinite_health = false
+steps(2)
+same(immune, 0)
+
+gun = new_gun({ 17, 17 })
+gun.ItemTags.GameplayTags[1].TagName = "Item.PrimaryWeapon"
+equip(gun)
+step()
+same(kind_of(gun), nil)
+options.special_guns = true -- only tracer is on
+step()
+same(kind_of(gun), "tracer")
+same(gun.ItemTags.GameplayTags[1].TagName, "Item.PrimaryWeapon")
+options.special_guns = false
+step()
+same(kind_of(gun), nil)
+command("cryo")
+same(kind_of(gun), "cryogenic")
+same(notes[#notes], "This gun now has: Cryogenic.")
+command("Hollow")
+same(kind_of(gun), "hollow")
+same(#gun.ItemTags.GameplayTags, 2)
+options.special_guns = true
+step()
+same(kind_of(gun), "hollow")
+command("none")
+step()
+same(kind_of(gun), nil) -- chosen, so it stays normal
+options.special_guns = false
+step()
+command()
+same(notes[#notes]:find("Choose an ammo type", 1, true), 1)
+command("fire")
+same(notes[#notes]:find("Choose an ammo type", 1, true), 1)
+pawn.gun = nil
+command("tracer")
+same(notes[#notes], "Take a gun in your hand first.")
+pawn.gun = gun
 
 -- Several players -------------------------------------------------------------------------
 

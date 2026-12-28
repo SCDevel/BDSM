@@ -1,6 +1,6 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.8.1"
+version = "0.9.0"
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]
@@ -224,3 +224,17 @@ default = 4
 min = 1
 max = 30
 step = 1
+
+# For trying things out. The host's settings count, for all players.
+[options.infinite_health]
+name = "Infinite health"
+section = "Testing"
+type = "toggle"
+default = false
+
+# A random kind of those that are on. `bdsm ammo` changes the gun in your hand.
+[options.special_guns]
+name = "Special ammo in every gun"
+section = "Testing"
+type = "toggle"
+default = false

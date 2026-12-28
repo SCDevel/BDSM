@@ -20,4 +20,11 @@ function kinds.choose(options)
     if #on > 0 then return on[math.random(#on)] end
 end
 
+-- The place of the kind with this name, or nil. The first letters are enough.
+function kinds.find(name)
+    for place, kind in ipairs(kinds.list) do
+        if name ~= "" and kind.id:sub(1, #name) == name:lower() then return place end
+    end
+end
+
 return kinds

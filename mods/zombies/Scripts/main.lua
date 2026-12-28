@@ -4,6 +4,8 @@
 --   * mystery boxes can be used again in every round, or as chosen;
 --   * red boxes give random guns with special ammo, see red.lua and special.lua;
 --   * walking over a dead zombie can give ammo, see loot.lua;
+--   * for testing, players can't be hurt and every gun has special ammo, see
+--     testing.lua;
 --   * checking the magazine (hold R) also shows all rounds that are left, if
 --     ammo is limited, and the kind of special ammo.
 -- The host decides, also about the settings, but everyone needs the mod. Other
@@ -11,6 +13,7 @@
 
 local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
 local red, special, sync, loot = require("red"), require("special"), require("sync"), require("loot")
+local testing = require("testing")
 local BDSM = require("BDSM")
 local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
 
@@ -67,24 +70,13 @@ end
 
 -- 1. Limited rounds ---------------------------------------------------------
 
--- Every gun's stats give its holder a tag for endless magazines. UE4SS can't
--- turn a Lua table into a list of tags, so the list is kept in a spare object.
-local holder
-local function endless_tags()
-    if not valid(holder) then
-        holder = StaticConstructObject(StaticFindObject("/Script/GameplayAbilities.GameplayEffect"),
-            FindFirstOf("GameInstance"))
-        holder.InheritableOwnedTagsContainer.CombinedTags.GameplayTags[1].TagName = FName(ENDLESS)
-    end
-    return holder.InheritableOwnedTagsContainer.CombinedTags
-end
+-- Every gun's stats give its holder a tag for endless magazines.
+local function endless_tags() return tools.tag_list(ENDLESS) end
 
 local in_hand = {} -- magazines of the gun each player holds, by ability component
 local taken_from = {} -- the gun whose tag was removed, likewise
 
-local function ability_library()
-    return StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
-end
+local ability_library = tools.ability_library
 
 -- What a player holds; the mod may not have seen yet how they took it in hand.
 local function gun_name(player) return valid(in_hand[player]) and in_hand[player]:GetFullName() or "unknown" end
@@ -454,6 +446,7 @@ function forget_match()
     crates.left_match()
     red.left_match()
     loot.left_match()
+    testing.left_match()
     sync.again()
     try("special ammo", special.left_match)
 end
@@ -473,6 +466,12 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     try("special ammo", special.step, gun, options)
     try("dead zombies", function()
         if hosting() and options.loot_ammo and options.limit_ammo then loot.look() else loot.left_match() end
+    end)
+    try("testing", function()
+        if not hosting() then return end
+        each_player(function(pawn)
+            if pawn:IsA(StaticFindObject(PLAYER)) then testing.step(pawn, gun_of(pawn), options) end
+        end)
     end)
     try("rounds", function()
         if not hosting() then return end
@@ -499,6 +498,12 @@ LoopInGameThreadWithDelay(SEARCH_INTERVAL, function()
     try("ammo from zombies", function()
         if hosting() then each_player(search_body) end
     end)
+end)
+
+BDSM.command("ammo", testing.USAGE, function(name)
+    if not match() then return BDSM.message("The ammo can only be changed in a zombies match.") end
+    if not hosting() then return BDSM.message("Only the host can change the ammo.") end
+    BDSM.message(testing.set_ammo(own_gun(), name or ""))
 end)
 
 say("ready")
