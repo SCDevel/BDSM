@@ -2,6 +2,10 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.4
+
+Fourth beta, for Bodycam 0.9.4 (build 27627648).
+
 - **Zombies: Extended Edition**, new red boxes. They now give a random gun like the other mystery boxes, instead of the guns from your loadout, and each gun has special ammo:
   - Hollow point: more damage. Armor piercing: no damage lost behind zombies and their helmets, and less behind walls. Incendiary: burns zombies for 5 seconds. Tracer: lights up the zombies you hit. Cryogenic: slows zombies for 4 seconds.
   - You choose the first round they are available, how many rounds until they refill, whether they give one gun or one per player, how much more ammo the guns have, and which kinds of ammo there are. A gun that nobody takes before the next refill is lost.
@@ -9,6 +13,12 @@
   - Holding R also shows the kind of ammo.
 - Zombies: the host's settings now count for everyone in the game. Before, each player's own settings applied on their computer.
 - Zombies: a box that refills now closes for all players, not only for the host.
+
+**Please test:** the new red boxes and special ammo, alone and with several players. They were only tested outside of a match so far. Joining and inviting between two Steam accounts, Bodycam on Windows, and games over the internet haven't been tried yet either. Report what works and what doesn't under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known limits:** everyone in a game needs the same version of the zombies mod. Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
 
 ## 9.4.0-beta.3
 
