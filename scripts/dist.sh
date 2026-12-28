@@ -35,15 +35,19 @@ else
     # Windows has its own program for this; Git Bash's tar can't read zip files.
     "$(cygpath "$SYSTEMROOT")/System32/tar.exe" -xf "$zip" -C "$bundle" ue4ss
 fi
-mods=$bundle/ue4ss/Mods
-# BPModLoaderMod uses a folder inside the game, and Keybinds can write developer
-# dumps there. BDSM must not change the game's folder.
-for name in BPModLoaderMod BPML_GenericFunctions Keybinds; do
-    sed -i -E "s/^$name : 1/$name : 0/" "$mods/mods.txt"
-    grep -q "^$name : 0" "$mods/mods.txt"
+ue4ss_mods=$bundle/ue4ss/Mods
+# Of UE4SS's own mods, only those for the console are shipped. BPModLoaderMod uses
+# a folder inside the game, and Keybinds can write developer dumps there; BDSM
+# must not change the game's folder.
+for name in BPModLoaderMod BPML_GenericFunctions Keybinds SplitScreenMod LineTraceMod; do
+    rm -r "${ue4ss_mods:?}/$name"
 done
-cp -r lua/BDSM "$mods/BDSM"
-cp -r lua/shared/BDSM "$mods/shared/BDSM"
+printf '%s : 1\n' CheatManagerEnablerMod ConsoleCommandsMod ConsoleEnablerMod >"$ue4ss_mods/mods.txt"
+cp -r lua/BDSM "$ue4ss_mods/BDSM"
+cp -r lua/shared/BDSM "$ue4ss_mods/shared/BDSM"
+# Mods that players get with BDSM. By name, because mods/ can also hold others.
+mkdir "$bundle/mods"
+cp -r mods/zombies "$bundle/mods/zombies"
 
 cp LICENSE "$bundle/licences/BDSM.txt"
 mv "$bundle/ue4ss/LICENSE" "$bundle/licences/UE4SS.txt"

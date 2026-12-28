@@ -1,6 +1,6 @@
 -- Tests the parts of the in-game mod that don't need the game.
 -- Run from the repository root: lua tests/lua/run.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;dev/zombies/Scripts/?.lua;" .. package.path
+package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;mods/zombies/Scripts/?.lua;" .. package.path
 local address, maps = require("address"), require("maps")
 
 local function same(actual, expected)
@@ -53,7 +53,7 @@ same(refills("only once"), "")
 same(refills("game default"), "")
 -- Every choice in mod.toml has a style and the other way round.
 local known = 0
-for line in io.lines("dev/zombies/mod.toml") do
+for line in io.lines("mods/zombies/mod.toml") do
     if line:find("^choices") then
         for name in line:gmatch('"([^"]+)"') do
             known = known + 1

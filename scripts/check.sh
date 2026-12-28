@@ -12,7 +12,7 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 
 style() {
-    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua && bash -n scripts/*.sh && scripts/check-files.sh
+    cargo fmt --all --check && luac -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies/Scripts/*.lua && bash -n scripts/*.sh && scripts/check-files.sh
 }
 native() {
     cargo clippy --quiet --workspace --all-targets --locked -- -D warnings &&

@@ -63,7 +63,9 @@ Not working yet: `.pak` mods.
 
 ## Mods
 
-Put a mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
+BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, and you choose when mystery boxes refill. It is off until you turn it on. The host's settings count, and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
+
+Put another mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
 
 A mod is a UE4SS Lua or C++ mod with a `mod.toml`. The folder has the same name as the `id`:
 
@@ -94,7 +96,7 @@ end)
 print("speed: " .. options.speed .. "\n")
 ```
 
-[dev/example-mod](dev/example-mod) shows every kind of option. The menu lists options in the order of the file: first those without a `section`, then one collapsible group per section. [dev/zombies](dev/zombies) is a real mod: limited ammo and a choice of when mystery boxes refill in zombies, both of which can be switched off. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
+[dev/example-mod](dev/example-mod) shows every kind of option. The menu lists options in the order of the file: first those without a `section`, then one collapsible group per section. [mods/zombies](mods/zombies) is the mod that comes with BDSM. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
 
 ## Building
 

@@ -1,5 +1,6 @@
 //! Unpacks the files packed into `BDSM.exe`.
 
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,10 @@ use thiserror::Error;
 
 /// BDSM's own in-game mod, inside the unpacked folder.
 const OWN_MOD: &str = "ue4ss/Mods/BDSM";
+
+/// Mods for players that come with BDSM, inside the unpacked folder. They are
+/// copied from there to the player's mods.
+const SHIPPED_MODS: &str = "mods";
 
 /// The packed files. Only release builds made by `scripts/dist.sh` have them.
 #[cfg(bundled)]
@@ -21,6 +26,14 @@ pub enum BundleError {
     /// The packed files can't be read.
     #[error("BDSM.exe is damaged; download it again")]
     Damaged(#[source] zip::result::ZipError),
+    /// A folder can't be read.
+    #[error("could not read {path}")]
+    Read {
+        /// The folder.
+        path: PathBuf,
+        /// The underlying error.
+        source: std::io::Error,
+    },
     /// A file can't be written.
     #[error("could not write {path}")]
     Write {
@@ -50,35 +63,167 @@ pub fn unpack(folder: &Path) -> Result<usize, BundleError> {
 }
 
 fn unpack_archive(archive: &[u8], folder: &Path) -> Result<usize, BundleError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(archive)).map_err(BundleError::Damaged)?;
+    let mut archive = open(archive)?;
     remove_old_scripts(&archive, folder)?;
     let mut written = 0;
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(BundleError::Damaged)?;
-        let Some(name) = entry.enclosed_name() else {
-            continue;
-        };
-        let mut data = Vec::new();
-        entry
-            .read_to_end(&mut data)
-            .map_err(|error| BundleError::Damaged(error.into()))?;
-        let path = folder.join(name);
-        if std::fs::read(&path).is_ok_and(|current| current == data) {
-            continue;
+        if let Some((name, data)) = read_entry(&mut archive, index)? {
+            written += usize::from(write_if_changed(&folder.join(name), &data)?);
         }
-        let write = || {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&path, &data)
-        };
-        write().map_err(|source| BundleError::Write {
-            path: path.clone(),
-            source,
-        })?;
-        written += 1;
     }
     Ok(written)
+}
+
+/// What happened to a mod that comes with BDSM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shipped {
+    /// The player has this version.
+    Current,
+    /// It was added or updated.
+    Written,
+    /// The player changed it, so it stays as it is.
+    Edited,
+    /// The player deleted it, so it stays away.
+    Deleted,
+}
+
+/// Brings the mods that come with BDSM into the player's `mods` folder.
+///
+/// Must run before [`unpack`], which replaces the copies in `data` from the last
+/// start. They show what the player changed or deleted since.
+///
+/// # Errors
+///
+/// Returns [`BundleError`] if the exe is damaged or a file can't be read or written.
+pub fn ship_mods(data: &Path, mods: &Path) -> Result<Vec<(String, Shipped)>, BundleError> {
+    ARCHIVE.map_or(Ok(Vec::new()), |archive| {
+        ship_mods_from(archive, &data.join(SHIPPED_MODS), mods)
+    })
+}
+
+/// A mod's files, by their path inside its folder.
+type ModFiles = BTreeMap<PathBuf, Vec<u8>>;
+
+fn ship_mods_from(
+    archive: &[u8],
+    last: &Path,
+    mods: &Path,
+) -> Result<Vec<(String, Shipped)>, BundleError> {
+    let mut archive = open(archive)?;
+    let mut shipped = BTreeMap::<String, ModFiles>::new();
+    for index in 0..archive.len() {
+        // Looked at first, because unpacking the large files takes time.
+        let inside = archive
+            .by_index_raw(index)
+            .map_err(BundleError::Damaged)?
+            .enclosed_name()
+            .is_some_and(|path| path.starts_with(SHIPPED_MODS));
+        if !inside {
+            continue;
+        }
+        let Some((path, data)) = read_entry(&mut archive, index)? else {
+            continue;
+        };
+        let mut parts = path.components();
+        if let (Some(_), Some(id)) = (parts.next(), parts.next()) {
+            let id = id.as_os_str().to_string_lossy().into_owned();
+            let file = parts.as_path().to_owned();
+            shipped.entry(id).or_default().insert(file, data);
+        }
+    }
+    shipped
+        .into_iter()
+        .map(|(id, files)| {
+            let result = ship_mod(&files, &last.join(&id), &mods.join(&id))?;
+            Ok((id, result))
+        })
+        .collect()
+}
+
+fn ship_mod(new: &ModFiles, last: &Path, target: &Path) -> Result<Shipped, BundleError> {
+    if !target.exists() && last.exists() {
+        return Ok(Shipped::Deleted);
+    }
+    let (last, current) = (read_folder(last)?, read_folder(target)?);
+    // Files of either version are fine, in case an update was interrupted.
+    let is_ours = |(path, data)| new.get(path) == Some(data) || last.get(path) == Some(data);
+    if !current.iter().all(is_ours) {
+        return Ok(Shipped::Edited);
+    }
+    let mut result = Shipped::Current;
+    for (path, data) in new {
+        if write_if_changed(&target.join(path), data)? {
+            result = Shipped::Written;
+        }
+    }
+    for path in current.keys().filter(|path| !new.contains_key(*path)) {
+        let path = target.join(path);
+        std::fs::remove_file(&path).map_err(|source| BundleError::Write { path, source })?;
+        result = Shipped::Written;
+    }
+    Ok(result)
+}
+
+/// Reads all files in a folder. A missing folder has none.
+fn read_folder(folder: &Path) -> Result<ModFiles, BundleError> {
+    fn add(folder: &Path, inside: &Path, files: &mut ModFiles) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            let name = inside.join(path.file_name().unwrap_or_default());
+            if path.is_dir() {
+                add(&path, &name, files)?;
+            } else {
+                files.insert(name, std::fs::read(&path)?);
+            }
+        }
+        Ok(())
+    }
+    let mut files = ModFiles::new();
+    if folder.exists() {
+        add(folder, Path::new(""), &mut files).map_err(|source| BundleError::Read {
+            path: folder.to_owned(),
+            source,
+        })?;
+    }
+    Ok(files)
+}
+
+fn open(archive: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>, BundleError> {
+    zip::ZipArchive::new(Cursor::new(archive)).map_err(BundleError::Damaged)
+}
+
+/// Returns a file's path and content, or nothing if the path leads outside.
+fn read_entry(
+    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    index: usize,
+) -> Result<Option<(PathBuf, Vec<u8>)>, BundleError> {
+    let mut entry = archive.by_index(index).map_err(BundleError::Damaged)?;
+    let Some(name) = entry.enclosed_name() else {
+        return Ok(None);
+    };
+    let mut data = Vec::new();
+    entry
+        .read_to_end(&mut data)
+        .map_err(|error| BundleError::Damaged(error.into()))?;
+    Ok(Some((name, data)))
+}
+
+/// Returns whether the file had to be written.
+fn write_if_changed(path: &Path, data: &[u8]) -> Result<bool, BundleError> {
+    if std::fs::read(path).is_ok_and(|current| current == data) {
+        return Ok(false);
+    }
+    let write = || {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, data)
+    };
+    write().map_err(|source| BundleError::Write {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok(true)
 }
 
 /// Deletes scripts of BDSM's own mod that this version no longer has.
@@ -147,6 +292,51 @@ mod tests {
         assert!(!scripts.join("old.lua").exists());
         assert!(scripts.join("main.lua").exists());
         assert!(root.path().join("profile/save").exists());
+    }
+
+    #[test]
+    fn shipped_mods_are_updated_but_never_forced_on_the_player() {
+        let root = tempfile::tempdir().unwrap();
+        let (data, mods) = (root.path().join("data"), root.path().join("mods"));
+        let start = |files: &[(&str, &str)]| {
+            let archive = pack(files);
+            let result = ship_mods_from(&archive, &data.join(SHIPPED_MODS), &mods).unwrap();
+            unpack_archive(&archive, &data).unwrap();
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].0, "hud");
+            result[0].1
+        };
+        let first = [("mods/hud/mod.toml", "1"), ("mods/hud/Scripts/a.lua", "a")];
+        let second = [("mods/hud/mod.toml", "2"), ("mods/hud/Scripts/b.lua", "b")];
+        let third = [("mods/hud/mod.toml", "3")];
+        let manifest = mods.join("hud/mod.toml");
+        let read = || std::fs::read_to_string(&manifest).unwrap();
+
+        assert_eq!(start(&first), Shipped::Written);
+        assert_eq!(start(&first), Shipped::Current);
+        assert_eq!(start(&second), Shipped::Written);
+        assert_eq!(read(), "2");
+        assert!(!mods.join("hud/Scripts/a.lua").exists());
+        assert!(mods.join("hud/Scripts/b.lua").exists());
+
+        std::fs::write(&manifest, "mine").unwrap();
+        assert_eq!(start(&third), Shipped::Edited);
+        assert_eq!(read(), "mine");
+
+        std::fs::remove_dir_all(mods.join("hud")).unwrap();
+        assert_eq!(start(&first), Shipped::Deleted);
+        assert!(!mods.join("hud").exists());
+    }
+
+    #[test]
+    fn a_players_own_mod_with_the_same_name_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let mods = root.path().join("mods");
+        std::fs::create_dir_all(mods.join("hud")).unwrap();
+        std::fs::write(mods.join("hud/mod.toml"), "other").unwrap();
+        let archive = pack(&[("mods/hud/mod.toml", "1")]);
+        let result = ship_mods_from(&archive, &root.path().join("none"), &mods).unwrap();
+        assert_eq!(result, [("hud".to_owned(), Shipped::Edited)]);
     }
 
     #[test]

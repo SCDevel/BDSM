@@ -153,6 +153,9 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let build = game.build.as_deref().unwrap_or("unknown");
     tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
+    for (id, result) in bundle::ship_mods(&layout.data(), &layout.mods())? {
+        tracing::info!(id, ?result, "mod that comes with BDSM");
+    }
     let mods = mods::load_all(&layout.mods(), &config.mods)?;
     log_mods(&mods);
     let written = bundle::unpack(&layout.data())?;

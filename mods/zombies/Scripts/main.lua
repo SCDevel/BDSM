@@ -4,7 +4,8 @@
 --   * mystery boxes can be used again in every round, or as chosen;
 --   * with limited ammo, checking the magazine (hold R) also shows all rounds
 --     that are left.
--- The host decides about magazines and boxes. Other modes are not changed.
+-- The host decides about magazines and boxes, so everyone needs the mod. Other
+-- modes are not changed.
 
 local rounds, boxes = require("rounds"), require("boxes")
 local apply_style, apply_limit -- set below
@@ -25,6 +26,7 @@ local NEVER = 1000000
 local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
 local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Reload_Base.GA_Reload_Base_C"
+local MATCH = "/Game/GM/Zombie/Gamemode/GT_zombie.GT_zombie_C"
 local GUN = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C"
 
 local function say(text, ...) print(("[zombies] " .. text .. "\n"):format(...)) end
@@ -47,6 +49,9 @@ local function in_level(object) return object:GetFullName():find("PersistentLeve
 local game
 local function match()
     if not valid(game) then
+        game = nil
+        -- Quick, unlike looking through all objects.
+        if not valid(StaticFindObject(MATCH)) then return end
         game = FindFirstOf("GT_zombie_C")
         if not valid(game) or not in_level(game) then game = nil end
     end
@@ -70,13 +75,16 @@ end
 local in_hand = {} -- magazines of the gun each player holds, by ability component
 local taken_from = {} -- the gun whose tag was removed, likewise
 
+local function ability_library()
+    return StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+end
+
 local function make_finite(pawn)
     if not options.limit_ammo then return end
-    local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
-    local abilities = library:GetAbilitySystemComponent(pawn)
+    local abilities = ability_library():GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     if abilities:GetGameplayTagCount({ TagName = FName(ENDLESS) }) > 0 then
-        library:RemoveLooseGameplayTags(pawn, endless_tags(), false)
+        ability_library():RemoveLooseGameplayTags(pawn, endless_tags(), false)
         local name = abilities:GetFullName()
         taken_from[name] = valid(in_hand[name]) and in_hand[name]:GetFullName() or nil
     end
@@ -85,12 +93,11 @@ end
 -- Gives the tag back if the player still holds the gun it came from. Any other
 -- gun brings its own.
 local function make_endless(pawn)
-    local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
-    local abilities = library:GetAbilitySystemComponent(pawn)
+    local abilities = ability_library():GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     local name = abilities:GetFullName()
     if taken_from[name] and valid(in_hand[name]) and in_hand[name]:GetFullName() == taken_from[name] then
-        library:AddLooseGameplayTags(pawn, endless_tags(), false)
+        ability_library():AddLooseGameplayTags(pawn, endless_tags(), false)
     end
     taken_from[name] = nil
 end
@@ -205,8 +212,7 @@ function apply_limit()
         each_player(options.limit_ammo and make_finite or make_endless)
         if not options.limit_ammo then return end
         each_player(function(pawn)
-            local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
-            local abilities = library:GetAbilitySystemComponent(pawn)
+            local abilities = ability_library():GetAbilitySystemComponent(pawn)
             local manager = valid(abilities) and in_hand[abilities:GetFullName()]
             local gun = valid(manager) and manager:GetOwner()
             if not valid(gun) or not gun:HasAuthority() or supplied[gun:GetFullName()] then return end
@@ -326,12 +332,7 @@ end
 
 local function show_total(gun, loaded, size)
     local spare = spare_rounds(gun.MagazineManager)
-    local text = gun.HudMagazine.AmmoText
-    if not reported.text then
-        reported.text = true
-        say("the game's own text for the magazine is '%s'", text:GetText():ToString())
-    end
-    text:SetText(FText(("%d/%d (%d)"):format(loaded, size, loaded + spare)))
+    gun.HudMagazine.AmmoText:SetText(FText(("%d/%d (%d)"):format(loaded, size, loaded + spare)))
 end
 
 -- Blueprint functions can only be hooked once the game has loaded them. These

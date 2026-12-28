@@ -2,10 +2,25 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.3
+
+Third beta, for Bodycam 0.9.4 (build 27627648).
+
+- BDSM now comes with a mod, **Zombies: Extended Edition**. It is off until you turn it on under MODS, and everyone in the game needs it.
+  - Guns have a limited number of magazines. You choose how many for the starting gun, and the fewest and most for all other guns.
+  - Holding R also shows all rounds that are left.
+  - You choose when mystery boxes refill: every round, every few rounds, only once, or like in the normal game.
+  - Limited ammo can be switched off, also during a match.
+- Mods can group their settings into sections, which open and close in the menu. Settings are listed in the order the mod gives them. Older BDSM versions refuse mods that use sections.
 - The ABOUT page can open the Bodycam and BDSM folders.
 - The ABOUT page can collect the logs in one file, `logs.zip`, for a problem report. User names, Steam IDs and IP addresses are blanked out.
-- Mods can group their settings into sections (`section` in `mod.toml`), which open and close in the menu. Settings are now listed in the order the mod gives them, not by alphabet. Older BDSM versions refuse mods that use sections.
-- New mod in the source code, `dev/zombies`: guns in zombies have a limited number of magazines (your choice in the mod's options), mystery boxes refill every round, every few rounds, only once or as the game does it, and holding R also shows all rounds that are left. Limited ammo can be switched off. It is not part of the download; copy the folder into `mods/`. Everyone in the game needs it.
+- Smaller changes: parts of UE4SS that BDSM never used are no longer included.
+
+**Please test:** joining and inviting between two Steam accounts, zombies with the new mod and more than one player, Bodycam on Windows, and games over the internet. None of these has been tried yet. Report what works and what doesn't under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known limits:** send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
 
 ## 9.4.0-beta.2
 

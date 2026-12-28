@@ -2,7 +2,8 @@
 /dist
 # Created next to BDSM.exe when it runs.
 /data
-/mods
+/mods/*
+!/mods/zombies
 /bdsm.toml
 /logs.zip
 *.log

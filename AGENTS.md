@@ -10,6 +10,7 @@
 - proton first, windows second
 - mods go in mods/, each with a mod.toml; new mods stay off
 - ship only BDSM.exe and run-proton.sh
+- mods that come with BDSM: packed into BDSM.exe from mods/, by name in scripts/dist.sh and check-files.sh; dev/ is never shipped
 - version = game version + release: 9.4.x for game 0.9.4
 - a version change in Cargo.toml on main publishes a release: ask first, update CHANGELOG.md
 - Do not push to github without confirmation from user.
