@@ -1,6 +1,6 @@
 -- Tests the parts of the in-game mod that don't need the game.
 -- Run from the repository root: lua tests/lua/run.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;" .. package.path
+package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;dev/zombies/Scripts/?.lua;" .. package.path
 local address, maps = require("address"), require("maps")
 
 local function same(actual, expected)
@@ -24,6 +24,21 @@ same(maps.find("bb", "cqb"), nil)
 same(maps.find("nope", "airsoft"), nil)
 same(maps.find("tdm", "nope"), nil)
 same(#maps.list(), 13)
+
+-- The zombies mod: a gun's magazines add up to the chosen total.
+local rounds = require("rounds")
+local limits_of = { starting_rounds = 100.0, min_rounds = 100.0, max_rounds = 1000.0 }
+same(rounds.total(limits_of, true), 100)
+same(table.concat(rounds.magazines(100, 17, 17), ","), "17,17,17,17,15")
+same(table.concat(rounds.magazines(120, 30, 30), ","), "30,30,30")
+same(#rounds.magazines(10, 30, 30), 0)
+same(#rounds.magazines(100, 0, 0), 0)
+for _ = 1, 1000 do
+    local total = rounds.total(limits_of, false)
+    assert(total >= 100 and total <= 1000 and math.type(total) == "integer")
+end
+same(rounds.total({ min_rounds = 50.0, max_rounds = 50.0 }, false), 50)
+assert(rounds.total({ min_rounds = 60.0, max_rounds = 50.0 }, false) >= 50)
 
 -- Stand-ins for UE4SS: timers run when the test says so.
 local shared, timers, saved = {}, {}, {}

@@ -1,0 +1,27 @@
+id = "zombies"
+name = "Zombies: limited ammo"
+version = "0.1.0"
+
+[options.starting_rounds]
+name = "Rounds in the starting gun"
+type = "number"
+default = 100
+min = 10
+max = 1000
+step = 10
+
+[options.min_rounds]
+name = "Fewest rounds in other guns"
+type = "number"
+default = 100
+min = 10
+max = 2000
+step = 10
+
+[options.max_rounds]
+name = "Most rounds in other guns"
+type = "number"
+default = 1000
+min = 10
+max = 2000
+step = 10

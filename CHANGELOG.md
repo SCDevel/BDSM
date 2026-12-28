@@ -4,6 +4,7 @@
 
 - The ABOUT page can open the Bodycam and BDSM folders.
 - The ABOUT page can collect the logs in one file, `logs.zip`, for a problem report. User names, Steam IDs and IP addresses are blanked out.
+- New mod in the source code, `dev/zombies`: guns in zombies have a limited number of rounds (your choice in the mod's options), mystery boxes can be used again every round, and holding R also shows all rounds that are left. It is not part of the download; copy the folder into `mods/`. Everyone in the game needs it.
 
 ## 9.4.0-beta.2
 
