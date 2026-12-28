@@ -25,20 +25,20 @@ same(maps.find("nope", "airsoft"), nil)
 same(maps.find("tdm", "nope"), nil)
 same(#maps.list(), 13)
 
--- The zombies mod: a gun's magazines add up to the chosen total.
+-- The zombies mod: whole magazines, and no round gets lost when packing.
 local rounds = require("rounds")
-local limits_of = { starting_rounds = 100.0, min_rounds = 100.0, max_rounds = 1000.0 }
-same(rounds.total(limits_of, true), 100)
-same(table.concat(rounds.magazines(100, 17, 17), ","), "17,17,17,17,15")
-same(table.concat(rounds.magazines(120, 30, 30), ","), "30,30,30")
-same(#rounds.magazines(10, 30, 30), 0)
-same(#rounds.magazines(100, 0, 0), 0)
+local counts = { starting_magazines = 6.0, min_magazines = 4.0, max_magazines = 33.0 }
+same(rounds.magazines(counts, true), 6)
 for _ = 1, 1000 do
-    local total = rounds.total(limits_of, false)
-    assert(total >= 100 and total <= 1000 and math.type(total) == "integer")
+    local count = rounds.magazines(counts, false)
+    assert(count >= 4 and count <= 33 and math.type(count) == "integer")
 end
-same(rounds.total({ min_rounds = 50.0, max_rounds = 50.0 }, false), 50)
-assert(rounds.total({ min_rounds = 60.0, max_rounds = 50.0 }, false) >= 50)
+same(rounds.magazines({ min_magazines = 5.0, max_magazines = 5.0 }, false), 5)
+assert(rounds.magazines({ min_magazines = 6.0, max_magazines = 5.0 }, false) >= 5)
+same(table.concat(rounds.pack(85, 17), ","), "17,17,17,17,17")
+same(table.concat(rounds.pack(40, 17), ","), "17,17,6")
+same(#rounds.pack(0, 17), 0)
+same(#rounds.pack(10, 0), 0)
 
 -- Stand-ins for UE4SS: timers run when the test says so.
 local shared, timers, saved = {}, {}, {}

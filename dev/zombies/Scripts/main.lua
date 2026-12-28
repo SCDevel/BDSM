@@ -1,8 +1,8 @@
 -- Changes the zombies mode:
---   * guns have a limited number of rounds instead of endless magazines;
+--   * guns have a limited number of magazines instead of endless ones;
 --   * mystery boxes can be used again in every round;
 --   * checking the magazine (hold R) also shows all rounds that are left.
--- The host decides about rounds and boxes. Other modes are not changed.
+-- The host decides about magazines and boxes. Other modes are not changed.
 
 local options = require("BDSM").options("zombies")
 local rounds = require("rounds")
@@ -83,6 +83,21 @@ end
 local supplied = {} -- guns that have their rounds, by name
 local armed = {}    -- players who have their starting gun, by name
 
+local function spare_rounds(manager)
+    local spare = 0
+    for index = 1, #manager.Magazines do spare = spare + manager.Magazines[index] end
+    return spare
+end
+
+local function set_magazines(manager, list)
+    while #manager.Magazines > 0 do
+        local before = #manager.Magazines
+        manager:RemoveMag(0)
+        if #manager.Magazines >= before then error("the old magazines can't be removed") end
+    end
+    for _, amount in ipairs(list) do manager:AddMagazine(amount) end
+end
+
 local function supply(gun, loaded)
     local manager, owner = gun.MagazineManager, gun.CharacterOwner
     local size = loaded
@@ -95,15 +110,10 @@ local function supply(gun, loaded)
         armed[name] = true
     end
 
-    local total = rounds.total(options, starting)
-    while #manager.Magazines > 0 do
-        local before = #manager.Magazines
-        manager:RemoveMag(0)
-        if #manager.Magazines >= before then error("the old magazines can't be removed") end
-    end
-    for _, amount in ipairs(rounds.magazines(total, loaded, size)) do manager:AddMagazine(amount) end
-    say("%s gun: %d rounds, %d per magazine; the game counts %d besides the loaded %d",
-        starting and "starting" or "new", total, size, manager:GetTotalAmmoAmount(), loaded)
+    local count = rounds.magazines(options, starting)
+    set_magazines(manager, rounds.pack((count - 1) * size, size))
+    say("%s gun: %d magazines of %d, %d rounds besides the loaded %d",
+        starting and "starting" or "new", count, size, spare_rounds(manager), loaded)
 end
 
 -- Equipping a gun takes one magazine out of its list. The first time is when it
@@ -129,6 +139,71 @@ end, function(self)
     end)
 end)
 
+-- Reloading. The game puts the old magazine back, takes the fullest one and
+-- loads it. Rounds that get lost on the way are put into the gun, and the rest
+-- is packed into full magazines again, so that a reload fills the gun as long
+-- as there are enough rounds.
+local in_hand = {}   -- magazines of the gun each player holds, by ability component
+local reloading = {} -- rounds a player had when the reload began, likewise
+
+RegisterHook(MAGAZINES .. ":TryInitialize", function(self, abilities)
+    try("equipping a gun", function()
+        if match() and valid(abilities:get()) then in_hand[abilities:get():GetFullName()] = self:get() end
+    end)
+end)
+
+local function ammo_of(abilities)
+    for index = 1, #abilities.SpawnedAttributes do
+        local set = abilities.SpawnedAttributes[index]
+        if valid(set) and set:GetClass():GetFName():ToString() == "WeaponAttributeSet" then return set end
+    end
+    error("the player has no ammo attributes")
+end
+
+local function reload_state(ability)
+    local abilities = ability:GetAbilitySystemComponentFromActorInfo()
+    if not valid(abilities) then return end
+    local name = abilities:GetFullName()
+    local manager = in_hand[name]
+    if not valid(manager) or not manager:GetOwner():HasAuthority() then return end
+    return name, manager, ammo_of(abilities)
+end
+
+local function reload_started(ability)
+    local name, manager, ammo = reload_state(ability)
+    if name then reloading[name] = { loaded = ammo.CurrentAmmo.CurrentValue, spare = spare_rounds(manager) } end
+end
+
+local function reload_ended(ability, cancelled)
+    local name, manager, ammo = reload_state(ability)
+    local before = name and reloading[name]
+    if not before then return end
+    reloading[name] = nil
+    if cancelled then return end
+
+    local loaded, size = ammo.CurrentAmmo.CurrentValue, math.floor(ammo.AmmoCapacity.CurrentValue)
+    local spare = spare_rounds(manager)
+    local lost = before.loaded + before.spare - loaded - spare
+    say("reload: %g loaded + %d spare became %g + %d", before.loaded, before.spare, loaded, spare)
+    if lost > 0 then
+        local filled = math.min(size, loaded + lost)
+        ammo.CurrentAmmo.BaseValue = filled
+        ammo.CurrentAmmo.CurrentValue = filled
+        spare = math.floor(spare + lost - (filled - loaded))
+        say("reload: put %g rounds back, now %g + %d", lost, filled, spare)
+    end
+    local packed = rounds.pack(spare, size)
+    local current = {}
+    for index = 1, #manager.Magazines do current[index] = manager.Magazines[index] end
+    table.sort(current, function(a, b) return a > b end)
+    if table.concat(current, ",") == table.concat(packed, ",") then return end
+    ExecuteInGameThreadWithDelay(EQUIP_DELAY, function()
+        try("packing magazines", function()
+            if valid(manager) and in_hand[name] == manager then set_magazines(manager, packed) end
+        end)
+    end)
+end
+
 -- 2. Boxes ------------------------------------------------------------------
 
 local function reset_boxes()
@@ -142,6 +217,12 @@ local function reset_boxes()
                     item:K2_DestroyActor()
                 end
             end
+            -- The box only fills a place whose last item is gone, so it has to
+            -- forget the ones that were taken. Reading past the end of an empty
+            -- list adds an empty place.
+            local places = #box.SpawnedItems
+            box.SpawnedItems:Empty()
+            for index = 1, places do local _ = box.SpawnedItems[index] end
             box.bIsOpen = false
             box:OnRep_bIsOpen()
             box.BodycamInteractable:UnlockInteraction(true)
@@ -154,9 +235,7 @@ end
 -- 3. Magazine check ---------------------------------------------------------
 
 local function show_total(gun, loaded, size)
-    local spare = 0
-    local magazines = gun.MagazineManager.Magazines
-    for index = 1, #magazines do spare = spare + magazines[index] end
+    local spare = spare_rounds(gun.MagazineManager)
     local text = gun.HudMagazine.AmmoText
     if not reported.text then
         reported.text = true
@@ -169,7 +248,12 @@ end
 -- run after the function itself.
 local waiting = {
     [RELOAD .. ":K2_ActivateAbility"] = function(self)
-        if match() then make_finite(self:get():GetAvatarActorFromActorInfo()) end
+        if not match() then return end
+        make_finite(self:get():GetAvatarActorFromActorInfo())
+        reload_started(self:get())
+    end,
+    [RELOAD .. ":K2_OnEndAbility"] = function(self, cancelled)
+        if match() then reload_ended(self:get(), cancelled:get()) end
     end,
     [GUN .. ":SetMagCheckHudVisibility"] = function(self, visible, loaded, size)
         if visible:get() and match() then show_total(self:get(), loaded:get(), size:get()) end
@@ -188,6 +272,7 @@ local wave
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then
         wave, supplied, armed = nil, {}, {}
+        in_hand, reloading = {}, {}
         return
     end
     try("hooks", hook_loaded)

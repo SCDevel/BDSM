@@ -1,17 +1,17 @@
--- How many rounds a gun gets, and how they are spread over magazines.
+-- How many magazines a gun gets, and how spare rounds are spread over them.
 local rounds = {}
 
--- Total for a gun, the loaded magazine included.
-function rounds.total(options, starting)
-    if starting then return math.floor(options.starting_rounds) end
-    local low, high = math.floor(options.min_rounds), math.floor(options.max_rounds)
+-- Number of magazines for a gun, the loaded one included.
+function rounds.magazines(options, starting)
+    if starting then return math.floor(options.starting_magazines) end
+    local low, high = math.floor(options.min_magazines), math.floor(options.max_magazines)
     if low > high then low, high = high, low end
     return math.random(low, high)
 end
 
--- Magazines to carry besides the loaded one: full ones, then the rest.
-function rounds.magazines(total, loaded, size)
-    local spare, list = total - loaded, {}
+-- Spreads spare rounds over full magazines; what is left goes into the last one.
+function rounds.pack(spare, size)
+    local list = {}
     if size < 1 then return list end
     while spare > 0 do
         list[#list + 1] = math.min(spare, size)
