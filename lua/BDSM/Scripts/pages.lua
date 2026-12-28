@@ -338,6 +338,11 @@ local function network_page(session)
 end
 
 local function about_page(session)
+    local function ask(request)
+        return function(done)
+            launcher.send(request, function(_, message) done(message) end)
+        end
+    end
     local function channel(step)
         return function(done)
             local new = neighbour(CHANNELS, session.updates, step)
@@ -350,6 +355,11 @@ local function about_page(session)
         { label = "Your game build", value = session.build },
         { label = "Updates", value = session.updates:upper(), less = channel(-1), more = channel(1) },
         { text = "Looked for at every start, and only installed after asking you.", dim = true },
+        { heading = "Folders" },
+        { label = "Bodycam", button = "OPEN", press = ask({ action = "open-folder", folder = "game" }) },
+        { label = "BDSM", button = "OPEN", press = ask({ action = "open-folder", folder = "bdsm" }) },
+        { heading = "Report a problem" },
+        { label = "Collect the logs in one file", button = "MAKE LOGS.ZIP", press = ask({ action = "collect-logs" }) },
         { heading = "Console commands" },
     }
     for _, line in ipairs(pages.commands) do rows[#rows + 1] = { text = line } end

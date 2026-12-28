@@ -61,6 +61,23 @@ pub enum Request {
     },
     /// Check whether friends can reach the port for hosting.
     CheckPort,
+    /// Show a folder in the computer's file manager.
+    OpenFolder {
+        /// The folder.
+        folder: Folder,
+    },
+    /// Collect the logs in one file, for a problem report.
+    CollectLogs,
+}
+
+/// A folder that the menu can open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Folder {
+    /// Where Bodycam is installed.
+    Game,
+    /// Where BDSM is.
+    Bdsm,
 }
 
 /// What to tell the player, and when.
@@ -243,6 +260,7 @@ mod tests {
             "action = \"enable-mod\"\nid = \"../x\"\nenabled = true",
             "action = \"enable-mod\"\nid = \"hud\"\nenabled = true\nextra = 1",
             "action = \"set-host-port\"\nport = 80",
+            "action = \"open-folder\"\nfolder = \"C:/Windows\"",
             &"#".repeat(5000),
         ] {
             let (seen, reply) = answer(&requests, text);

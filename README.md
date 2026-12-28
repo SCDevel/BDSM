@@ -6,7 +6,7 @@
 - Your game files are never changed. Your normal saves are only copied.
 - Made for Bodycam 0.9.4. Other versions start after a warning.
 
-**This is a beta.** Please report problems under [Issues](https://github.com/SCDevel/BDSM/issues), with `data/run/bdsm.log` and `data/ue4ss/UE4SS.log`.
+**This is a beta.** Please report problems under [Issues](https://github.com/SCDevel/BDSM/issues), with the `logs.zip` that the menu makes under ABOUT. User names, Steam IDs and IP addresses are blanked out in it, but look through it before you share it. If the game doesn't start, add `data/run/bdsm.log` and `data/ue4ss/UE4SS.log` instead.
 
 ## No game files
 

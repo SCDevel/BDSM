@@ -161,6 +161,15 @@ same(session.updates, "beta")
 row(page("ABOUT"), "Updates").more(function() end)
 same(row(page("ABOUT"), "Updates").value, "OFF")
 
+row(page("ABOUT"), "logs").press(function() end)
+same(saved[#saved].action, "collect-logs")
+for index, folder in ipairs({ "game", "bdsm" }) do
+    for _, item in ipairs(page("ABOUT")) do
+        if item.button == "OPEN" and item.label == (index == 1 and "Bodycam" or "BDSM") then item.press(function() end) end
+    end
+    same(saved[#saved].folder, folder)
+end
+
 -- Any key or mouse button can be chosen.
 local keys = require("keys")
 local now = 0

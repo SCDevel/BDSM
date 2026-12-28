@@ -45,6 +45,8 @@ pub enum GameError {
 /// An installed copy of the game.
 #[derive(Debug, Clone)]
 pub struct Installation {
+    /// The folder that Steam installed the game into.
+    pub root: PathBuf,
     /// The game's executable, without anti-cheat.
     pub exe: PathBuf,
     /// Steam's build ID, when its manifest was found.
@@ -77,6 +79,7 @@ impl Installation {
             None => None,
         };
         Ok(Self {
+            root: root.to_owned(),
             exe,
             build,
             steamapps,

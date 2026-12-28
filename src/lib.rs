@@ -6,9 +6,11 @@ pub mod bundle;
 pub mod cli;
 pub mod config;
 pub mod dialog;
+pub mod folders;
 pub mod game;
 pub mod keys;
 pub mod launch;
+pub mod logs;
 pub mod mods;
 pub mod options;
 pub mod ports;
@@ -36,7 +38,7 @@ use crate::launch::LaunchPlan;
 use crate::mods::Mods;
 use crate::ports::Outside;
 use crate::profile::Prepared;
-use crate::requests::{Answer, Request, Requests};
+use crate::requests::{Answer, Folder, Request, Requests};
 use crate::update::Channel;
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
@@ -59,6 +61,11 @@ impl Layout {
         Ok(Self {
             root: root.to_owned(),
         })
+    }
+
+    /// The logs that players can add to a problem report.
+    fn log_archive(&self) -> PathBuf {
+        self.root.join("logs.zip")
     }
 
     fn config(&self) -> PathBuf {
@@ -199,9 +206,12 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let status = serve(
         &mut child,
         &requests,
-        &layout.config(),
-        &mods,
-        config.host_port,
+        &Running {
+            layout: &layout,
+            game: &game.root,
+            mods: &mods,
+            port: config.host_port,
+        },
     )
     .context("could not wait for the game")?;
     tracing::info!(%status, "Bodycam closed");
@@ -311,21 +321,23 @@ fn wrong_build_message(build: &str) -> String {
     )
 }
 
+/// What the menu's requests work with while the game runs.
+struct Running<'a> {
+    layout: &'a Layout,
+    /// The folder of the game.
+    game: &'a Path,
+    mods: &'a Mods,
+    /// The port that this run hosts on, whatever was saved since.
+    port: HostPort,
+}
+
 /// Answers the game's menu until the game closes.
-fn serve(
-    child: &mut Child,
-    requests: &Requests,
-    config: &Path,
-    mods: &Mods,
-    running_port: HostPort,
-) -> std::io::Result<ExitStatus> {
+fn serve(child: &mut Child, requests: &Requests, running: &Running) -> std::io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }
-        if let Err(error) =
-            requests.answer(|request| carry_out(request, config, mods, running_port))
-        {
+        if let Err(error) = requests.answer(|request| carry_out(request, running)) {
             tracing::warn!(%error, "could not answer the menu");
         }
         std::thread::sleep(MENU_INTERVAL);
@@ -333,16 +345,13 @@ fn serve(
 }
 
 /// Carries out a request and returns what to tell the player.
-///
-/// `running_port` is the port that this run hosts on, whatever was saved since.
-fn carry_out(
-    request: Request,
-    config: &Path,
-    mods: &Mods,
-    running_port: HostPort,
-) -> Result<Answer> {
+fn carry_out(request: Request, running: &Running) -> Result<Answer> {
+    let config = &running.layout.config();
+    let running_port = running.port;
     let find = |id| {
-        mods.get(id)
+        running
+            .mods
+            .get(id)
             .with_context(|| format!("there is no mod `{id}`"))
     };
     let (change, message) = match request {
@@ -377,9 +386,40 @@ fn carry_out(
                 check_port(port, running_port)
             })));
         }
+        Request::OpenFolder { folder } => {
+            let (path, name) = match folder {
+                Folder::Game => (running.game, "Bodycam"),
+                Folder::Bdsm => (running.layout.root.as_path(), "BDSM"),
+            };
+            folders::show(path).with_context(|| format!("could not open {}", path.display()))?;
+            return Ok(Answer::Now(format!(
+                "The {name} folder is open in another window."
+            )));
+        }
+        Request::CollectLogs => {
+            collect_logs(running.layout)?;
+            return Ok(Answer::Now(
+                "Saved logs.zip in the BDSM folder. User names, Steam IDs and IP addresses are blanked out, but look through it before you share it.".to_owned(),
+            ));
+        }
     };
     config::save(config, &change)?;
     Ok(Answer::Now(message))
+}
+
+/// Saves the logs and settings as `logs.zip`. Crash dumps are left out, because
+/// they hold parts of the game's memory.
+fn collect_logs(layout: &Layout) -> Result<()> {
+    let run = layout.run();
+    logs::collect(
+        &[
+            ("bdsm.log", &run.join("bdsm.log")),
+            ("guard.log", &run.join("guard.log")),
+            ("UE4SS.log", &layout.ue4ss().with_extension("log")),
+            ("bdsm.toml", &layout.config()),
+        ],
+        &layout.log_archive(),
+    )
 }
 
 /// Checks the port for hosting and describes the result.
@@ -536,7 +576,10 @@ mod tests {
     #[test]
     fn menu_can_only_change_what_exists() {
         let root = tempfile::tempdir().unwrap();
-        let config = root.path().join("bdsm.toml");
+        let layout = Layout {
+            root: root.path().to_owned(),
+        };
+        let config = layout.config();
         let folder = root.path().join("mods/hud");
         std::fs::create_dir_all(folder.join("Scripts")).unwrap();
         std::fs::write(
@@ -545,9 +588,15 @@ mod tests {
         )
         .unwrap();
         let mods = mods::load_all(&root.path().join("mods"), &BTreeMap::new()).unwrap();
+        let running = Running {
+            layout: &layout,
+            game: Path::new("game"),
+            mods: &mods,
+            port: HostPort::default(),
+        };
         let ask = |text: &str| {
             let request = toml::from_str(text).unwrap();
-            match carry_out(request, &config, &mods, HostPort::default())? {
+            match carry_out(request, &running)? {
                 Answer::Now(message) => Ok(message),
                 Answer::Later(_) => Err(anyhow!("not done yet")),
             }
@@ -568,6 +617,10 @@ mod tests {
         let saved = &Config::load(&config).unwrap().mods[&"hud".parse().unwrap()];
         assert_eq!(saved.enabled, Some(true));
         assert_eq!(saved.options["size"], options::OptionValue::Number(2.0));
+
+        ask("action = \"collect-logs\"").unwrap();
+        assert!(layout.log_archive().is_file());
+        assert!(ask("action = \"open-folder\"\nfolder = \"game\"").is_err());
     }
 
     #[test]

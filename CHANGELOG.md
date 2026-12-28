@@ -2,6 +2,9 @@
 
 ## Put new changes below this line (for next release).
 
+- The ABOUT page can open the Bodycam and BDSM folders.
+- The ABOUT page can collect the logs in one file, `logs.zip`, for a problem report. User names, Steam IDs and IP addresses are blanked out.
+
 ## 9.4.0-beta.2
 
 Second beta, for Bodycam 0.9.4 (build 27627648).
