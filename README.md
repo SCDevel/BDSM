@@ -37,7 +37,7 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 
 | Command | |
 |---|---|
-| `bdsm host <mode> <map>` | host a game for Steam friends, for example `bdsm host tdm airsoft` |
+| `bdsm host <mode> <map>` | host a game through Steam, for example `bdsm host tdm airsoft` |
 | `bdsm host <mode> <map> direct` | host a game that others join by address |
 | `bdsm join <ip>[:port]` | join a game by address |
 | `bdsm leave` | go back to the main lobby |
@@ -51,9 +51,9 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 2. One player hosts on the PLAY page with the connection STEAM.
 3. The others press JOIN next to that player on the FRIENDS page, or accept an invite sent from there.
 
-Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. While you host, your Steam friends in Bodycam can see your map, port, game version and a code for your required mods.
+Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. While you host, your Steam friends in Bodycam can see your map, port, game version, and the names and versions of your required mods.
 
-This is new, and joining between two Steam accounts has not been tested yet.
+If somebody can't join because of mods, BDSM names each mod and what to do about it.
 
 ### By address
 
@@ -63,7 +63,7 @@ Not working yet: `.pak` mods.
 
 ## Mods
 
-BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, and you choose when mystery boxes refill. It is off until you turn it on. The host's settings count, and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
+BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, dead zombies can have ammo, and you choose when mystery boxes refill. It is off until you turn it on. The host's settings count, and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
 
 Put another mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
 

@@ -3,18 +3,20 @@
 --     that is switched off;
 --   * mystery boxes can be used again in every round, or as chosen;
 --   * red boxes give random guns with special ammo, see red.lua and special.lua;
+--   * walking over a dead zombie can give ammo, see loot.lua;
 --   * checking the magazine (hold R) also shows all rounds that are left, if
 --     ammo is limited, and the kind of special ammo.
 -- The host decides, also about the settings, but everyone needs the mod. Other
 -- modes are not changed.
 
 local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
-local red, special, sync = require("red"), require("special"), require("sync")
+local red, special, sync, loot = require("red"), require("special"), require("sync"), require("loot")
+local BDSM = require("BDSM")
 local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
 
 local apply_style, apply_limit, apply_red -- set below
 local guest, hosts = false, {} -- whether someone else hosts, and their settings
-local own = require("BDSM").options("zombies", function(key)
+local own = BDSM.options("zombies", function(key)
     if key == "box_refill" then apply_style() end
     if key == "limit_ammo" then apply_limit() end
     if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red(key) end
@@ -26,6 +28,8 @@ local options = setmetatable({}, { __index = function(_, key)
 end })
 
 local INTERVAL = 500
+-- Often enough that a running player doesn't get past a body in between.
+local SEARCH_INTERVAL = 100
 -- Lets the game finish equipping a gun before its magazines are replaced.
 local EQUIP_DELAY = 50
 
@@ -36,11 +40,13 @@ local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
 local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Reload_Base.GA_Reload_Base_C"
 local MATCH = "/Game/GM/Zombie/Gamemode/GT_zombie.GT_zombie_C"
+local PLAYER = "/BodycamAnimationFramework/Blueprints/Bodycam_Player.Bodycam_Player_C"
 local GUN = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C"
 local BOX = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C"
 
 -- The state of the running zombies match, or nil in the lobby and other modes.
 local game
+local forget_match -- set below
 local function match()
     if not valid(game) then
         game = nil
@@ -49,6 +55,12 @@ local function match()
         game = FindFirstOf("GT_zombie_C")
         if not valid(game) or not in_level(game) then game = nil end
         guest = game ~= nil and not game:HasAuthority()
+        -- After a map vote, one match follows the other without a pause. Guests
+        -- keep the host's settings, because the host stays the same.
+        if game then
+            forget_match()
+            if not guest then hosts = {} end
+        end
     end
     return game
 end
@@ -179,10 +191,12 @@ end, function(self)
     end)
 end)
 
--- Reloading. The game puts the old magazine back, takes the fullest one and
--- loads it. Rounds that get lost on the way are put into the gun, and the rest
--- is packed into full magazines again, so that a reload fills the gun as long
--- as there are enough rounds.
+-- Reloading. The game loads the fullest spare magazine and keeps the old one,
+-- even if that one held more. Sometimes it loses rounds. And if a guest's
+-- computer finishes a moment before the host's, the host drops the reload: the
+-- gun stays empty, and the guest can't reload it again. So after each reload the
+-- host fills the gun as far as there are rounds, and packs the rest into full
+-- magazines.
 local reloading = {} -- rounds a player had when the reload began, by ability component
 
 RegisterHook(MAGAZINES .. ":TryInitialize", function(self, abilities)
@@ -197,6 +211,21 @@ local function ammo_of(abilities)
         if valid(set) and set:GetClass():GetFName():ToString() == "WeaponAttributeSet" then return set end
     end
     error("the player has no ammo attributes")
+end
+
+local function set_loaded(ammo, amount)
+    ammo.CurrentAmmo.BaseValue = amount
+    ammo.CurrentAmmo.CurrentValue = amount
+    tools.changed(ammo, CURRENT_AMMO, "CurrentAmmo")
+end
+
+-- The gun this player has in hand, or nil. While dead, a player has another kind
+-- of pawn, without a gun.
+local function gun_of(pawn)
+    if not pawn:IsA(StaticFindObject(PLAYER)) then return end
+    local found = {}
+    pawn:GetWep(found)
+    return valid(found.WEP) and found.WEP or nil
 end
 
 -- After the switch in the menu. Guns that were picked up while ammo was endless
@@ -219,6 +248,9 @@ function apply_limit()
         end)
     end)
 end
+
+-- These load single rounds, and the player may stop early.
+local function is_bolt_reload(ability) return ability:GetClass():GetFName():ToString() == "GA_Reload_Bolt_C" end
 
 local function reload_state(ability)
     if not options.limit_ammo then return end
@@ -244,15 +276,15 @@ local function reload_ended(ability, cancelled)
 
     local loaded, size = ammo.CurrentAmmo.CurrentValue, math.floor(ammo.AmmoCapacity.CurrentValue)
     local spare = spare_rounds(manager)
-    local lost = before.loaded + before.spare - loaded - spare
+    local counted = spare
+    local lost = math.max(0, before.loaded + before.spare - loaded - spare)
     say("reload: %g loaded + %d spare became %g + %d", before.loaded, before.spare, loaded, spare)
-    if lost > 0 then
-        local filled = math.min(size, loaded + lost)
-        ammo.CurrentAmmo.BaseValue = filled
-        ammo.CurrentAmmo.CurrentValue = filled
-        tools.changed(ammo, CURRENT_AMMO, "CurrentAmmo")
+    local available = loaded + lost + (is_bolt_reload(ability) and 0 or spare)
+    local filled = math.max(loaded, math.min(size, available))
+    if filled > loaded or lost > 0 then
+        set_loaded(ammo, filled)
         spare = math.floor(spare + lost - (filled - loaded))
-        say("reload: put %g rounds back, now %g + %d", lost, filled, spare)
+        say("reload: corrected to %g + %d", filled, spare)
     end
     local packed = rounds.pack(spare, size)
     local current = {}
@@ -261,9 +293,39 @@ local function reload_ended(ability, cancelled)
     if table.concat(current, ",") == table.concat(packed, ",") then return end
     ExecuteInGameThreadWithDelay(EQUIP_DELAY, function()
         try("packing magazines", function()
-            if valid(manager) and in_hand[name] == manager then set_magazines(manager, packed) end
+            if not valid(manager) or in_hand[name] ~= manager then return end
+            -- Rounds found on a zombie in the meantime come on top.
+            local found = spare_rounds(manager) - counted
+            set_magazines(manager, found > 0 and rounds.pack(spare + found, size) or packed)
         end)
     end)
+end
+
+-- Ammo from a dead zombie, if this player walks over one and has use for it.
+local function search_body(pawn)
+    local body = loot.at(pawn:K2_GetActorLocation())
+    local gun = body and gun_of(pawn)
+    if not gun then return end
+    local abilities = ability_library():GetAbilitySystemComponent(pawn)
+    if not valid(abilities) then return end
+    local name, manager = abilities:GetFullName(), gun.MagazineManager
+    -- During a reload the game would lose the rounds.
+    if reloading[name] or not valid(in_hand[name]) or in_hand[name]:GetAddress() ~= manager:GetAddress() then return end
+
+    local ammo = ammo_of(abilities)
+    local loaded, size = math.floor(ammo.CurrentAmmo.CurrentValue), math.floor(ammo.AmmoCapacity.CurrentValue)
+    if size < 1 then return end
+    local mode = loot.modes[options.loot_mode] or loot.modes["up to a full magazine"]
+    local fits, spare = mode(math.min(loaded, size), size)
+    if fits + spare == 0 or not loot.search(body, options.loot_chance) then return end
+    if fits > 0 then set_loaded(ammo, loaded + fits) end
+    if spare > 0 then set_magazines(manager, rounds.pack(spare_rounds(manager) + spare, size)) end
+    say("found ammo: %d loaded, %d spare", fits, spare)
+    if pawn:IsLocallyControlled() then
+        BDSM.message(sync.found_text(fits + spare))
+    else
+        sync.send_found(pawn:GetController(), fits + spare)
+    end
 end
 
 -- 2. Boxes ------------------------------------------------------------------
@@ -366,32 +428,32 @@ sync.listen(own, function(settings)
     local limited = options.limit_ammo
     hosts = settings
     if options.limit_ammo ~= limited then apply_limit() end
-end)
+end, BDSM.message)
 
 -- The gun that the player at this computer has in hand, or nil.
-local PLAYER = "/BodycamAnimationFramework/Blueprints/Bodycam_Player.Bodycam_Player_C"
 local function own_gun()
     local gun
     each_player(function(pawn)
-        -- While dead, a player has another kind of pawn, without a gun.
-        if not pawn:IsLocallyControlled() or not pawn:IsA(StaticFindObject(PLAYER)) then return end
-        local found = {}
-        pawn:GetWep(found)
-        if valid(found.WEP) then gun = found.WEP end
+        if pawn:IsLocallyControlled() then gun = gun_of(pawn) end
     end)
     return gun
 end
 
 local wave
-local function left_match()
-    -- Only once, as the next host's settings can arrive while the map still loads.
-    if wave or guest then guest, hosts = false, {} end
+function forget_match()
     wave, supplied, armed, had_timer = nil, {}, {}, nil
     in_hand, taken_from, reloading = {}, {}, {}
     crates.left_match()
     red.left_match()
+    loot.left_match()
     sync.again()
     try("special ammo", special.left_match)
+end
+
+local function left_match()
+    -- Only once, as the next host's settings can arrive while the map still loads.
+    if wave or guest then guest, hosts = false, {} end
+    forget_match()
 end
 
 LoopInGameThreadWithDelay(INTERVAL, function()
@@ -401,6 +463,9 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     local gun
     try("own gun", function() gun = own_gun() end)
     try("special ammo", special.step, gun, options)
+    try("dead zombies", function()
+        if hosting() and options.loot_ammo and options.limit_ammo then loot.look() else loot.left_match() end
+    end)
     try("rounds", function()
         if not hosting() then return end
         sync.send(own, game.PlayerArray)
@@ -418,6 +483,13 @@ LoopInGameThreadWithDelay(INTERVAL, function()
             if options.red_boxes then red.update(options, now, true, in_use) end
         end
         wave = now
+    end)
+end)
+
+LoopInGameThreadWithDelay(SEARCH_INTERVAL, function()
+    if not loot.any() then return end
+    try("ammo from zombies", function()
+        if hosting() then each_player(search_body) end
     end)
 end)
 

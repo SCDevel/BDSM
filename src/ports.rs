@@ -2,7 +2,7 @@
 //!
 //! A public STUN server is asked to send its answer to the hosting port instead
 //! of the port that asked. The answer only arrives if the router lets it in,
-//! which is what a friend's game needs too.
+//! which is what another player's game needs too.
 
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::{self, ErrorKind};

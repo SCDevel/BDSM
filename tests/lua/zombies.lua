@@ -9,7 +9,11 @@ local options = {
     cold_speed = 40.0, cold_time = 4.0,
 }
 local changed
-package.loaded.BDSM = { options = function(_, run) changed = run return options end }
+local notes = {}
+package.loaded.BDSM = {
+    options = function(_, run) changed = run return options end,
+    message = function(text) notes[#notes + 1] = text end,
+}
 
 local function same(got, wanted)
     if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
@@ -19,10 +23,10 @@ end
 
 local log, hosting = {}, true
 function print(text) log[#log + 1] = text end
-local hooks, later, step = {}, {}, nil
+local hooks, later, step, search = {}, {}, nil, nil
 function RegisterHook(path, before, after) hooks[path] = { before, after } end
 function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
-function LoopInGameThreadWithDelay(_, run) step = run end
+function LoopInGameThreadWithDelay(delay, run) if delay == 100 then search = run else step = run end end
 local function run_later()
     local list = later
     later = {}
@@ -76,6 +80,7 @@ local ammo = object("WeaponAttributeSet", { CurrentAmmo = { CurrentValue = 17.0 
 local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function() return tags end })
 local pawn = object("Pawn", { IsLocallyControlled = function() return true end })
 function pawn:GetWep(found) found.WEP = self.gun end
+function pawn:K2_GetActorLocation() return { X = 0.0, Y = 0.0, Z = 90.0 } end
 local own_player = object("Controller", { IsLocalController = function() return true end })
 local own_state = object("State", { PawnPrivate = pawn, GetOwner = function() return own_player end })
 local library = object("Library", {
@@ -106,7 +111,8 @@ function FindFirstOf(class)
     if class == "GT_zombie_C" then return in_match and state or nil end
     return object(class)
 end
-function FindAllOf() return boxes end
+local dead = {}
+function FindAllOf(class) return class == "Zombie_C" and dead or boxes end
 
 local function new_gun(magazines, owner)
     local gun = object("Gun_C", { CharacterOwner = owner, ItemTags = { GameplayTags = list({}, function() return {} end) } })
@@ -171,7 +177,9 @@ local gun = new_gun({ 17, 17, 17, 17 })
 equip(gun)
 holds(gun, "17,17")
 
+local reload_class = "GA_Reload_Base_C"
 local ability = {
+    GetClass = function() return { GetFName = function() return reload_class end } end,
     GetAvatarActorFromActorInfo = function() return pawn end,
     GetAbilitySystemComponentFromActorInfo = function() return abilities end,
 }
@@ -190,6 +198,27 @@ holds(gun, "11")
 reload(0.0, function(manager) manager:RemoveMag(0) end) -- the game lost this one
 holds(gun, "")
 same(ammo.CurrentAmmo.BaseValue, 11)
+-- The game swaps 10 rounds for the 4 in the only spare magazine.
+gun.MagazineManager.Magazines = { 4 }
+reload(10.0, function(manager) manager:AddMagazine(10) manager:RemoveMag(0) ammo.CurrentAmmo.CurrentValue = 4.0 end)
+holds(gun, "")
+same(ammo.CurrentAmmo.CurrentValue, 14)
+-- The host drops a guest's reload.
+gun.MagazineManager.Magazines = { 10 }
+reload(0.0, function() end)
+holds(gun, "")
+same(ammo.CurrentAmmo.CurrentValue, 10)
+gun.MagazineManager.Magazines = { 17, 17 }
+reload(2.0, function() end)
+holds(gun, "17,2")
+same(ammo.CurrentAmmo.CurrentValue, 17)
+-- Single rounds: the player stopped after one.
+reload_class = "GA_Reload_Bolt_C"
+gun.MagazineManager.Magazines = { 5 }
+reload(2.0, function(manager) manager.Magazines[1] = 4 ammo.CurrentAmmo.CurrentValue = 3.0 end)
+holds(gun, "4")
+same(ammo.CurrentAmmo.CurrentValue, 3.0)
+reload_class = "GA_Reload_Base_C"
 
 -- Normal boxes ------------------------------------------------------------------
 
@@ -424,6 +453,89 @@ changed("limit_ammo")
 same(tags, 0)
 holds(gun, "30,30,30,30")
 
+-- Ammo from dead zombies ------------------------------------------------------------------
+
+local function body(x)
+    local new = new_zombie()
+    new.CharacterSet.Health.CurrentValue = 0.0
+    new.Mesh = { GetSocketLocation = function() return { X = x, Y = 0.0, Z = 10.0 } end }
+    dead[#dead + 1] = new
+end
+local function loaded(amount) ammo.CurrentAmmo.CurrentValue = amount end
+options.loot_ammo, options.loot_chance, options.loot_mode = true, 100.0, "fill the magazine"
+gun = new_gun({ 17, 17, 17, 17, 17 })
+equip(gun)
+local before = table.concat(gun.MagazineManager.Magazines, ",")
+body(300.0) -- too far away
+loaded(5.0)
+step()
+search()
+same(ammo.CurrentAmmo.CurrentValue, 5.0)
+body(50.0)
+loaded(17.0) -- no use for it yet, so the body stays
+step()
+search()
+same(#notes, 0)
+loaded(5.0)
+search()
+same(ammo.CurrentAmmo.CurrentValue, 17)
+same(notes[1], "+12 rounds")
+loaded(5.0)
+step()
+search() -- only once per body
+same(ammo.CurrentAmmo.CurrentValue, 5.0)
+holds(gun, before)
+options.loot_mode = "one spare magazine"
+body(50.0)
+step()
+search()
+same(ammo.CurrentAmmo.CurrentValue, 5.0)
+holds(gun, before .. ",17")
+-- Not during a reload.
+options.loot_mode = "fill the magazine"
+body(50.0)
+step()
+hooks[RELOAD .. "K2_ActivateAbility"][1](param(ability))
+search()
+same(ammo.CurrentAmmo.CurrentValue, 5.0)
+hooks[RELOAD .. "K2_OnEndAbility"][1](param(ability), param(true))
+search()
+same(ammo.CurrentAmmo.CurrentValue, 17)
+-- Spare rounds found just before the magazines are packed again.
+options.loot_mode = "one spare magazine"
+gun.MagazineManager.Magazines = { 17, 10 }
+body(50.0)
+step()
+loaded(2.0)
+hooks[RELOAD .. "K2_ActivateAbility"][1](param(ability))
+gun.MagazineManager:RemoveMag(0)
+gun.MagazineManager:AddMagazine(2)
+loaded(17.0)
+hooks[RELOAD .. "K2_OnEndAbility"][1](param(ability), param(false))
+search()
+run_later()
+holds(gun, "17,12")
+options.loot_mode = "fill the magazine"
+-- Another player is told through the game's connection.
+local far = object("Controller")
+function far:ClientMessage(text, kind) self.got = kind .. "=" .. text end
+pawn.IsLocallyControlled, pawn.GetController = function() return false end, function() return far end
+body(50.0)
+loaded(16.0)
+step()
+search()
+same(far.got, "BDSM.zombies.found=1")
+pawn.IsLocallyControlled = function() return true end
+hooks[MESSAGE][1](param({}), param("1"), param("BDSM.zombies.found"))
+same(notes[#notes], "+1 round")
+options.loot_ammo = false
+body(50.0)
+loaded(5.0)
+step()
+search()
+same(ammo.CurrentAmmo.CurrentValue, 5.0)
+dead = {}
+
 -- Several players -------------------------------------------------------------------------
 
 -- The host sends its settings to others once, and again when they change.
@@ -484,6 +596,19 @@ see(gun_with("cryogenic"), zombie)
 same(zombie.CustomTimeDilation, 0.9)
 step()
 same(tags, 0)
+
+-- A map vote: the next match is there before the mod looks again.
+round(9)
+normal.RespawnTime = 120.0 -- a new box in the same place, with its own time
+state.alive = false
+waves = object("Waves", { CurrentWave = 0 })
+state = object("GT_zombie_C", { PlayerArray = { own_state }, WaveManagerComponent = waves })
+gun = new_gun({ 17, 17, 17, 17 })
+equip(gun)
+holds(gun, "17,17") -- a starting gun again
+step()
+same(normal.RespawnTime, 1000000)
+holds(gun, "17,17")
 
 -- Leaving a match while holding such a gun must not keep the changed numbers.
 equip(gun_with("piercing"))

@@ -79,18 +79,32 @@ for key, value in pairs(settings) do same(arrived[key], value) end
 same(next(sync.unpack("a=1\nlimit_ammo=1\nred_ammo=nan\nred_ammo=-1\nred_ammo=inf\nred_ammo=x\nred_ammo=1e9",
     { limit_ammo = true, red_ammo = 1.0 })), nil)
 
--- Every choice in mod.toml has a style and the other way round.
-local known = 0
-for line in io.lines("mods/zombies/mod.toml") do
-    if line:find("^choices") and line:find("every round") then
-        for name in line:gmatch('"([^"]+)"') do
-            known = known + 1
-            assert(boxes.styles[name], name)
+-- Every choice in mod.toml has a style or mode, and the other way round.
+local loot = require("loot")
+for word, styles in pairs({ ["every round"] = boxes.styles, ["fill the magazine"] = loot.modes }) do
+    local known = 0
+    for line in io.lines("mods/zombies/mod.toml") do
+        if line:find("^choices") and line:find(word, 1, true) then
+            for name in line:gmatch('"([^"]+)"') do
+                known = known + 1
+                assert(styles[name], name)
+            end
         end
     end
+    for _ in pairs(styles) do known = known - 1 end
+    same(known, 0)
 end
-for _ in pairs(boxes.styles) do known = known - 1 end
-same(known, 0)
+
+-- Ammo from zombies never overfills the gun.
+for name, mode in pairs(loot.modes) do
+    for _ = 1, 2000 do
+        local loaded = math.random(0, 17)
+        local fits, spare = mode(loaded, 17)
+        assert(math.type(fits) == "integer" and math.type(spare) == "integer", name)
+        assert(fits >= 0 and loaded + fits <= 17 and spare >= 0 and fits + spare <= 17, name)
+        if name == "up to a full magazine" then assert(spare == 0 and (fits > 0) == (loaded < 17)) end
+    end
+end
 
 -- Stand-ins for UE4SS: timers run when the test says so.
 local shared, timers, saved = {}, {}, {}
@@ -433,13 +447,13 @@ same(pcall(play_row, "main lobby"), false)
 play.in_lobby = false
 same(play_row("main lobby").button, "LEAVE")
 
--- What a host tells friends, and who can join.
+-- What a host tells others, and who can join.
 local presence = require("presence")
 local function player(change)
     local result = { protocol = 1, build = "276", running_port = 7778, mods = {
-        { id = "b", hash = "2", required = true, running = true },
-        { id = "a", hash = "1", required = true, running = true },
-        { id = "c", hash = "3", required = false, running = true },
+        { id = "b", name = "Bees", version = "1.0", hash = "b2222222222", required = true, running = true, status = "on" },
+        { id = "a", name = "Ants", version = "2.1", hash = "a1111111111", required = true, running = true, status = "on" },
+        { id = "c", name = "Cats", version = "1.0", hash = "c3", required = false, running = true, status = "on" },
     } }
     if change then change(result) end
     return result
@@ -464,6 +478,60 @@ for _, bad in ipairs({ "1;x", "1;0;276;0;Map", "1;65536;276;0;Map", "1;7777;276;
     same(type(presence.problem(player(), presence.decode(bad))), "string")
 end
 
+-- The host's list of mods tells what to do about each difference.
+local listed = presence.encode_mods(player())
+same(listed, "b=1.0=b2222222,a=2.1=a1111111")
+local wanted = presence.decode_mods(listed)
+same(wanted.a.version, "2.1")
+for _, bad in ipairs({ "", "a", "a=1", "a=1=xyz", "a=1.0=ab;b", "a=1.0=ab,b", ("x"):rep(65) .. "=1=ab" }) do
+    same(presence.decode_mods(bad), nil)
+end
+local function advice(change) return presence.problem(player(change), described, wanted) or "" end
+local function says(change, part)
+    local text = advice(change)
+    if not text:find(part, 1, true) then error(("'%s' doesn't say '%s'"):format(text, part), 2) end
+end
+same(advice(), "")
+says(function(p) p.mods[2].running, p.mods[2].status = false, "new" end, "Ants: turn it on under MODS.")
+says(function(p) p.mods[2].running = false end, "Ants: it is on, but only runs after a restart.")
+says(function(p) p.mods[2].version, p.mods[2].hash = "2.0", "ff" end, "Ants: the host has version 2.1, you have 2.0.")
+says(function(p) p.mods[2].hash = "ff" end, "Ants: your files are not the same")
+says(function(p) table.remove(p.mods, 2) end, "a: you don't have this mod. The host uses version 2.1.")
+local extra = { id = "d", name = "Dogs", version = "1", hash = "d4", required = true, running = true, status = "on" }
+says(function(p) p.mods[4] = extra end, "Dogs: the host doesn't use it. Turn it off under MODS.")
+same(advice(function(p) p.mods[4] = extra end):find("Bees", 1, true), nil)
+-- An older BDSM sends no list, but a host without mods can still be told.
+same(problem_with(function(p) p.mods[2].running = false end):find("Ants", 1, true), nil)
+local without = presence.decode(presence.encode(player(function(p) p.mods = {} end), "/Game/Map"))
+same(presence.problem(player(), without):find("Ants: the host doesn't use it", 1, true) ~= nil, true)
+same(presence.encode_mods(player(function(p)
+    for index = 1, 30 do p.mods[index] = { id = "mod" .. index, version = "1.0", hash = "12345678", required = true, running = true } end
+end)), "")
+
+-- Who joins and leaves.
+local players = require("players")
+local function changes(game, ...)
+    local list = {}
+    for index, name in ipairs({ ... }) do list[index] = { id = index, name = name } end
+    local texts = {}
+    for index, change in ipairs(players.changes(game, list)) do
+        texts[index] = change.text
+        same(change.logged:find("^A player ") ~= nil, true)
+    end
+    return table.concat(texts, "|")
+end
+same(changes(1, "Me"), "")
+same(changes(1, "Me", "Early"), "") -- was there first, but was listed later
+for _ = 1, 5 do same(changes(1, "Me", "Early"), "") end
+same(changes(1, "Me", "Early", "Ann"), "Ann joined the game.")
+same(changes(1, "Me", "Early", "Ann"), "")
+same(changes(1, "Me", "Early"), "Ann left the game.")
+for _ = 1, 4 do same(changes(1, "Me", "Early", "PC-0123456789ABCDEF0123456789ABCDEF"), "") end
+same(changes(1, "Me", "Early", ""), "A player joined the game.")
+same(changes(2, "Me"), "") -- another map: nobody left
+players.forget()
+same(changes(2, "Me", "Ann"), "")
+
 -- The friends page.
 local called = {}
 pages.actions.steam_available = function() return true end
@@ -485,7 +553,7 @@ same(message, "Invited Bo.")
 same(table.concat(called, ","), "join 1,invite 2")
 pages.actions.friends = function() error("no answer") end
 row(page("FRIENDS", social), "Friends online").press(function() end)
-same(page("FRIENDS", social)[1].text:find("did not list", 1, true) ~= nil, true)
+same(page("FRIENDS", social)[1].text:find("did not send", 1, true) ~= nil, true)
 
 -- Steam IDs only exist inside hooks, like in UE4SS.
 local steam_hooks = {}
@@ -493,9 +561,9 @@ function RegisterHook(path, pre, post) steam_hooks[path:match(":(.+)$")] = post 
 local function ref(value) return { get = function() return value end } end
 local function text(value) return { ToString = function() return value end } end
 local people = {
-    { id = "71", name = "zed", state = 1, rich = "" },
-    { id = "72", name = "off", state = 0, rich = "" },
-    { id = "73", name = "Yan", state = 1, rich = published },
+    { id = "71", name = "zed", state = 1, rich = "", mods = "" },
+    { id = "72", name = "off", state = 0, rich = "", mods = "" },
+    { id = "73", name = "Yan", state = 1, rich = published, mods = listed },
 }
 local sent, invites = {}, {}
 local steam_friends = {
@@ -505,7 +573,7 @@ local steam_friends = {
     GetFriendByIndex = function(_, index) steam_hooks.GetFriendByIndex(nil, ref(people[index + 1])) end,
     GetFriendPersonaState = function(_, id) return id.state end,
     GetFriendPersonaName = function(_, id) return text(id.name) end,
-    GetFriendRichPresence = function(_, id) return text(id.rich) end,
+    GetFriendRichPresence = function(_, id, key) return text(key == "bdsm" and id.rich or id.mods) end,
     RequestFriendRichPresence = function() end,
     InviteUserToGame = function(_, id, connect)
         sent[#sent + 1] = id.id .. connect
@@ -543,12 +611,14 @@ same(invited, "71")
 local found = steam.friends()
 same(#found, 2)
 same(found[1].name .. found[1].game.port .. found[2].name, "Yan7778zed")
-same(steam.game_of("73").map, "TDM_Airsoft")
-same(steam.game_of("71"), nil)
+same(steam.game_of("73").game.map, "TDM_Airsoft")
+same(steam.game_of("73").mods.b.version, "1.0")
+same(steam.game_of("71").game, nil)
+same(steam.game_of("71").mods, nil)
 same(pcall(steam.game_of, "99"), false)
 same(steam.invite("71"), true)
-steam.publish("")
-same(table.concat(sent, ","), "71-bdsm,bdsm=")
+steam.publish("", "")
+same(table.concat(sent, ","), "71-bdsm,bdsm_mods=,bdsm=")
 
 -- The music player hears about the end of a song one frame later.
 local world_name = "World /Game/Map/Lobby/Lobby.Lobby"

@@ -9,7 +9,8 @@ local presence = require("presence")
 local steam = {}
 
 local PLUGIN = "/Script/SteamCorePro."
-local KEY = "bdsm" -- under which friends find the description of a hosted game
+-- Under these names friends find the description of a hosted game, and its mods.
+local KEY, MODS_KEY = "bdsm", "bdsm_mods"
 -- Steam starts the normal game with this text if the friend isn't playing. The
 -- game ignores it, because of the dash.
 local INVITE = "-bdsm"
@@ -90,12 +91,16 @@ function steam.friends()
     return list
 end
 
--- Returns the game a friend hosts, or nil. Steam may only know after a while.
+-- Returns the game a friend hosts and the mods it needs, or nil for what isn't
+-- known. Steam may only know after a while.
 function steam.game_of(id)
     local friends = api()
     return with_friend(id, function(friend)
         friends:RequestFriendRichPresence(friend)
-        return presence.decode(friends:GetFriendRichPresence(friend, KEY):ToString())
+        return {
+            game = presence.decode(friends:GetFriendRichPresence(friend, KEY):ToString()),
+            mods = presence.decode_mods(friends:GetFriendRichPresence(friend, MODS_KEY):ToString()),
+        }
     end)
 end
 
@@ -105,8 +110,10 @@ function steam.invite(id)
 end
 
 -- Shows friends the hosted game, or nothing if `text` is empty.
-function steam.publish(text)
-    return api():SetRichPresence(KEY, text)
+function steam.publish(text, mods)
+    local friends = api()
+    friends:SetRichPresence(MODS_KEY, mods)
+    return friends:SetRichPresence(KEY, text)
 end
 
 -- Starts reporting accepted invites. Call again after a map change: Steam's

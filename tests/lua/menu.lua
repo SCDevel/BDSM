@@ -1,0 +1,169 @@
+-- Plays through joining, hosting and leaving with stand-ins for the game, and
+-- checks the messages. Run from the repository: lua tests/lua/menu.lua
+package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?/?.lua;" .. package.path
+
+local function same(got, wanted)
+    if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
+end
+getmetatable("").__index.ToString = function(text) return text end
+
+local log = {}
+function print(text) log[#log + 1] = text end
+local loops, later, hooks, map_loaded = {}, {}, {}, nil
+function LoopInGameThreadWithDelay(_, run) loops[#loops + 1] = run end
+function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
+function RegisterHook(path, run) hooks[path] = run end
+function RegisterInitGameStatePostHook(run) map_loaded = run end
+function StaticFindObject() return nil end
+function FindFirstOf() return nil end
+function CreateInvalidObject() return { IsValid = function() return false end } end
+
+local shared = {}
+ModRef = {
+    GetSharedVariable = function(_, name) return shared[name] end,
+    SetSharedVariable = function(_, name, value) shared[name] = value end,
+}
+
+local function object(members)
+    members.IsValid = function(self) return not self.gone end
+    members.GetAddress = members.GetAddress or function(self) return self end
+    return members
+end
+local none = object({ gone = true })
+local map, driver, game, world = "/LobbyHost.", none, nil, 1
+local controller = object({ GetFullName = function() return "PlayerController " .. map end })
+package.loaded.UEHelpers = {
+    GetPlayerController = function() return controller end,
+    GetWorld = function() 
+        return object({ NetDriver = driver, GameState = game, GetAddress = function() return world end })
+    end,
+}
+local function player(name, bot)
+    return object({
+        bIsABot = bot, GetFullName = function() return name end, GetPlayerName = function() return name end,
+        GetOwner = function() return object({ IsA = function() return not bot end }) end,
+    })
+end
+
+local sent, visited = {}, {}
+package.loaded.steam = { publish = function(text, mods) sent[#sent + 1] = text .. "/" .. mods end, listen = function() end }
+package.loaded.net = { lobby = function() visited[#visited + 1] = "lobby" end }
+package.loaded.keys = { assign = function() return true end, start = function() end }
+package.loaded.music = { update = function() end }
+local shown
+package.loaded.view = { toast = function(text)
+    shown = text
+    return { IsValid = function() return true end, IsInViewport = function() return true end,
+        RemoveFromParent = function() shown = nil end }
+end }
+
+local menu = require("menu")
+local function run_later()
+    for _ = 1, 3 do
+        local list = later
+        later = {}
+        for _, run in ipairs(list) do run() end
+    end
+end
+local function second()
+    for _, run in ipairs(loops) do run() end
+end
+local function arrive(where, connection)
+    map, driver, world = where, connection, world + 1
+    map_loaded()
+    run_later()
+end
+local function wait_until_gone()
+    for _ = 1, 20 do second() end
+    same(shown, nil)
+end
+local function shows(part)
+    second()
+    if not (shown or ""):find(part, 1, true) then error(("shown: %s, wanted: %s"):format(tostring(shown), part), 2) end
+end
+local function to_lobby()
+    arrive("/LobbyHost.", none)
+    arrive("/Lobby/Lobby.", none)
+end
+
+local session = { menu_key = "F7", protocol = 1, running_port = 7777, build = "1", mods = {
+    { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true } } }
+menu.start(session, function() end)
+to_lobby()
+second()
+same(shown, nil)
+
+-- A mod shows something.
+local BDSM = require("BDSM")
+BDSM.message("+5 rounds")
+BDSM.message("two\nlines")
+shows("+5 rounds\ntwo lines")
+wait_until_gone()
+
+-- Nobody answers.
+menu.travelling("Can't connect: nobody answered.")
+to_lobby()
+shows("Can't connect: nobody answered.")
+wait_until_gone()
+
+-- Joins, sees others come and go, and then the host ends the game.
+menu.travelling("Can't connect: nobody answered.")
+driver, world = object({ ServerConnection = object({}) }), world + 1
+map = "/TDM_Airsoft."
+game = object({ PlayerArray = { player("Host"), player("Me"), player("Bot 1", true) } })
+shows("Connected to the game.")
+wait_until_gone()
+game.PlayerArray[4] = player("Ann")
+game.PlayerArray[5] = player("Bot 2", true)
+shows("Ann joined the game.")
+same(shown:find("Bot", 1, true), nil)
+game.PlayerArray[4] = none
+shows("Ann left the game.")
+to_lobby()
+shows("Disconnected: the host ended the game")
+same(shown:find("Can't connect", 1, true), nil)
+wait_until_gone()
+
+-- Goes from one game to another that doesn't answer.
+menu.travelling("Can't connect.")
+driver, world = object({ ServerConnection = object({}) }), world + 1
+shows("Connected to the game.")
+wait_until_gone()
+menu.travelling("Can't connect: the other host did not answer.")
+second()
+same(shown, nil)
+to_lobby()
+shows("Can't connect: the other host did not answer.")
+wait_until_gone()
+
+-- Leaves on their own: nothing to report.
+menu.travelling("Can't connect.")
+driver, world = object({ ServerConnection = object({}) }), world + 1
+wait_until_gone()
+menu.go_to_lobby()
+arrive("/Lobby/Lobby.", none)
+second()
+same(shown, nil)
+
+-- Hosts.
+menu.travelling()
+menu.hosting("/Game/TDM_Airsoft", true)
+game = object({ PlayerArray = { player("Me"), player("Bot 1", true) } })
+arrive("/TDM_Airsoft.", object({ ServerConnection = none }))
+shows("Others can join this game now.")
+same(sent[#sent]:match("^1;7777;1;1x%x+;TDM_Airsoft/a=1.0=abcdef01$") ~= nil, true)
+wait_until_gone()
+game.PlayerArray[3] = player("Ann")
+shows("Ann joined the game.")
+wait_until_gone()
+
+menu.travelling()
+menu.hosting("/Game/TDM_Airsoft", true)
+arrive("/TDM_Airsoft.", none)
+shows("Nobody can join this game.")
+
+for _, line in ipairs(log) do
+    assert(not line:find("failed", 1, true), line)
+    assert(not line:find("Ann", 1, true), line) -- names stay out of the log
+end
+io.write("menu: ok\n")

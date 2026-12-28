@@ -1,6 +1,6 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.7.0"
+version = "0.8.0"
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]
@@ -36,6 +36,33 @@ default = 33
 min = 1
 max = 100
 step = 1
+
+# Walking over a dead zombie. Only with limited ammo. Each body can be searched
+# once; it is left alone while the gun has no use for the rounds.
+[options.loot_ammo]
+name = "Find ammo on dead zombies"
+section = "Ammo from zombies"
+type = "toggle"
+default = true
+
+[options.loot_chance]
+name = "Chance %"
+section = "Ammo from zombies"
+type = "number"
+default = 25
+min = 5
+max = 100
+step = 5
+
+# "up to a full magazine": a random number of rounds, as many as fit into the
+# gun at most. "random, rest as spare": up to one magazine, and what doesn't fit
+# is kept.
+[options.loot_mode]
+name = "Amount"
+section = "Ammo from zombies"
+type = "choice"
+default = "up to a full magazine"
+choices = ["up to a full magazine", "fill the magazine", "random, rest as spare", "one spare magazine"]
 
 # "game default" leaves the boxes to the game's own timer. The other choices
 # switch that timer off, except "every round + timer", which uses both.

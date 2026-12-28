@@ -437,7 +437,7 @@ fn check_port(port: HostPort, running_port: HostPort) -> Result<String> {
     })?;
     Ok(match outside {
         Outside::Reachable(ip) if current => {
-            format!("Port {port} is open. Friends can join with: bdsm join {ip}:{port}")
+            format!("Port {port} is open. Others can join with: bdsm join {ip}:{port}")
         }
         Outside::Reachable(_) => format!(
             "Port {port} is open. It is used from the next start; until then you host on port {}.",

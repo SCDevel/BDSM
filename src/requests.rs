@@ -59,7 +59,7 @@ pub enum Request {
         /// The new channel.
         channel: Channel,
     },
-    /// Check whether friends can reach the port for hosting.
+    /// Check whether others can reach the port for hosting.
     CheckPort,
     /// Show a folder in the computer's file manager.
     OpenFolder {

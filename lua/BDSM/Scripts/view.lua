@@ -20,7 +20,8 @@ local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
 local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
 
 local FILL = { SizeRule = 1, Value = 1.0 }
-local FILL_SLOT, CENTER = 0, 2
+local FILL_SLOT, TOP, CENTER = 0, 1, 2
+local PASS_THROUGH = 3 -- visible, but gets no clicks, and neither does what it holds
 local TEXT_SIZE, TITLE_SIZE, CHILD_SIZE = 22, 26, 20
 local INDENT, NESTED_INDENT = 56, 84
 
@@ -272,14 +273,43 @@ function View:drop()
     for _, address in ipairs(self.tab_buttons) do handlers[address] = nil end
 end
 
--- Builds the view. `place` is "tablet" or "screen", `font_source` is a text of
--- the game whose font is used, and `close`, if given, adds a button for that.
-function view.create(session, state, place, font_source, close)
+local function new_widget()
     local library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
     local widget = library:Create(
         UEHelpers.GetWorld(), StaticFindObject("/Script/UMG.UserWidget"), UEHelpers.GetPlayerController())
-    if not widget:IsValid() then error("could not create the menu") end
+    if not widget:IsValid() then error("could not create a widget") end
     if not widget.WidgetTree:IsValid() then widget.WidgetTree = create("WidgetTree", widget) end
+    return widget
+end
+
+-- Shows a text at the top of the screen. Clicks and keys pass through it.
+function view.toast(text, font_source)
+    local widget = new_widget()
+    local self = setmetatable({ tree = widget.WidgetTree, font_source = font_source }, View)
+    local whole = create("Overlay", self.tree)
+    self.tree.RootWidget = whole
+    local box = create("Border", self.tree)
+    box:SetBrushColor(BACKGROUND)
+    box:SetPadding(margin(28, 14))
+    local width = create("SizeBox", self.tree)
+    width:SetMaxDesiredWidth(1200.0)
+    box:SetContent(width)
+    local content = self:text(text)
+    content:SetAutoWrapText(true)
+    width:SetContent(content)
+    local slot = whole:AddChildToOverlay(box)
+    slot:SetHorizontalAlignment(CENTER)
+    slot:SetVerticalAlignment(TOP)
+    slot:SetPadding(margin(0, 60))
+    widget:SetVisibility(PASS_THROUGH)
+    widget:AddToViewport(900)
+    return widget
+end
+
+-- Builds the view. `place` is "tablet" or "screen", `font_source` is a text of
+-- the game whose font is used, and `close`, if given, adds a button for that.
+function view.create(session, state, place, font_source, close)
+    local widget = new_widget()
     local self = setmetatable({
         widget = widget,
         tree = widget.WidgetTree,

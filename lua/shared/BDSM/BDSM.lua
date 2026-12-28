@@ -55,6 +55,26 @@ function BDSM.options(id, changed)
     return values
 end
 
+-- Texts of mods that wait to be shown, one per line.
+local MESSAGES = "bdsm:messages"
+
+-- Shows a short text at the top of the screen for a few seconds.
+--
+--     require("BDSM").message("Hello")
+function BDSM.message(text)
+    local waiting = ModRef:GetSharedVariable(MESSAGES) or ""
+    local line = tostring(text):gsub("%c", " ")
+    ModRef:SetSharedVariable(MESSAGES, waiting .. line .. "\n")
+end
+
+-- For BDSM's menu: calls `show(text)` for each text that waits.
+function BDSM.each_message(show)
+    local waiting = ModRef:GetSharedVariable(MESSAGES) or ""
+    if waiting == "" then return end
+    ModRef:SetSharedVariable(MESSAGES, "")
+    for line in waiting:gmatch("[^\n]+") do show(line) end
+end
+
 -- Windows' codes for keys that UE4SS's `Key` table doesn't have.
 BDSM.MODIFIERS = {
     LEFT_SHIFT = 0xA0, RIGHT_SHIFT = 0xA1,

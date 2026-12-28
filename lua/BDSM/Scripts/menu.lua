@@ -1,11 +1,15 @@
 -- Opens BDSM's menu: as a tab in the game's tablet, or on the screen where
 -- there is no tablet. Also skips the start screen, which never gets past signing
--- in to the blocked official servers, and goes to the main lobby.
+-- in to the blocked official servers, and goes to the main lobby. Tells what
+-- happens to the connection, and who joins and leaves.
 
+local BDSM = require("BDSM")
 local UEHelpers = require("UEHelpers")
 local keys = require("keys")
+local messages = require("messages")
 local music = require("music")
 local net = require("net")
+local players = require("players")
 local presence = require("presence")
 local steam = require("steam")
 local view = require("view")
@@ -44,6 +48,18 @@ local function guarded(name, run)
     local ok, problem = pcall(run)
     if not ok then log(name .. " failed: " .. tostring(problem)) end
     return ok
+end
+
+-- For what runs again and again: writes the same problem to the log only once.
+local reported = {}
+local function repeated(name, run)
+    return function()
+        local ok, problem = pcall(run)
+        local text = name .. " failed: " .. tostring(problem)
+        if ok or reported[text] then return end
+        reported[text] = true
+        log(text)
+    end
 end
 
 local function is_valid(object) return object ~= nil and object:IsValid() end
@@ -213,12 +229,15 @@ local function close_screen()
     end
 end
 
+local function font_source()
+    local text = FindFirstOf("CommonTextBlock")
+    return is_valid(text) and text or CreateInvalidObject()
+end
+
 local function open_screen()
     close_screen()
     local controller = UEHelpers.GetPlayerController()
-    local font_source = FindFirstOf("CommonTextBlock")
-    if not is_valid(font_source) then font_source = CreateInvalidObject() end
-    local shown = view.create(session, state, "screen", font_source, function()
+    local shown = view.create(session, state, "screen", font_source(), function()
         guarded("closing", close_screen)
     end)
     shown.widget:AddToViewport(1000)
@@ -267,31 +286,49 @@ local function toggle()
     menu.open()
 end
 
--- Shows friends the hosted game, or that there is none any more.
+-- Shows Steam friends the hosted game, or that there is none any more.
 local function publish(text)
     if not text and not state.published then return end
-    guarded("telling Steam about the game", function() steam.publish(text or "") end)
+    guarded("telling Steam about the game", function()
+        steam.publish(text or "", text and presence.encode_mods(session) or "")
+    end)
     state.published = text
 end
 
--- Shows something that happened outside the menu.
+-- Shows a short message on the screen, without opening the menu.
+menu.tell = messages.add
+
+-- Shows a problem that happened outside the menu, in the menu.
 function menu.notify(text)
     log(text)
     state.notice = text
     menu.open()
 end
 
--- Call before hosting, joining or leaving. `target` is the address when joining.
-function menu.travelling(target)
+-- Keeps a problem in the menu, and shows it on the screen.
+local function report(text)
+    state.notice = text
+    messages.add(text)
+end
+
+-- Call before hosting, joining or leaving. `problem` is what to tell if joining
+-- doesn't work.
+function menu.travelling(problem)
     publish(nil)
     state.at_start, state.in_lobby = false, false
-    state.joining = target
+    state.joining, state.connected = problem, false
+    -- Until the new game is there, the connection to the last one still exists.
+    local world = UEHelpers.GetWorld()
+    state.last_world = is_valid(world) and world:GetAddress() or nil
+    if problem then state.notice = nil end
     state.travelling = true
     state.hosting = nil
 end
 
 -- Call after `travelling` when hosting, to check that others can really join.
-function menu.hosting(map, with_steam) state.hosting = { map = map, steam = with_steam } end
+function menu.hosting(map, with_steam)
+    state.hosting, state.notice = { map = map, steam = with_steam }, nil
+end
 
 local function check_hosting()
     local hosting = state.hosting
@@ -300,10 +337,56 @@ local function check_hosting()
     local driver = UEHelpers.GetWorld().NetDriver
     if is_valid(driver) then
         if hosting.steam then publish(presence.encode(session, hosting.map)) end
-        return log("others can join this game")
+        return messages.add("Others can join this game now.")
     end
-    state.notice = "The game started, but nobody can join it. Try to host again."
-    log(state.notice)
+    -- Seen when hosting again without going to the lobby in between.
+    report("Nobody can join this game. Go back to the main lobby with LEAVE, then host again.")
+end
+
+local CONTROLLER = "/Script/Engine.PlayerController"
+
+-- The players in the game. Only the host knows who controls whom; for others the
+-- game marks its bots.
+local function people(game, guest)
+    local list = {}
+    for index = 1, #game.PlayerArray do
+        local player = game.PlayerArray[index]
+        if is_valid(player) then
+            local human
+            if guest then
+                human = not player.bIsABot
+            else
+                local owner = player:GetOwner()
+                human = is_valid(owner) and owner:IsA(CONTROLLER)
+            end
+            if human then
+                list[#list + 1] = { id = player:GetFullName(), name = player:GetPlayerName():ToString() }
+            end
+        end
+    end
+    return list
+end
+
+-- Every second: tells when this player got connected, and who joins and leaves.
+local function watch_players()
+    local world = UEHelpers.GetWorld()
+    local driver = is_valid(world) and world.NetDriver
+    if not is_valid(driver) then return players.forget() end
+    local guest = is_valid(driver.ServerConnection)
+    if guest and state.joining and not state.connected and world:GetAddress() ~= state.last_world then
+        state.connected = true
+        messages.add("Connected to the game.")
+    end
+    local game = world.GameState
+    if not is_valid(game) then return end
+    for _, change in ipairs(players.changes(game:GetAddress(), people(game, guest))) do
+        messages.add(change.text, change.logged)
+    end
+end
+
+local function show_messages()
+    BDSM.each_message(messages.add_brief)
+    if not state.at_start and is_valid(UEHelpers.GetPlayerController()) then messages.step(font_source) end
 end
 
 function menu.go_to_lobby()
@@ -337,8 +420,9 @@ local function arrive(attempts)
     state.travelling = nil
     -- The game comes back here when joining fails or the host is gone.
     if state.joining then
-        state.notice = "Not connected to " .. state.joining .. ": nobody answered, or the game ended."
-        log(state.notice)
+        report(state.connected and "Disconnected: the host ended the game, or the connection was lost."
+            or state.joining)
+        state.joining = nil
     end
     ExecuteInGameThreadWithDelay(first and FIRST_DELAY or DELAY, function()
         if map_is(START_MAP) and not state.travelling then guarded("going to the lobby", menu.go_to_lobby) end
@@ -359,6 +443,8 @@ function menu.start(current_session, on_ready)
     keys.start()
     LoopInGameThreadWithDelay(500, watch)
     LoopInGameThreadWithDelay(1000, function() guarded("watching the music", music.update) end)
+    LoopInGameThreadWithDelay(1000, repeated("watching the players", watch_players))
+    LoopInGameThreadWithDelay(500, repeated("showing messages", show_messages))
     -- The game can clear what it shows to friends.
     LoopInGameThreadWithDelay(REFRESH, function() publish(state.published) end)
     RegisterInitGameStatePostHook(function()

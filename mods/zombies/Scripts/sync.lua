@@ -6,6 +6,7 @@ local valid = tools.valid
 local sync = {}
 
 local KIND = "BDSM.zombies"
+local FOUND = "BDSM.zombies.found" -- how many rounds this player has just found
 local PLAYER = "/Script/Engine.PlayerController"
 
 -- One line per setting, in a fixed order.
@@ -55,11 +56,22 @@ end
 -- Sends them to everyone again, in case one was not ready for them.
 function sync.again() sent = {} end
 
--- Calls `run(settings)` when the host's settings arrive.
-function sync.listen(own, run)
+function sync.found_text(count) return ("+%d %s"):format(count, count == 1 and "round" or "rounds") end
+
+-- Tells another player that they found ammo.
+function sync.send_found(player, count)
+    if valid(player) then player:ClientMessage(tostring(count), FName(FOUND), 0.0) end
+end
+
+-- Calls `run(settings)` when the host's settings arrive, and `show(text)` when
+-- this player has found ammo.
+function sync.listen(own, run, show)
     RegisterHook(PLAYER .. ":ClientMessage", function(_, text, kind)
         tools.try("the host's settings", function()
-            if kind:get():ToString() == KIND then run(sync.unpack(text:get():ToString(), own)) end
+            local name = kind:get():ToString()
+            if name == KIND then return run(sync.unpack(text:get():ToString(), own)) end
+            local count = name == FOUND and text:get():ToString():match("^%d%d?%d?$")
+            if count then show(sync.found_text(math.tointeger(tonumber(count)))) end
         end)
     end)
 end

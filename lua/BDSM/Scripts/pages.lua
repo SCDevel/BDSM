@@ -130,7 +130,7 @@ local function play_page(session, state, place)
             more = connection,
         },
         {
-            label = session.with_steam and "Your Steam friends can join" or "Anyone who can reach your address can join",
+            label = session.with_steam and "Steam friends can join" or "Anyone who can reach your address can join",
             button = "HOST",
             press = function(done)
                 pages.actions.host(maps.find(state.mode, state.map), session.with_steam, done)
@@ -167,14 +167,14 @@ end
 local function friends_page(_, state)
     local asked, available = pcall(pages.actions.steam_available)
     if not asked or not available then
-        return { { text = "Steam is not signed in. Restart Steam and the game to play with friends." } }
+        return { { text = "Steam is not signed in. Restart Steam and the game to join and invite players." } }
     end
     -- Asking Steam for every friend is slow, so not on every redraw.
     if not state.friends or os.time() - state.friends_at >= FRIENDS_AGE then
         local ok, friends = pcall(pages.actions.friends)
         if not ok then
             print("[BDSM] steam: " .. tostring(friends) .. "\n")
-            return { { text = "Steam did not list your friends. Open this page again in a moment." } }
+            return { { text = "Steam did not send the friends list. Open this page again in a moment." } }
         end
         state.friends, state.friends_at = friends, os.time()
     end
@@ -184,8 +184,8 @@ local function friends_page(_, state)
             state.friends = nil
             done("")
         end },
-        { text = hosting and "Friends must have Bodycam open through BDSM before they accept your invite."
-            or "To invite friends, first host a game on the PLAY page with the connection STEAM.", dim = true },
+        { text = hosting and "Players must have Bodycam open through BDSM before they accept an invite."
+            or "To invite players, first host a game on the PLAY page with the connection STEAM.", dim = true },
     }
     if state.notice then rows[#rows + 1] = { text = state.notice } end
     for _, friend in ipairs(state.friends) do
@@ -200,7 +200,7 @@ local function friends_page(_, state)
             row.button = "INVITE"
             row.press = function(done)
                 done(pages.actions.invite(friend.id) and "Invited " .. friend.name .. "."
-                    or "Steam did not send the invite.")
+                    or "Steam did not send the invite to " .. friend.name .. ". Try again.")
             end
         end
         rows[#rows + 1] = row
@@ -297,11 +297,11 @@ local function hosting_page(session, state)
         { label = "UDP port", value = display(session.host_port), less = port(-1), more = port(1) },
         { text = "A new port counts from the next start.", dim = true },
         { text = "The port and addresses are only for the connection DIRECT. Steam needs neither.", dim = true },
-        { heading = "Friends on your network" },
+        { heading = "Players on your network" },
         { text = session.local_address
             and ("bdsm join " .. session.local_address .. ":" .. session.running_port)
             or "This computer has no network address." },
-        { heading = "Friends on the internet" },
+        { heading = "Players on the internet" },
         { text = "Forward the UDP port in your router to this computer, then check it here before you host." },
         {
             label = "Port check",

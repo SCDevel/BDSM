@@ -17,7 +17,7 @@ session.with_steam = true
 session.running_port = session.host_port
 
 local USAGE = {
-    "bdsm host <mode> <map> [direct]   host for Steam friends, or by address: bdsm host tdm airsoft",
+    "bdsm host <mode> <map> [direct]   host through Steam, or by address: bdsm host tdm airsoft",
     "bdsm join <ip>[:port]     join a game directly",
     "bdsm leave                leave the game and go to the main lobby",
     "bdsm maps                 list maps and their modes",
@@ -27,47 +27,49 @@ local USAGE = {
 
 local function host(map, with_steam, say)
     if with_steam and not steam.available() then
-        return say("Steam is not signed in. Host with DIRECT instead, or restart Steam and the game.")
+        return say("Can't host: Steam is not signed in. Host with DIRECT instead, or restart Steam and the game.")
     end
-    local text = "hosting " .. map .. (with_steam and " through Steam" or " on UDP port " .. session.running_port)
-    say(text)
-    print("[BDSM] " .. text .. "\n")
+    local how = with_steam and " through Steam" or " on UDP port " .. session.running_port
+    say("Starting " .. map:match("[^/]+$") .. how .. ".")
+    print("[BDSM] hosting " .. map .. how .. "\n")
     menu.travelling()
     menu.hosting(map, with_steam)
     net.host(map, with_steam)
 end
 
 local function join(target, say)
-    say("joining " .. target .. "; this can take 20 seconds")
+    say("Joining " .. target .. ". This can take 20 seconds.")
     print("[BDSM] joining " .. target .. "\n")
-    menu.travelling(target)
+    menu.travelling("Can't connect to " .. target
+        .. ": nobody answered. Check the address, and that the host has a game open and forwarded the port.")
     net.join(target)
 end
 
--- Steam may need a moment to tell what a friend hosts, so this asks repeatedly.
+-- Steam may need a moment to tell what somebody hosts, so this asks repeatedly.
 local ATTEMPTS, PAUSE = 10, 500 -- milliseconds
 -- `say` shows problems, and `joining` that it worked.
 local function join_friend(id, say, joining, attempts)
     attempts = attempts or ATTEMPTS
-    local ok, game = pcall(steam.game_of, id)
+    local ok, found = pcall(steam.game_of, id)
     if not ok then
-        print("[BDSM] steam: " .. tostring(game) .. "\n")
-        return say("Steam did not answer.")
+        print("[BDSM] steam: " .. tostring(found) .. "\n")
+        return say("Can't join: Steam did not answer. Try again in a moment.")
     end
+    local game = found.game
     if not game and attempts > 1 then
         return ExecuteInGameThreadWithDelay(PAUSE, function() join_friend(id, say, joining, attempts - 1) end)
     end
-    if not game then return say("Your friend is not hosting a game with BDSM right now.") end
-    local problem = presence.problem(session, game)
+    if not game then return say("Can't join: this player is not hosting a game with BDSM right now.") end
+    local problem = presence.problem(session, game, found.mods)
     if problem then return say(problem) end
-    print("[BDSM] joining a friend\n")
-    if joining then joining("joining your friend; this can take 20 seconds") end
-    menu.travelling("your friend")
+    print("[BDSM] joining a game through Steam\n")
+    joining("Joining the game. This can take 20 seconds.")
+    menu.travelling("Can't connect: the host did not answer. The game may have ended, or Steam's network can't be reached.")
     net.join_friend(id, game.port)
 end
 
 local function leave(say)
-    say("going to the main lobby")
+    say("Going to the main lobby.")
     menu.go_to_lobby()
 end
 
@@ -141,9 +143,9 @@ end
 local started, problem = pcall(steam.start, function(id)
     print("[BDSM] steam: an invite was accepted\n")
     -- Later, because this runs inside Steam's event.
-    ExecuteInGameThreadWithDelay(1, function() join_friend(id, menu.notify) end)
+    ExecuteInGameThreadWithDelay(1, function() join_friend(id, menu.notify, menu.tell) end)
 end)
-if not started then print("[BDSM] steam: friends don't work: " .. tostring(problem) .. "\n") end
+if not started then print("[BDSM] steam: invites don't work: " .. tostring(problem) .. "\n") end
 menu.start(session, function()
     -- UE4SS has set F10 by now.
     local key = keys.engine_name(session.console_key)

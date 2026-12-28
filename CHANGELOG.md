@@ -2,6 +2,31 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.5
+
+Fifth beta, for Bodycam 0.9.4 (build 27627648).
+
+- Clearer messages when joining doesn't work. If the mods differ, BDSM names each mod and what to do: turn it on or off, restart, or get another version. This needs the new version on both sides.
+- Short messages on the screen: when you get connected or disconnected, when others can join your game, and when a player joins or leaves.
+- While you host, your Steam friends in Bodycam can now see the names and versions of your required mods, not only a code for them.
+- **Zombies: Extended Edition**
+  - Walking over a dead zombie can give you ammo. Usually it is a random number of rounds, at most as many as fit into your gun. In the settings you choose the chance and the amount: random, a full magazine, or spare rounds too. Each body can be searched once, and only while ammo is limited.
+  - A reload now always fills the gun if there are enough rounds. Before, it could swap a fuller magazine for an emptier one.
+  - A gun of a player who joined could stay empty and not be reloaded any more. The host now completes such reloads.
+  - After a map vote, boxes and starting guns begin anew, instead of keeping what happened on the last map.
+- For mods: `require("BDSM").message(text)` shows a short text on the screen.
+
+**Please test:** everything above. It was only tested outside of the game so far. Report what works and what doesn't under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known problems:**
+- Zombies: after a map vote, no zombies appear on the next map. Go back to the main lobby with LEAVE and host again.
+- Hosting again from inside a match can fail. Go back to the main lobby first.
+- A player who joined reported that aiming down sights sometimes doesn't work fully. The cause isn't known yet.
+
+**Known limits:** everyone in a game needs the same version of the zombies mod, turned on. Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
+
 ## 9.4.0-beta.4
 
 Fourth beta, for Bodycam 0.9.4 (build 27627648).
