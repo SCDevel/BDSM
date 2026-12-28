@@ -1,14 +1,14 @@
 -- What special ammo does to zombies and, in other modes, to enemy players. The
--- host decides about damage. Lights, flames and slowing are set on every player's
--- computer, from the hits that the game sends to everyone with each shot.
-local tools, kinds = require("tools"), require("kinds")
+-- host decides about damage. What it looks like (see also visuals.lua) and slowing
+-- are set on every player's computer, from the hits that the game sends to
+-- everyone with each shot.
+local tools, kinds, visuals = require("tools"), require("kinds"), require("visuals")
 local valid = tools.valid
 
 local special = {}
 
 local LIGHTS = {
-    tracer = { intensity = 30, radius = 700, colour = { R = 1, G = 0.85, B = 0.6, A = 1 } },
-    incendiary = { intensity = 15, radius = 400, colour = { R = 1, G = 0.35, B = 0.05, A = 1 } },
+    incendiary = { intensity = 15, radius = 600, colour = { R = 1, G = 0.35, B = 0.05, A = 1 } },
     cryogenic = { intensity = 10, radius = 300, colour = { R = 0.3, G = 0.7, B = 1, A = 1 } },
 }
 
@@ -60,6 +60,8 @@ end
 -- Time is counted in steps of half a second.
 local function steps_of(seconds) return math.max(1, math.floor(seconds * 2 + 0.5)) end
 
+local function one_less(steps) return steps and steps > 1 and steps - 1 or nil end
+
 -- Who burns, is slowed or lit, by name.
 local affected = {}
 
@@ -69,20 +71,11 @@ local function state_of(target)
     return affected[name]
 end
 
-local function put_out(state)
-    for _, flame in ipairs(state.flames or {}) do
-        if valid(flame) then flame:K2_DestroyComponent(state.target) end
-    end
-    state.flames = nil
+local function light_up(state, id)
     if state.light and valid(state.light) then state.light:K2_DestroyComponent(state.target) end
-    state.light, state.look = nil, nil
-end
-
-local function light_up(state, id, seconds)
+    state.light, state.lit = nil, id
+    if not id then return end
     local look = LIGHTS[id]
-    state.light_steps = steps_of(seconds)
-    if state.look == look and valid(state.light) then return end
-    put_out(state)
     -- In front of the head: from inside the body it would not light the zombie.
     local place = {
         Rotation = { X = 0, Y = 0, Z = 0, W = 1 },
@@ -96,56 +89,42 @@ local function light_up(state, id, seconds)
     light:SetAttenuationRadius(look.radius)
     light:SetLightColor(look.colour, true)
     state.target:FinishAddComponent(light, false, place)
-    state.light, state.look = light, look
+    state.light = light
 end
 
--- The game's own bursts of ice and of glowing drops, where a bullet hits. Ice
--- also comes from the body again and again while it is slowed.
-local IMPACTS = "/Game/BallisticsVFX/Particles/Impacts/DynamicImpacts/"
-local ICE = IMPACTS .. "Ice/Ice_impact_2_Dyn.Ice_impact_2_Dyn"
-local GLOW = IMPACTS .. "Lava/Lava_impact_Dyn.Lava_impact_Dyn"
+-- Shows what the target is hit by now. Everything has its own time, so a tracer
+-- doesn't put out a fire.
+local function refresh(state)
+    local id = state.flame_steps and "incendiary" or state.cold_steps and "cryogenic" or nil
+    if state.lit ~= id then light_up(state, id) end
+    visuals.burn(state.target, state.flame_steps ~= nil)
+    visuals.border(state.target, state.marked_steps ~= nil)
+end
+
+-- The game's own burst of ice, where a bullet hits. It also comes from the body
+-- again and again while that is slowed.
+local ICE = "/Game/BallisticsVFX/Particles/Impacts/DynamicImpacts/Ice/Ice_impact_2_Dyn.Ice_impact_2_Dyn"
 local CHEST = 40 -- above the hips, in centimetres
--- A candle's flame, much larger. Heights are from the middle of the body.
-local FLAME = "/Game/Cemetery/Effects/Fire_01/ps_Fire_01_02_Candle_noLight.ps_Fire_01_02_Candle_noLight"
-local FLAMES = { { X = 15, Y = 10, Z = -20 }, { X = 10, Y = -12, Z = 20 }, { X = 5, Y = 0, Z = 55 } }
-local FLAME_SIZE = 10
 local NO_TURN = { Pitch = 0, Yaw = 0, Roll = 0 }
 local function same_size(size) return { X = size, Y = size, Z = size } end
 
 -- Not for use inside a hook, because this can load the effect: see main.lua.
-local function effect_at(path)
-    local effect = StaticFindObject(path)
-    if not valid(effect) then effect = LoadAsset(path) end
+local function ice()
+    local effect = StaticFindObject(ICE)
+    if not valid(effect) then effect = LoadAsset(ICE) end
     if not valid(effect) or not effect:IsA(StaticFindObject("/Script/Engine.ParticleSystem")) then
-        error("the game has no effect " .. path)
+        error("the game has no effect " .. ICE)
     end
     return effect
 end
 
 local function statics() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end
 
-local function show_burst(target, path, place, size)
-    statics():SpawnEmitterAtLocation(target, effect_at(path), place, NO_TURN, same_size(size), true, 0, true)
+local function show_burst(target, place, size)
+    statics():SpawnEmitterAtLocation(target, ice(), place, NO_TURN, same_size(size), true, 0, true)
 end
 
--- Flames that stay on the body until `put_out`.
-local function set_alight(state)
-    if state.flames or state.target:IsLocallyControlled() then return end -- it would block one's own view
-    state.flames = {}
-    ExecuteInGameThreadWithDelay(1, function()
-        tools.try("flames", function()
-            -- Put out already, or by other ammo.
-            if not state.flames or state.look ~= LIGHTS.incendiary or not valid(state.target) then return end
-            local effect = effect_at(FLAME)
-            for _, place in ipairs(FLAMES) do
-                state.flames[#state.flames + 1] = statics():SpawnEmitterAttached(effect, state.target.CapsuleComponent,
-                    FName("None"), place, NO_TURN, same_size(FLAME_SIZE), 0, true, 0, true)
-            end
-        end)
-    end)
-end
-
-local function burst(state, hit, path, size)
+local function burst(state, hit)
     if state.bursting then return end -- one per shot, also for shotguns
     local point = hit.ImpactPoint
     local place = { X = point.X, Y = point.Y, Z = point.Z }
@@ -153,14 +132,14 @@ local function burst(state, hit, path, size)
     ExecuteInGameThreadWithDelay(1, function()
         state.bursting = nil
         tools.try("an effect where a bullet hits", function()
-            if valid(state.target) then show_burst(state.target, path, place, size) end
+            if valid(state.target) then show_burst(state.target, place, 1.5) end
         end)
     end)
 end
 
 local function breathe_frost(state)
     local hips = state.target.Mesh:GetSocketLocation(FName("Pelvis"))
-    show_burst(state.target, ICE, { X = hips.X, Y = hips.Y, Z = hips.Z + CHEST }, 1)
+    show_burst(state.target, { X = hips.X, Y = hips.Y, Z = hips.Z + CHEST }, 1)
 end
 
 local function end_cold(state)
@@ -186,19 +165,11 @@ end
 
 -- What everyone sees. A hit that is reported twice only starts the time again.
 local shown = {
-    incendiary = function(state, options, hit)
-        burst(state, hit, GLOW, 0.6)
-        light_up(state, "incendiary", options.burn_time)
-        set_alight(state)
-    end,
-    tracer = function(state, options)
-        light_up(state, "tracer", options.tracer_time)
-        state.marked_steps = state.light_steps
-    end,
+    incendiary = function(state, options) state.flame_steps = steps_of(options.burn_time) end,
+    tracer = function(state, options) state.marked_steps = steps_of(options.tracer_time) end,
     cryogenic = function(state, options, hit)
-        burst(state, hit, ICE, 1.5)
-        light_up(state, "cryogenic", options.cold_time)
-        state.cold_steps = state.light_steps
+        burst(state, hit)
+        state.cold_steps = steps_of(options.cold_time)
         -- Also slowed for guests, or the zombie would jump back and forth there.
         state.target.CustomTimeDilation = options.cold_speed / 100
     end,
@@ -211,7 +182,9 @@ local function show(id, target, options, hit)
         seen[id] = true
         tools.say("first hit with %s ammo", id)
     end
-    shown[id](state_of(target), options, hit)
+    local state = state_of(target)
+    shown[id](state, options, hit)
+    refresh(state)
 end
 
 -- After a shot, on every player's computer.
@@ -260,7 +233,7 @@ local function struck(ability, hit, damage, options)
 end
 
 local function burn(state)
-    state.burn_steps = state.burn_steps > 1 and state.burn_steps - 1 or nil
+    state.burn_steps = one_less(state.burn_steps)
     local target = state.target
     if tools.is_immune(target) then return end
     local health, loss = target.CharacterSet.Health, target.WW_SurvivorStatus:GetMaxHealth() * state.burn_share
@@ -275,31 +248,27 @@ local function burn(state)
     end
 end
 
-local function is_over(state) return not (state.burn_steps or state.cold_steps or state.marked_steps or state.light) end
+local function is_over(state)
+    return not (state.burn_steps or state.flame_steps or state.cold_steps or state.marked_steps)
+end
 
 local function step_target(state)
     if is_dead(state.target) then
-        put_out(state)
         end_cold(state)
-        state.burn_steps, state.marked_steps = nil, nil
-        return
+        state.burn_steps, state.flame_steps, state.marked_steps = nil, nil, nil
+        return refresh(state)
     end
     if state.burn_steps then burn(state) end
     if state.cold_steps then
-        state.cold_steps = state.cold_steps - 1
-        if state.cold_steps <= 0 then
+        state.cold_steps = one_less(state.cold_steps)
+        if not state.cold_steps then
             end_cold(state)
         elseif state.cold_steps % 2 == 0 then
             tools.try("frost on a body", breathe_frost, state)
         end
     end
-    if state.marked_steps then
-        state.marked_steps = state.marked_steps > 1 and state.marked_steps - 1 or nil
-    end
-    if state.light then
-        state.light_steps = state.light_steps - 1
-        if state.light_steps <= 0 then put_out(state) end
-    end
+    state.flame_steps, state.marked_steps = one_less(state.flame_steps), one_less(state.marked_steps)
+    refresh(state)
 end
 
 -- Armor piercing changes what bullets keep behind each material, on the machine
@@ -342,6 +311,7 @@ end
 
 function special.left_match()
     affected, seen = {}, {}
+    visuals.left_match()
     set_piercing(nil)
 end
 

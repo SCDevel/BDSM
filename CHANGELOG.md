@@ -2,6 +2,29 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.9
+
+Ninth beta, for Bodycam 0.9.4 (build 27627648).
+
+- **Zombies: Extended Edition**
+  - Tracer hits draw a thin, dark blue border around the target instead of lighting it up.
+  - Incendiary hits no longer look like splashing lava. Instead, small flames burn all over the body for as long as it is on fire.
+  - A tracer hit no longer puts out a fire: every effect has its own time.
+  - New "Health indicators" settings, off by default. Each player chooses them for themselves:
+    - the health of zombies, as a bar above the head or as a percentage while your gun points at one;
+    - your own health in the magazine check (hold R).
+
+**Please test:** the new effects and health indicators have only been tried by a host so far, not by players who joined. Also not confirmed yet: infinite health against fast zombies, `bdsm ammo` outside of zombies, and the fix for the freeze at red boxes (beta 6). Report what works and what doesn't under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known problems:**
+- Zombies: after a map vote, no zombies appear on the next map. Then go back to the main lobby with LEAVE and host the match with HOST.
+- Hosting again from inside a match can fail. Go back to the main lobby first.
+- A player who joined reported that aiming down sights sometimes doesn't work fully. The cause isn't known yet.
+
+**Known limits:** everyone in a game needs the same version of the zombies mod, turned on. Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
+
 ## 9.4.0-beta.8
 
 Eighth beta, for Bodycam 0.9.4 (build 27627648).

@@ -2,18 +2,20 @@
 --   * guns have a limited number of magazines instead of endless ones, unless
 --     that is switched off;
 --   * mystery boxes can be used again in every round, or as chosen;
---   * red boxes give random guns with special ammo, see red.lua and special.lua;
+--   * red boxes give random guns with special ammo, see red.lua, special.lua and
+--     visuals.lua;
 --   * walking over a dead zombie can give ammo, see loot.lua;
 --   * for testing, players can't be hurt and every gun has special ammo, see
 --     testing.lua;
 --   * checking the magazine (hold R) also shows all rounds that are left, if
---     ammo is limited, and the kind of special ammo.
--- The host decides, also about the settings, but everyone needs the mod. Other
--- modes are not changed.
+--     ammo is limited, the kind of special ammo, and the player's health if chosen;
+--   * the health of zombies can be shown, see health.lua.
+-- The host decides, also about the settings except those for health, but everyone
+-- needs the mod. Other modes are not changed.
 
 local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
 local red, special, sync, loot = require("red"), require("special"), require("sync"), require("loot")
-local testing = require("testing")
+local testing, visuals, health = require("testing"), require("visuals"), require("health")
 local BDSM = require("BDSM")
 local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
 
@@ -33,6 +35,7 @@ end })
 local INTERVAL = 500
 -- Often enough that a running player doesn't get past a body in between.
 local SEARCH_INTERVAL = 100
+local FRAME = 16
 -- Lets the game finish equipping a gun before its magazines are replaced.
 local EQUIP_DELAY = 50
 
@@ -404,13 +407,19 @@ end
 
 -- 3. Magazine check ---------------------------------------------------------
 
--- All rounds that are left, if ammo is limited, and the kind of special ammo.
+-- All rounds that are left, if ammo is limited, the kind of special ammo, and the
+-- health of the player at this computer, if they want to see it.
 local function show_ammo(gun, loaded, size)
     local text, kind = ("%d/%d"):format(loaded, size), special.of(gun)
     local limited = match() and options.limit_ammo
     if limited then text = ("%s (%d)"):format(text, loaded + spare_rounds(gun.MagazineManager)) end
     if kind then text = text .. "\n" .. kind.name end
-    if kind or limited then gun.HudMagazine.AmmoText:SetText(FText(text)) end
+    local left
+    if match() and own.mag_check_health and valid(gun.CharacterOwner) and gun.CharacterOwner:IsLocallyControlled() then
+        try("the player's health", function() left = health.of_player(gun.CharacterOwner) end)
+    end
+    if left then text = text .. "\nHealth " .. left end
+    if kind or limited or left then gun.HudMagazine.AmmoText:SetText(FText(text)) end
 end
 
 -- Blueprint functions can only be hooked once the game has loaded them. These
@@ -476,6 +485,7 @@ function forget_match()
     red.left_match()
     loot.left_match()
     testing.left_match()
+    health.left_match()
     sync.again()
     try("special ammo", special.left_match)
 end
@@ -508,6 +518,7 @@ LoopInGameThreadWithDelay(INTERVAL, function()
     local gun
     try("own gun", function() gun = own_gun() end)
     try("special ammo", special.step, gun, options)
+    try("health", health.look, own, gun)
     try("dead zombies", function()
         if hosting() and options.loot_ammo and options.limit_ammo then loot.look() else loot.left_match() end
     end)
@@ -543,6 +554,11 @@ LoopInGameThreadWithDelay(SEARCH_INTERVAL, function()
     try("ammo from zombies", function()
         if hosting() then each_player(search_body) end
     end)
+end)
+
+LoopInGameThreadWithDelay(FRAME, function()
+    try("effects", visuals.step)
+    try("health", health.step)
 end)
 
 BDSM.command("ammo", testing.USAGE, function(name)
