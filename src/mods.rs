@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -183,15 +184,15 @@ pub struct Manifest {
     /// Who needs the mod. Required when left out.
     #[serde(default)]
     pub side: Side,
-    /// Settings the mod offers to players.
+    /// Settings the mod offers to players, in the order of the file.
     #[serde(default, deserialize_with = "options")]
-    pub options: BTreeMap<String, ModOption>,
+    pub options: IndexMap<String, ModOption>,
 }
 
 fn options<'de, D: Deserializer<'de>>(
     deserializer: D,
-) -> Result<BTreeMap<String, ModOption>, D::Error> {
-    let options = BTreeMap::<String, ModOption>::deserialize(deserializer)?;
+) -> Result<IndexMap<String, ModOption>, D::Error> {
+    let options = IndexMap::<String, ModOption>::deserialize(deserializer)?;
     options
         .keys()
         .try_for_each(|key| check_key(key))

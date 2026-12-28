@@ -186,6 +186,28 @@ same(row(page("MODS", folded), "Size").value, "1.1")
 row(page("MODS", folded), "HUD").unfold(function() end)
 same(pcall(row, page("MODS", folded), "Size"), false)
 
+-- Sections come after the settings without one, and start closed.
+size.section, radar.section = "Looks", "Looks"
+local function shown(state)
+    local list = {}
+    for _, item in ipairs(page("MODS", state)) do
+        if item.child and not item.dim then list[#list + 1] = item.section or item.label end
+    end
+    return table.concat(list, ",")
+end
+local sectioned = { unfolded = { hud = true } }
+same(shown(sectioned), "Colour,Looks")
+local function press_section()
+    for _, item in ipairs(page("MODS", sectioned)) do if item.section then return item.press(function() end) end end
+end
+press_section()
+same(shown(sectioned), "Colour,Looks,Size,Radar")
+same(row(page("MODS", sectioned), "Radar").nested, true)
+same(row(page("MODS", sectioned), "Colour").nested, nil)
+press_section()
+same(shown(sectioned), "Colour,Looks")
+size.section, radar.section = nil, nil
+
 row(page("HOSTING"), "UDP").less(function() end)
 same(session.host_port, 1024)
 row(page("HOSTING"), "UDP").more(function() end)

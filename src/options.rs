@@ -18,6 +18,9 @@ pub enum OptionError {
     /// The range of a number makes no sense.
     #[error("`min` must be lower than `max`, and `step` higher than 0")]
     Range,
+    /// The section has no title.
+    #[error("`section` must not be empty")]
+    Section,
     /// The default is not one of the allowed values.
     #[error("the default is not an allowed value")]
     Default,
@@ -61,6 +64,8 @@ pub enum OptionKind {
 pub struct ModOption {
     /// Name shown to players.
     pub name: String,
+    /// Title of the group in the menu that the option belongs to.
+    pub section: Option<String>,
     /// The allowed values.
     pub kind: OptionKind,
     /// The value until the player changes it.
@@ -72,10 +77,12 @@ pub struct ModOption {
 enum RawOption {
     Toggle {
         name: String,
+        section: Option<String>,
         default: bool,
     },
     Number {
         name: String,
+        section: Option<String>,
         default: f64,
         min: f64,
         max: f64,
@@ -83,11 +90,13 @@ enum RawOption {
     },
     Choice {
         name: String,
+        section: Option<String>,
         default: String,
         choices: Vec<String>,
     },
     Key {
         name: String,
+        section: Option<String>,
         default: String,
     },
 }
@@ -96,14 +105,20 @@ impl TryFrom<RawOption> for ModOption {
     type Error = OptionError;
 
     fn try_from(raw: RawOption) -> Result<Self, Self::Error> {
-        let option = match raw {
-            RawOption::Toggle { name, default } => Self {
+        let (name, section, kind, default) = match raw {
+            RawOption::Toggle {
                 name,
-                kind: OptionKind::Toggle,
-                default: OptionValue::Toggle(default),
-            },
+                section,
+                default,
+            } => (
+                name,
+                section,
+                OptionKind::Toggle,
+                OptionValue::Toggle(default),
+            ),
             RawOption::Number {
                 name,
+                section,
                 default,
                 min,
                 max,
@@ -115,26 +130,37 @@ impl TryFrom<RawOption> for ModOption {
                 if !sensible || ![min, max, step].iter().all(|number| number.is_finite()) {
                     return Err(OptionError::Range);
                 }
-                Self {
-                    name,
-                    kind: OptionKind::Number { min, max, step },
-                    default: OptionValue::Number(default),
-                }
+                let kind = OptionKind::Number { min, max, step };
+                (name, section, kind, OptionValue::Number(default))
             }
             RawOption::Choice {
                 name,
+                section,
                 default,
                 choices,
-            } => Self {
+            } => (
                 name,
-                kind: OptionKind::Choice(choices),
-                default: OptionValue::Text(default),
-            },
-            RawOption::Key { name, default } => Self {
+                section,
+                OptionKind::Choice(choices),
+                OptionValue::Text(default),
+            ),
+            RawOption::Key {
                 name,
-                kind: OptionKind::Key,
-                default: OptionValue::Text(default),
-            },
+                section,
+                default,
+            } => (name, section, OptionKind::Key, OptionValue::Text(default)),
+        };
+        if section
+            .as_ref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return Err(OptionError::Section);
+        }
+        let option = Self {
+            name,
+            section,
+            kind,
+            default,
         };
         if option.accepts(&option.default) {
             Ok(option)
@@ -222,6 +248,7 @@ mod tests {
             "name = \"A\"\ntype = \"toggle\"\ndefault = 1",
             "name = \"A\"\ntype = \"toggle\"\ndefault = true\nmin = 1",
             "name = \"A\"\ntype = \"key\"\ndefault = \"left mouse\"",
+            "name = \"A\"\ntype = \"toggle\"\ndefault = true\nsection = \" \"",
             "name = \"A\"\ntype = \"colour\"\ndefault = 1",
         ] {
             assert!(toml::from_str::<ModOption>(text).is_err(), "{text}");

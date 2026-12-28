@@ -14,6 +14,7 @@ publish = false
 bdsm-guard = { path = "guard" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+indexmap = { version = "2", features = ["serde"] }
 keyvalues-parser = "0.2"
 minhook = "0.9"
 semver = "1"
@@ -22,7 +23,7 @@ serde_json = "1"
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
-toml = "1"
+toml = { version = "1", features = ["preserve_order"] }
 toml_edit = "0.25"
 tracing = "0.1"
 tracing-subscriber = "0.3"
@@ -60,6 +61,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 bdsm-guard.workspace = true
 clap.workspace = true
+indexmap.workspace = true
 keyvalues-parser.workspace = true
 semver.workspace = true
 serde.workspace = true

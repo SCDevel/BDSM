@@ -1,10 +1,18 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.3.0"
+version = "0.4.0"
+
+# Off: the game's own endless magazines.
+[options.limit_ammo]
+name = "Limit ammo"
+section = "Ammo"
+type = "toggle"
+default = true
 
 # The loaded magazine counts too: 6 magazines of 17 are 102 rounds.
 [options.starting_magazines]
 name = "Magazines for the starting gun"
+section = "Ammo"
 type = "number"
 default = 6
 min = 1
@@ -13,6 +21,7 @@ step = 1
 
 [options.min_magazines]
 name = "Fewest magazines for other guns"
+section = "Ammo"
 type = "number"
 default = 4
 min = 1
@@ -21,6 +30,7 @@ step = 1
 
 [options.max_magazines]
 name = "Most magazines for other guns"
+section = "Ammo"
 type = "number"
 default = 33
 min = 1
@@ -30,7 +40,8 @@ step = 1
 # "game default" leaves the boxes to the game's own timer. The other choices
 # switch that timer off, except "every round + timer", which uses both.
 [options.box_refill]
-name = "Mystery boxes refill"
+name = "Refill"
+section = "Mystery boxes"
 type = "choice"
 default = "every round"
 choices = ["every round", "every round + timer", "every 2 rounds", "every 3 rounds", "every 5 rounds", "only once", "game default"]

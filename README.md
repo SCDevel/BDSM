@@ -79,6 +79,7 @@ version = "1.0.0"
 
 [options.speed]          # shown in the menu
 name = "Speed"
+section = "Movement"     # optional: groups options in the menu
 type = "number"          # or "toggle", "choice", "key"
 default = 1.0
 min = 0.5
@@ -93,7 +94,7 @@ end)
 print("speed: " .. options.speed .. "\n")
 ```
 
-[dev/example-mod](dev/example-mod) shows every kind of option. [dev/zombies](dev/zombies) is a real mod: limited ammo and a choice of when mystery boxes refill in zombies. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
+[dev/example-mod](dev/example-mod) shows every kind of option. The menu lists options in the order of the file: first those without a `section`, then one collapsible group per section. [dev/zombies](dev/zombies) is a real mod: limited ammo and a choice of when mystery boxes refill in zombies, both of which can be switched off. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
 
 ## Building
 

@@ -103,7 +103,14 @@ fn option_to_lua(option: &ModOption, value: &OptionValue) -> String {
         OptionValue::Number(number) => format!("{number:?}"),
         OptionValue::Text(text) => quote(text),
     };
-    format!("name = {}, {kind}, value = {value}", quote(&option.name))
+    let section = option
+        .section
+        .as_ref()
+        .map_or_else(String::new, |title| format!("section = {}, ", quote(title)));
+    format!(
+        "name = {}, {section}{kind}, value = {value}",
+        quote(&option.name)
+    )
 }
 
 /// Writes text as a Lua string. Everything unusual becomes a numeric escape, so
@@ -151,8 +158,9 @@ mod tests {
             default = 1
             min = 0
             max = 2
-            [options.style]
-            name = "Style"
+            [options.look]
+            name = "Look"
+            section = "Looks"
             type = "choice"
             default = "a"
             choices = ["a", "b"]
@@ -171,7 +179,7 @@ mod tests {
             }],
         };
         let config = toml::from_str(
-            "allowed_hosts = [\"example.com\"]\n[mods.gun.options]\nspeed = 1.5\nstyle = \"gone\"",
+            "allowed_hosts = [\"example.com\"]\n[mods.gun.options]\nspeed = 1.5\nlook = \"gone\"",
         )
         .unwrap();
         let lua = to_lua("27627648", &config, &mods, Some(Ipv4Addr::LOCALHOST));
@@ -182,10 +190,12 @@ mod tests {
             r#"allowed_hosts = { "example.com" }"#,
             "required = true",
             r#"{ key = "speed", name = "Speed", type = "number", min = 0.0, max = 2.0, step = 0.1, value = 1.5 }"#,
-            r#"choices = { "a", "b" }, value = "a" }"#,
+            r#"{ key = "look", name = "Look", section = "Looks", type = "choice", choices = { "a", "b" }, value = "a" }"#,
             r#"{ folder = "x", problem = "mod `x` has neither a Scripts nor a dlls folder" }"#,
         ] {
             assert!(lua.contains(part), "{part} is missing in:\n{lua}");
         }
+        // In the order of the file, not of the alphabet.
+        assert!(lua.find("\"speed\"") < lua.find("\"look\""));
     }
 }

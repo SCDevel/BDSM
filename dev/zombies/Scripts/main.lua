@@ -1,13 +1,16 @@
 -- Changes the zombies mode:
---   * guns have a limited number of magazines instead of endless ones;
+--   * guns have a limited number of magazines instead of endless ones, unless
+--     that is switched off;
 --   * mystery boxes can be used again in every round, or as chosen;
---   * checking the magazine (hold R) also shows all rounds that are left.
+--   * with limited ammo, checking the magazine (hold R) also shows all rounds
+--     that are left.
 -- The host decides about magazines and boxes. Other modes are not changed.
 
 local rounds, boxes = require("rounds"), require("boxes")
-local apply_style -- set below
+local apply_style, apply_limit -- set below
 local options = require("BDSM").options("zombies", function(key)
     if key == "box_refill" then apply_style() end
+    if key == "limit_ammo" then apply_limit() end
 end)
 
 local INTERVAL = 500
@@ -37,7 +40,7 @@ local function try(what, run, ...)
     return ok
 end
 
-local function valid(object) return object ~= nil and object:IsValid() end
+local function valid(object) return object and object:IsValid() or false end
 local function in_level(object) return object:GetFullName():find("PersistentLevel", 1, true) ~= nil end
 
 -- The state of the running zombies match, or nil in the lobby and other modes.
@@ -64,12 +67,38 @@ local function endless_tags()
     return holder.InheritableOwnedTagsContainer.CombinedTags
 end
 
+local in_hand = {} -- magazines of the gun each player holds, by ability component
+local taken_from = {} -- the gun whose tag was removed, likewise
+
 local function make_finite(pawn)
+    if not options.limit_ammo then return end
     local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
     local abilities = library:GetAbilitySystemComponent(pawn)
     if not valid(abilities) then return end
     if abilities:GetGameplayTagCount({ TagName = FName(ENDLESS) }) > 0 then
         library:RemoveLooseGameplayTags(pawn, endless_tags(), false)
+        local name = abilities:GetFullName()
+        taken_from[name] = valid(in_hand[name]) and in_hand[name]:GetFullName() or nil
+    end
+end
+
+-- Gives the tag back if the player still holds the gun it came from. Any other
+-- gun brings its own.
+local function make_endless(pawn)
+    local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+    local abilities = library:GetAbilitySystemComponent(pawn)
+    if not valid(abilities) then return end
+    local name = abilities:GetFullName()
+    if taken_from[name] and valid(in_hand[name]) and in_hand[name]:GetFullName() == taken_from[name] then
+        library:AddLooseGameplayTags(pawn, endless_tags(), false)
+    end
+    taken_from[name] = nil
+end
+
+local function each_player(run)
+    for index = 1, #game.PlayerArray do
+        local pawn = game.PlayerArray[index].PawnPrivate
+        if valid(pawn) then run(pawn) end
     end
 end
 
@@ -133,7 +162,7 @@ RegisterHook(MAGAZINES .. ":RemoveMag", function(self, index)
     end)
 end, function(self)
     try("supplying a gun", function()
-        if not match() then return end
+        if not match() or not options.limit_ammo then return end
         local gun, loaded = self:get():GetOwner(), taken
         if not valid(gun) or not gun:HasAuthority() then return end
         local name = gun:GetFullName()
@@ -149,8 +178,7 @@ end)
 -- loads it. Rounds that get lost on the way are put into the gun, and the rest
 -- is packed into full magazines again, so that a reload fills the gun as long
 -- as there are enough rounds.
-local in_hand = {}   -- magazines of the gun each player holds, by ability component
-local reloading = {} -- rounds a player had when the reload began, likewise
+local reloading = {} -- rounds a player had when the reload began, by ability component
 
 RegisterHook(MAGAZINES .. ":TryInitialize", function(self, abilities)
     try("equipping a gun", function()
@@ -166,7 +194,30 @@ local function ammo_of(abilities)
     error("the player has no ammo attributes")
 end
 
+-- After the switch in the menu. Guns that were picked up while ammo was endless
+-- get their magazines when limiting starts: the held one now, others when they
+-- are taken in hand.
+function apply_limit()
+    try("limiting ammo", function()
+        if not match() then return end
+        say("ammo is %s", options.limit_ammo and "limited" or "endless")
+        reloading = {}
+        each_player(options.limit_ammo and make_finite or make_endless)
+        if not options.limit_ammo then return end
+        each_player(function(pawn)
+            local library = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary")
+            local abilities = library:GetAbilitySystemComponent(pawn)
+            local manager = valid(abilities) and in_hand[abilities:GetFullName()]
+            local gun = valid(manager) and manager:GetOwner()
+            if not valid(gun) or not gun:HasAuthority() or supplied[gun:GetFullName()] then return end
+            supplied[gun:GetFullName()] = true
+            supply(gun, math.floor(ammo_of(abilities).CurrentAmmo.CurrentValue))
+        end)
+    end)
+end
+
 local function reload_state(ability)
+    if not options.limit_ammo then return end
     local abilities = ability:GetAbilitySystemComponentFromActorInfo()
     if not valid(abilities) then return end
     local name = abilities:GetFullName()
@@ -295,7 +346,7 @@ local waiting = {
         if match() then reload_ended(self:get(), cancelled:get()) end
     end,
     [GUN .. ":SetMagCheckHudVisibility"] = function(self, visible, loaded, size)
-        if visible:get() and match() then show_total(self:get(), loaded:get(), size:get()) end
+        if visible:get() and options.limit_ammo and match() then show_total(self:get(), loaded:get(), size:get()) end
     end,
 }
 local function hook_loaded()
@@ -311,16 +362,11 @@ local wave
 LoopInGameThreadWithDelay(INTERVAL, function()
     if not match() then
         wave, supplied, armed = nil, {}, {}
-        in_hand, reloading, times = {}, {}, {}
+        in_hand, taken_from, reloading, times = {}, {}, {}, {}
         return
     end
     try("hooks", hook_loaded)
-    try("players", function()
-        for index = 1, #game.PlayerArray do
-            local pawn = game.PlayerArray[index].PawnPrivate
-            if valid(pawn) then make_finite(pawn) end
-        end
-    end)
+    if options.limit_ammo then try("players", each_player, make_finite) end
     try("rounds", function()
         if not game:HasAuthority() or not valid(game.WaveManagerComponent) then return end
         local now = game.WaveManagerComponent.CurrentWave

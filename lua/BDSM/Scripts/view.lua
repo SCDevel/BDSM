@@ -11,6 +11,7 @@ local view = {}
 local BACKGROUND = { R = 0.022, G = 0.022, B = 0.022, A = 1.0 }
 local ROW = { R = 0.065, G = 0.065, B = 0.068, A = 1.0 }
 local TITLE_ROW = { R = 0.115, G = 0.115, B = 0.12, A = 1.0 }
+local SECTION_ROW = { R = 0.09, G = 0.09, B = 0.095, A = 1.0 }
 local BUTTON = { R = 0.14, G = 0.14, B = 0.15, A = 1.0 }
 local ACCENT = { R = 0.55, G = 0.02, B = 0.02, A = 1.0 }
 local GREEN = { R = 0.03, G = 0.36, B = 0.06, A = 1.0 }
@@ -19,9 +20,9 @@ local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
 local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
 
 local FILL = { SizeRule = 1, Value = 1.0 }
-local CENTER = 2
+local FILL_SLOT, CENTER = 0, 2
 local TEXT_SIZE, TITLE_SIZE, CHILD_SIZE = 22, 26, 20
-local INDENT = 56
+local INDENT, NESTED_INDENT = 56, 84
 
 -- Buttons can only call engine functions, so each one calls this harmless
 -- function on itself, and the hook below finds out which button it was.
@@ -52,8 +53,8 @@ end
 -- Keeps a mod and its settings together, and mods apart.
 local function row_margin(row, first)
     return {
-        Left = row.child and INDENT or 0,
-        Top = first and 4 or row.title and 30 or row.child and 2 or 4,
+        Left = row.nested and NESTED_INDENT or row.child and INDENT or 0,
+        Top = first and 4 or row.title and 30 or row.section and 8 or row.child and 2 or 4,
         Right = 0,
         Bottom = row.child and 2 or 4,
     }
@@ -71,9 +72,11 @@ function View:text(content, size, color)
     return text
 end
 
-function View:button(content, color, run, size)
+-- A button around a text or, with `fill`, around a widget as wide as the button.
+function View:button(content, color, run, size, fill)
     local button = create("Button", self.tree)
-    button:AddChild(self:text(content, size))
+    local slot = button:AddChild(type(content) == "string" and self:text(content, size) or content)
+    if fill then slot:SetHorizontalAlignment(FILL_SLOT) end
     button:SetBackgroundColor(color)
     button.OnClicked:Add(button, FName(CLICKED))
     handlers[button:GetAddress()] = run
@@ -90,28 +93,51 @@ function View:bar(width, height, color)
     return bar
 end
 
--- A box to press. The tick is drawn from two bars, because it isn't known
--- whether the game's font has one.
+-- Puts a bar into an overlay. Ticks and arrows are drawn from bars, because it
+-- isn't known whether the game's font has them.
+local function draw(overlay, bar, x, y, angle)
+    local slot = overlay:AddChildToOverlay(bar)
+    slot:SetHorizontalAlignment(CENTER)
+    slot:SetVerticalAlignment(CENTER)
+    bar:SetRenderTranslation({ X = x, Y = y })
+    bar:SetRenderTransformAngle(angle)
+end
+
+-- A box to press, with or without a tick.
 function View:check_box(ticked, active, run)
-    local button = create("Button", self.tree)
     local box = create("Overlay", self.tree)
-    local function add(bar, x, y, angle)
-        local slot = box:AddChildToOverlay(bar)
-        slot:SetHorizontalAlignment(CENTER)
-        slot:SetVerticalAlignment(CENTER)
-        bar:SetRenderTranslation({ X = x, Y = y })
-        bar:SetRenderTransformAngle(angle)
-    end
-    add(self:bar(30.0, 30.0, active and GREEN or GREY), 0.0, 0.0, 0.0)
+    draw(box, self:bar(30.0, 30.0, active and GREEN or GREY), 0.0, 0.0, 0.0)
     if ticked then
-        add(self:bar(12.0, 4.0, WHITE), -6.0, 4.0, 45.0)
-        add(self:bar(22.0, 4.0, WHITE), 3.0, 0.0, -49.4)
+        draw(box, self:bar(12.0, 4.0, WHITE), -6.0, 4.0, 45.0)
+        draw(box, self:bar(22.0, 4.0, WHITE), 3.0, 0.0, -49.4)
     end
-    button:AddChild(box)
-    button:SetBackgroundColor(DIM)
-    button.OnClicked:Add(button, FName(CLICKED))
-    handlers[button:GetAddress()] = run
-    return button
+    return self:button(box, DIM, run)
+end
+
+-- An arrow that points down when open, and to the right when closed.
+function View:arrow(open)
+    local box = create("SizeBox", self.tree)
+    box:SetWidthOverride(22.0)
+    box:SetHeightOverride(22.0)
+    local arrow = create("Overlay", self.tree)
+    box:SetContent(arrow)
+    local x, y = open and 3.5 or 0.0, open and 0.0 or 3.5
+    draw(arrow, self:bar(12.0, 3.0, WHITE), -x, -y, 45.0)
+    draw(arrow, self:bar(12.0, 3.0, WHITE), x, y, -45.0)
+    return box
+end
+
+-- An arrow and a text next to each other. The text takes the free space.
+function View:arrow_label(content, size, open)
+    local line = create("HorizontalBox", self.tree)
+    local slot = line:AddChildToHorizontalBox(self:arrow(open))
+    slot:SetVerticalAlignment(CENTER)
+    slot:SetPadding(margin(8, 4))
+    slot = line:AddChildToHorizontalBox(self:text(content, size))
+    slot:SetVerticalAlignment(CENTER)
+    slot:SetPadding({ Left = 0, Top = 0, Right = 8, Bottom = 0 })
+    slot:SetSize(FILL)
+    return line
 end
 
 -- Runs a row's action when its button is pressed.
@@ -161,6 +187,12 @@ function View:row(row, first)
         text:SetAutoWrapText(true)
         return text
     end
+    if row.section then
+        local button = self:button(
+            self:arrow_label(row.section, TEXT_SIZE, row.open), SECTION_ROW, self:action(row.press), nil, true)
+        self.row_buttons[#self.row_buttons + 1] = button:GetAddress()
+        return button
+    end
     local size = row.title and TITLE_SIZE or row.child and CHILD_SIZE or TEXT_SIZE
     local border = create("Border", self.tree)
     border:SetBrushColor(row.title and TITLE_ROW or ROW)
@@ -182,7 +214,10 @@ function View:row(row, first)
         return add_pressable(self:button("  " .. content .. "  ", BUTTON, self:action(run), size))
     end
     add(self:text(row.label, size)):SetSize(FILL)
-    if row.fold then add_button(row.fold, row.unfold) end
+    if row.unfold then
+        add_pressable(self:button(
+            self:arrow_label("SETTINGS", CHILD_SIZE, row.open), BUTTON, self:action(row.unfold), nil, true))
+    end
     if row.input then add(self:input(row)) end
     if row.less then add_button("-", row.less) end
     if row.value and (row.button or row.ticked ~= nil or not row.press) then add(self:text(row.value, size)) end

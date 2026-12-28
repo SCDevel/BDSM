@@ -4,6 +4,8 @@
 --   label     in a box, with `value` and buttons on the right
 --   heading   above a group of rows
 --   text      a paragraph; `dim` for side notes
+--   section   title of a group of settings that `press` shows or hides;
+--             `open` while they are shown
 -- and optionally:
 --   press     what the button does; it shows `button`, or else the value
 --   ticked    true or false makes the button a box with or without a tick
@@ -11,9 +13,10 @@
 --   less, more   the buttons around the value
 --   input     name of the text field on the right; its text is in `state`
 --   cancel    true if the button stops waiting for a key
---   fold      text of a button that shows or hides more rows, by calling `unfold`
+--   unfold    shows or hides the settings below; `open` while they are shown
 --   title     true for the first row of a mod
 --   child     true for rows that belong to the mod above
+--   nested    true for rows that belong to the section above
 -- Actions get `done(message)`, which shows the message and redraws.
 
 local address = require("address")
@@ -205,6 +208,40 @@ local function friends_page(_, state)
     return rows
 end
 
+-- Adds a mod's settings: first those without a section, then the sections in
+-- the order in which the mod names them. Sections start closed.
+local function add_options(rows, mod, state)
+    local titles, sections = {}, {}
+    for _, option in ipairs(mod.options) do
+        local title = option.section
+        if not title then
+            rows[#rows + 1] = option_row(mod, option, state)
+        elseif sections[title] then
+            table.insert(sections[title], option)
+        else
+            titles[#titles + 1], sections[title] = title, { option }
+        end
+    end
+    for _, title in ipairs(titles) do
+        local id = mod.id .. "/" .. title
+        local open = state.unfolded[id] == true
+        rows[#rows + 1] = {
+            section = title,
+            open = open,
+            press = function(done)
+                state.unfolded[id] = not open
+                done("")
+            end,
+            child = true,
+        }
+        for _, option in ipairs(open and sections[title] or {}) do
+            local row = option_row(mod, option, state)
+            row.nested = true
+            rows[#rows + 1] = row
+        end
+    end
+end
+
 local function mods_page(session, state)
     local rows = {}
     if #session.mods == 0 and #session.broken == 0 then
@@ -212,14 +249,14 @@ local function mods_page(session, state)
     end
     state.unfolded = state.unfolded or {}
     for _, mod in ipairs(session.mods) do
-        local unfolded = state.unfolded[mod.id]
+        local open = state.unfolded[mod.id] == true
         rows[#rows + 1] = {
             title = true,
-            fold = #mod.options > 0 and (unfolded and "HIDE SETTINGS" or "SETTINGS") or nil,
-            unfold = function(done)
-                state.unfolded[mod.id] = not unfolded
+            open = open,
+            unfold = #mod.options > 0 and function(done)
+                state.unfolded[mod.id] = not open
                 done("")
-            end,
+            end or nil,
             label = mod.name .. "  " .. mod.version,
             value = mod.status == "new" and "NEW" or nil,
             ticked = mod.status == "on",
@@ -228,9 +265,7 @@ local function mods_page(session, state)
                 mods.enable(mod, mod.status ~= "on", function(_, message) done(message) end)
             end,
         }
-        if unfolded then
-            for _, option in ipairs(mod.options) do rows[#rows + 1] = option_row(mod, option, state) end
-        end
+        if open then add_options(rows, mod, state) end
     end
     if #session.mods > 0 then
         rows[#rows + 1] = { text = "Green mods are running now. Ticked mods run from the next start.", dim = true }

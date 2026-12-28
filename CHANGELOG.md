@@ -4,7 +4,8 @@
 
 - The ABOUT page can open the Bodycam and BDSM folders.
 - The ABOUT page can collect the logs in one file, `logs.zip`, for a problem report. User names, Steam IDs and IP addresses are blanked out.
-- New mod in the source code, `dev/zombies`: guns in zombies have a limited number of magazines (your choice in the mod's options), mystery boxes refill every round, every few rounds, only once or as the game does it, and holding R also shows all rounds that are left. It is not part of the download; copy the folder into `mods/`. Everyone in the game needs it.
+- Mods can group their settings into sections (`section` in `mod.toml`), which open and close in the menu. Settings are now listed in the order the mod gives them, not by alphabet. Older BDSM versions refuse mods that use sections.
+- New mod in the source code, `dev/zombies`: guns in zombies have a limited number of magazines (your choice in the mod's options), mystery boxes refill every round, every few rounds, only once or as the game does it, and holding R also shows all rounds that are left. Limited ammo can be switched off. It is not part of the download; copy the folder into `mods/`. Everyone in the game needs it.
 
 ## 9.4.0-beta.2
 
