@@ -24,6 +24,7 @@ local keys = require("keys")
 local launcher = require("launcher")
 local maps = require("maps")
 local mods = require("mods")
+local mismatch = require("mismatch")
 
 local pages = {}
 
@@ -181,11 +182,13 @@ local function play_page(session, state, place)
     if not state.in_lobby then
         rows[#rows + 1] = { label = "Back to the main lobby", button = "LEAVE", press = pages.actions.leave }
     end
+    rows[#rows + 1] = { label = "Close Bodycam and start it again", button = "RESTART", press = pages.actions.restart }
     rows[#rows + 1] = { label = "Close Bodycam", button = "QUIT", press = pages.actions.quit }
     return rows
 end
 
-local function friends_page(_, state)
+local function friends_page(session, state)
+    if state.different then return mismatch.rows(session, state, pages.actions.restart) end
     local asked, available = pcall(pages.actions.steam_available)
     if not asked or not available then
         return { { text = "Steam is not signed in. Restart Steam and the game to join and invite players." } }
@@ -280,7 +283,7 @@ local function mods_page(session, state)
                 done("")
             end or nil,
             label = mod.name .. "  " .. mod.version,
-            value = mod.status == "new" and "NEW" or nil,
+            value = mod.installed and "RESTART" or mod.status == "new" and "NEW" or nil,
             ticked = mod.status == "on",
             active = mod.running,
             press = function(done)
@@ -288,9 +291,23 @@ local function mods_page(session, state)
             end,
         }
         if open then add_options(rows, mod, state) end
+        local copy = mod.installed or mod
+        if mod.original and mod.original ~= copy.hash then
+            rows[#rows + 1] = { label = "Not the copy that comes with BDSM", button = "RESTORE", child = true,
+                press = function(done) mismatch.restore_original(session, mod, done) end }
+        end
     end
     if #session.mods > 0 then
         rows[#rows + 1] = { text = "Green mods are running now. Ticked mods run from the next start.", dim = true }
+        rows[#rows + 1] = { label = "Close Bodycam and start it again", button = "RESTART", press = pages.actions.restart }
+    end
+    if #session.backups > 0 then
+        rows[#rows + 1] = { heading = "Your older copies" }
+        rows[#rows + 1] = { text = "RESTORE swaps one with the copy you have now. Nothing is deleted.", dim = true }
+    end
+    for index, backup in ipairs(session.backups) do
+        rows[#rows + 1] = { label = backup.name .. "  " .. backup.version, value = "COPY " .. backup.number,
+            button = "RESTORE", press = function(done) mismatch.restore_backup(session, index, done) end }
     end
     if #session.broken > 0 then rows[#rows + 1] = { heading = "Can't be used" } end
     for _, broken in ipairs(session.broken) do
@@ -343,6 +360,15 @@ local function hosting_page(session, state)
     rows[#rows + 1] = {
         text = "The check asks public STUN servers (sipgate, Nextcloud, FreeSWITCH). They see your public IP address.",
         dim = true,
+    }
+    rows[#rows + 1] = { heading = "Mods" }
+    rows[#rows + 1] = { label = "Friends who join can download the mods they need", ticked = session.share_mods,
+        active = session.share_mods, press = function(done)
+            save(session, "share_mods", not session.share_mods,
+                { action = "set-share-mods", enabled = not session.share_mods }, done)
+        end }
+    rows[#rows + 1] = {
+        text = "Only Steam friends, only while you host through Steam, and only mods that the game needs.", dim = true,
     }
     return rows
 end

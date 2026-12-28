@@ -27,7 +27,7 @@ chmod +x run-proton.sh
 
 **Windows**: download `BDSM.exe` and start it. It isn't signed, so Windows may warn about it.
 
-BDSM keeps everything next to itself: settings in `bdsm.toml`, your mods in `mods/`, and the rest, with separate saves, in `data/`. To uninstall it, delete the folder.
+BDSM keeps everything next to itself: settings in `bdsm.toml`, your mods in `mods/`, replaced copies of mods in `mods-backup/`, and the rest, with separate saves, in `data/`. To uninstall it, delete the folder.
 
 BDSM can update itself, but this is off at first. To turn it on, choose stable or beta in the menu, under ABOUT. It then looks for a new version at every start, and every minute while you are in the main lobby, only on the [releases page](https://github.com/SCDevel/BDSM/releases), and installs one only at the start, after you agree.
 
@@ -43,6 +43,7 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 | `bdsm join <ip>[:port]` | join a game or party by address |
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
+| `bdsm restart` | close Bodycam and start it again |
 | `bdsm settings` | open the menu |
 | `bdsm ammo <type>` | zombies mod, host only, in every mode: change the ammo of the gun in your hand to `hollow`, `piercing`, `incendiary`, `tracer`, `cryogenic` or `none` |
 | `bdsm help` | list the commands |
@@ -66,7 +67,11 @@ Not working yet: `.pak` mods.
 
 ## Mods
 
-BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, dead zombies can have ammo, and you choose when mystery boxes refill. If you like, it shows the health of zombies and your own. It is off until you turn it on. For trying things out, its settings have a "Testing" section: infinite health, and special ammo in every gun. The host's settings count, except those under "Health indicators", and everyone in the game needs the mod. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
+BDSM comes with one mod, **Zombies: Extended Edition**: guns have a limited number of magazines, holding R also shows all rounds that are left, dead zombies can have ammo, and you choose when mystery boxes refill. If you like, it shows the health of zombies and your own. It is off until you turn it on. For trying things out, its settings have a "Testing" section: infinite health, and special ammo in every gun. The host's settings count, except those under "Health indicators", and everyone in a zombies match needs the mod. Other modes can be joined without it, but then special ammo from `bdsm ammo` has no visible effects for those players. BDSM keeps it up to date unless you change its files, and doesn't bring it back if you delete it.
+
+If your mods don't match when you join a Steam friend, the menu shows what differs and what you can do: turn mods on or off, go back to the copy that comes with BDSM, or download the host's copy. Your own copy goes to `mods-backup/` or is deleted, as you choose, and you can bring it back under MODS. Then restart the game from the menu and join again.
+
+**Only download mods from friends you fully trust.** A mod is a program: it can read, change and delete your files and start other programs. BDSM asks before every download and checks that you get the same files the host uses, but not what they do. Mods with DLLs or other Windows programs get an extra warning, because they can also get around the network block. Mods are only sent between Steam friends, and only while the host's game is open to others. Hosts can turn this off under HOSTING.
 
 Put another mod's folder into `mods/`. New mods stay off until you turn them on in the menu; they load from the next start on. Only use mods you trust: they are programs that run on your computer.
 
@@ -81,6 +86,9 @@ mods/my-mod/Scripts/main.lua
 id = "my-mod"
 name = "My mod"
 version = "1.0.0"
+side = "required"        # everyone in the game needs it; "client" if only its own player does
+modes = ["tdm", "zb"]    # optional: everyone needs it only in these modes
+files = ["assets"]       # optional: more files and folders that belong to the mod
 
 [options.speed]          # shown in the menu
 name = "Speed"
@@ -98,6 +106,10 @@ local options = require("BDSM").options("my-mod", function(key, value)
 end)
 print("speed: " .. options.speed .. "\n")
 ```
+
+With `modes`, players can join a game of another mode even if they don't have the mod, have another version, or have it turned off. The names are those of `bdsm maps`: `tdm`, `dm`, `gg`, `hp`, `vs`, `bb`, `wm` and `zb`. BDSM still starts the mod in every mode, so it must check the mode itself if it should do nothing elsewhere. To join a party in the lobby, everyone needs the same mods, because any mode can follow.
+
+BDSM compares and sends `mod.toml`, `Scripts/`, `dlls/` and whatever you list in `files`. Anything else in the folder, such as logs, stays on your computer. BDSM sets no size limit for downloads: it sends them in parts of 256 KB. A downloaded mod can have at most 100,000 files.
 
 [dev/example-mod](dev/example-mod) shows every kind of option. The menu lists options in the order of the file: first those without a `section`, then one collapsible group per section. [mods/zombies](mods/zombies) is the mod that comes with BDSM. The network block also covers mods: they reach Steam and the hosts that you list in `bdsm.toml`.
 

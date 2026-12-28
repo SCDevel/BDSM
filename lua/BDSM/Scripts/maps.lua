@@ -2,7 +2,7 @@
 
 local maps = {}
 
--- In the order of the menu.
+-- In the order of the menu. src/mods.rs has the same list.
 maps.MODES = { "tdm", "dm", "gg", "hp", "vs", "bb", "wm", "zb" }
 
 local MODES = {
@@ -14,6 +14,12 @@ local MODES = {
     bb = { folder = "BodyBomb", prefix = "BB" },
     wm = { folder = "Wingman", prefix = "WM" },
     zb = { folder = "Zombie", prefix = "ZB" },
+}
+
+-- The host's game knows its mode by one of these, on any map.
+local CLASSES = {
+    gm_teamdeathmatch_c = "tdm", gm_deathmatch_c = "dm", gm_gungame_c = "gg", gm_hardpoint_c = "hp",
+    gm_versus_c = "vs", gm_bodybomb_c = "bb", gm_wingman_c = "wm", gm_zombie_c = "zb",
 }
 
 local TRENCHES = "Main_Trenches_Level_Design"
@@ -50,6 +56,11 @@ function maps.find(mode_name, map_name)
     end
     return nil, "unknown map '" .. map_name .. "'"
 end
+
+function maps.is_mode(name) return MODES[name] ~= nil end
+
+-- Returns the mode that a class of the game stands for, or nil.
+function maps.mode_of_class(name) return CLASSES[name:lower()] end
 
 -- Returns the name of a mode, such as "Team Deathmatch".
 function maps.mode_name(mode)

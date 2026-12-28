@@ -38,11 +38,15 @@ local function object(members)
 end
 local none = object({ gone = true })
 local map, driver, game, world = "/LobbyHost.", none, nil, 1
+local mode_class = "GM_TeamDeathMatch_C"
 local controller = object({ GetFullName = function() return "PlayerController " .. map end })
 package.loaded.UEHelpers = {
     GetPlayerController = function() return controller end,
     GetWorld = function() 
-        return object({ NetDriver = driver, GameState = game, GetAddress = function() return world end })
+        return object({ NetDriver = driver, GameState = game, GetAddress = function() return world end,
+            AuthorityGameMode = object({ GetClass = function()
+                return { GetFName = function() return mode_class end }
+            end }) })
     end,
 }
 local function player(name, bot)
@@ -99,7 +103,8 @@ local function to_lobby()
 end
 
 local session = { menu_key = "F7", updates = "off", protocol = 1, running_port = 7777, build = "1", mods = {
-    { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true } } }
+    { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true, modes = {} },
+    { id = "z", version = "1.0", hash = "fedcba9876", running = true, required = true, modes = { "zb" } } } }
 menu.start(session, function() end)
 to_lobby()
 second()
@@ -163,7 +168,7 @@ menu.hosting("/Game/TDM_Airsoft", true)
 game = object({ PlayerArray = { player("Me"), player("Bot 1", true) } })
 arrive("/TDM_Airsoft.", object({ ServerConnection = none }))
 shows("Others can join this game now.")
-same(sent[#sent]:match("^1;7777;1;1x%x+;TDM_Airsoft/a=1.0=abcdef01$") ~= nil, true)
+same(sent[#sent]:match("^1;7777;1;1x%x+;tdm;TDM_Airsoft/a=1.0=abcdef01$") ~= nil, true)
 wait_until_gone()
 game.PlayerArray[3] = player("Ann")
 shows("Ann joined the game.")
@@ -173,8 +178,26 @@ menu.travelling()
 menu.hosting("/Game/TDM_Airsoft", true)
 arrive("/TDM_Airsoft.", none)
 shows("Nobody can join this game.")
-
 wait_until_gone()
+
+-- Hosts from inside a match: that only works after a stay in the lobby.
+local hosted = 0
+local function host_next() hosted = hosted + 1 end
+arrive("/TDM_Airsoft.", object({ ServerConnection = none }))
+same(menu.can_host(), false)
+menu.go_to_lobby(host_next)
+same(visited[#visited], "lobby")
+arrive("/LobbyHost.", none) -- a detour
+same(hosted, 0)
+arrive("/Lobby/Lobby.", none)
+same(hosted, 1)
+same(menu.can_host(), true)
+to_lobby()
+same(hosted, 1)
+menu.go_to_lobby(host_next)
+menu.travelling() -- the player chose something else
+to_lobby()
+same(hosted, 1)
 
 -- Opens the lobby as a party, takes everyone to a match, and on to the next map.
 local LOBBY = "/Game/Map/Lobby/Lobby.Lobby:PersistentLevel.Controller"
@@ -185,16 +208,23 @@ same(menu.in_party(), false)
 arrive(LOBBY, host)
 shows("The party is open.")
 same(menu.in_party(), true)
-same(sent[#sent]:find(";Lobby/", 1, true) ~= nil, true)
+same(menu.can_host(), false)
+-- Any mode can follow, so all mods count.
+same(sent[#sent]:find(";any;Lobby/a=1.0=abcdef01,z=1.0=fedcba98", 1, true) ~= nil, true)
 wait_until_gone()
 menu.starting()
+mode_class = "GM_Zombie_C"
 arrive("/Game/GM_Maps/Zombie/ZB_Asylum.ZB_Asylum:PersistentLevel.Controller", host)
 same(menu.in_party(), false)
-same(sent[#sent]:find(";ZB_Asylum/", 1, true) ~= nil, true)
+same(sent[#sent]:find(";zb;ZB_Asylum/", 1, true) ~= nil, true)
 second()
 same(shown, nil)
-arrive("/Game/GM_Maps/Zombie/ZB_Village.ZB_Village:PersistentLevel.Controller", host)
-same(sent[#sent]:find(";ZB_Village/", 1, true) ~= nil, true)
+-- After a map vote, the map has a name without the mode.
+arrive("/Game/Asylum/Maps/Asylum.Asylum:PersistentLevel.Controller", host)
+same(sent[#sent]:find(";zb;Asylum/a=1.0=abcdef01,z=", 1, true) ~= nil, true)
+mode_class = "GM_New_C"
+arrive("/Game/Asylum/Maps/New.New:PersistentLevel.Controller", host)
+same(sent[#sent]:find(";any;New/a=1.0=abcdef01,z=", 1, true) ~= nil, true)
 arrive(LOBBY, none) -- the game's own way back
 same(sent[#sent], "/")
 same(menu.in_party(), false)

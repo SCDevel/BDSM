@@ -217,6 +217,7 @@ for _, item in ipairs(pages.list) do
     end
 end
 hud.name, hud.version, hud.status, size.name, colour.name = "HUD", "1", "new", "Size", "Colour"
+session.backups = { { id = "hud", number = 2, name = "HUD", version = "0.9", hash = "x" } }
 session.mods, session.broken = { hud }, { { folder = "x", problem = "bad" } }
 local function box(rows, label)
     local item = row(rows, label)
@@ -477,20 +478,22 @@ same(play_row("main lobby").button, "LEAVE")
 
 -- What a host tells others, and who can join.
 local presence = require("presence")
+local maps = require("maps")
 local function player(change)
     local result = { protocol = 1, build = "276", running_port = 7778, mods = {
-        { id = "b", name = "Bees", version = "1.0", hash = "b2222222222", required = true, running = true, status = "on" },
-        { id = "a", name = "Ants", version = "2.1", hash = "a1111111111", required = true, running = true, status = "on" },
-        { id = "c", name = "Cats", version = "1.0", hash = "c3", required = false, running = true, status = "on" },
+        { id = "b", name = "Bees", version = "1.0", hash = "b2222222222", required = true, running = true, status = "on", modes = {} },
+        { id = "a", name = "Ants", version = "2.1", hash = "a1111111111", required = true, running = true, status = "on", modes = {} },
+        { id = "c", name = "Cats", version = "1.0", hash = "c3", required = false, running = true, status = "on", modes = {} },
     } }
     if change then change(result) end
     return result
 end
-local published = presence.encode(player(), "/Game/GM_Maps/TeamDeathmatch/TDM_Airsoft")
+local published = presence.encode(player(), "/Game/GM_Maps/TeamDeathmatch/TDM_Airsoft", "tdm")
 same(#published < 256, true)
 local described = presence.decode(published)
 same(described.port, 7778)
 same(described.map, "TDM_Airsoft")
+same(described.mode, "tdm")
 same(presence.problem(player(), described), nil)
 local function problem_with(change) return presence.problem(player(change), described) or "" end
 same(problem_with(function(p) p.mods[1], p.mods[2] = p.mods[2], p.mods[1] end), "")
@@ -502,7 +505,8 @@ same(problem_with(function(p) p.build = "277" end):find("Bodycam", 1, true) ~= n
 same(problem_with(function(p) p.protocol = 2 end):find("BDSM", 1, true) ~= nil, true)
 same(presence.decode(""), nil)
 same(presence.decode("hello"), nil)
-for _, bad in ipairs({ "1;x", "1;0;276;0;Map", "1;65536;276;0;Map", "1;7777;276;0;Map?listen", "2;later;format" }) do
+for _, bad in ipairs({ "1;x", "1;0;276;0;tdm;Map", "1;65536;276;0;tdm;Map", "1;7777;276;0;tdm;Map?listen",
+    "1;7777;276;0;Map", "2;later;format" }) do
     same(type(presence.problem(player(), presence.decode(bad))), "string")
 end
 
@@ -525,7 +529,7 @@ says(function(p) p.mods[2].running = false end, "Ants: it is on, but only runs a
 says(function(p) p.mods[2].version, p.mods[2].hash = "2.0", "ff" end, "Ants: the host has version 2.1, you have 2.0.")
 says(function(p) p.mods[2].hash = "ff" end, "Ants: your files are not the same")
 says(function(p) table.remove(p.mods, 2) end, "a: you don't have this mod. The host uses version 2.1.")
-local extra = { id = "d", name = "Dogs", version = "1", hash = "d4", required = true, running = true, status = "on" }
+local extra = { id = "d", name = "Dogs", version = "1", hash = "d4", required = true, running = true, status = "on", modes = {} }
 says(function(p) p.mods[4] = extra end, "Dogs: the host doesn't use it. Turn it off under MODS.")
 same(advice(function(p) p.mods[4] = extra end):find("Bees", 1, true), nil)
 -- An older BDSM sends no list, but a host without mods can still be told.
@@ -533,8 +537,35 @@ same(problem_with(function(p) p.mods[2].running = false end):find("Ants", 1, tru
 local without = presence.decode(presence.encode(player(function(p) p.mods = {} end), "/Game/Map"))
 same(presence.problem(player(), without):find("Ants: the host doesn't use it", 1, true) ~= nil, true)
 same(presence.encode_mods(player(function(p)
-    for index = 1, 30 do p.mods[index] = { id = "mod" .. index, version = "1.0", hash = "12345678", required = true, running = true } end
+    for index = 1, 30 do p.mods[index] = { id = "mod" .. index, version = "1.0", hash = "12345678", required = true, running = true, modes = {} } end
 end)), "")
+
+-- A mod for some modes doesn't matter in others, whoever has it.
+local function with_zombies(change)
+    return player(function(p)
+        p.mods[4] = { id = "z", name = "Zombies", version = "1.0", hash = "f123456789", required = true, running = true,
+            status = "on", modes = { "zb" } }
+        if change then change(p.mods[4]) end
+    end)
+end
+local function join(host, guest, mode)
+    local game = presence.decode(presence.encode(host, "/Game/Asylum", mode))
+    return presence.problem(guest, game, presence.decode_mods(presence.encode_mods(host, mode))) or ""
+end
+local function older(mod) mod.version, mod.hash = "0.9", "0" end
+for _, pair in ipairs({ { with_zombies(), player() }, { player(), with_zombies() }, { with_zombies(), with_zombies(older) } }) do
+    same(join(pair[1], pair[2], "tdm"), "")
+    same(join(pair[1], pair[2], "zb") ~= "", true)
+    same(join(pair[1], pair[2], nil) ~= "", true) -- a party
+end
+same(join(with_zombies(), with_zombies(), "zb"), "")
+same(join(with_zombies(), with_zombies(older), "zb"):find("Zombies: the host has version 1.0, you have 0.9.", 1, true) ~= nil, true)
+same(join(player(function(p) p.mods[1].hash = "x" end), player(), "tdm") ~= "", true) -- a mod for all modes
+same(presence.decode("1;7777;276;0;later;Map").mode, nil)
+for _, mode in ipairs(maps.MODES) do same(maps.is_mode(mode), true) end
+same(maps.mode_of_class("GM_TeamDeathMatch_C"), "tdm")
+same(maps.mode_of_class("GM_Deathmatch_C"), "dm")
+same(maps.mode_of_class("GM_Lobby_C"), nil)
 
 -- Who joins and leaves.
 local players = require("players")
@@ -593,7 +624,54 @@ local people = {
     { id = "72", name = "off", state = 0, rich = "", mods = "" },
     { id = "73", name = "Yan", state = 1, rich = published, mods = listed },
 }
-local sent, invites = {}, {}
+local sent, invites, contacts = {}, {}, {}
+-- A list as the game has it: its memory is only valid until it is emptied.
+local emptied = 0
+local function bytes_of(content)
+    return setmetatable({ content:byte(1, -1) }, { __index = { Empty = function(self)
+        emptied = emptied + 1
+        for index = #self, 1, -1 do self[index] = nil end
+    end } })
+end
+local function as_text(list)
+    local copy = {}
+    for index = 1, #list do copy[index] = string.char(list[index]) end
+    return table.concat(copy)
+end
+local packets, disk = {}, {}
+local steam_full = false
+local steam_network = {
+    IsValid = function() return true end,
+    GetAddress = function() return 10 end,
+    OnP2PSessionRequestDelegate = { Add = function(_, _, name) contacts[#contacts + 1] = name:ToString() end },
+    SendP2PPacket = function(_, id, data, how, channel)
+        same(how, 2)
+        if not steam_full then packets[#packets + 1] = { id = id, data = as_text(data), channel = channel } end
+        steam_hooks.SendP2PPacket(nil, ref(true), ref(id), ref(bytes_of(as_text(data))), ref(how), ref(channel))
+        return not steam_full
+    end,
+    IsP2PPacketAvailable = function(_, size, channel)
+        for _, packet in ipairs(packets) do
+            if packet.channel == channel then
+                size.MessageSize = #packet.data
+                return true
+            end
+        end
+        return false
+    end,
+    ReadP2PPacket = function(_, _, _, size, channel)
+        for index, packet in ipairs(packets) do
+            if packet.channel == channel then
+                table.remove(packets, index)
+                same(size, #packet.data)
+                steam_hooks.ReadP2PPacket(nil, ref(true), ref(bytes_of(packet.data)), ref(packet.id), ref(size), ref(channel))
+                return true
+            end
+        end
+    end,
+    AcceptP2PSessionWithUser = function(_, id) sent[#sent + 1] = "accept " .. id.id return true end,
+    CloseP2PChannelWithUser = function() return true end,
+}
 local steam_friends = {
     IsValid = function() return true end,
     GetAddress = function() return 9 end,
@@ -602,7 +680,8 @@ local steam_friends = {
     GetFriendPersonaState = function(_, id) return id.state end,
     GetFriendPersonaName = function(_, id) return text(id.name) end,
     GetFriendRichPresence = function(_, id, key) return text(key == "bdsm" and id.rich or id.mods) end,
-    RequestFriendRichPresence = function() end,
+    RequestFriendRichPresence = function(_, id) steam_hooks.RequestFriendRichPresence(nil, ref(id)) end,
+    HasFriend = function(_, id) return id.id ~= "72" end,
     InviteUserToGame = function(_, id, connect)
         sent[#sent + 1] = id.id .. connect
         return true
@@ -620,17 +699,28 @@ local steam_helpers = {
         end
     end,
     BreakSteamID = function(_, id) return text(id.id) end,
+    ReadFileToBytes = function(_, path)
+        steam_hooks.ReadFileToBytes(nil, ref(bytes_of(disk[path] or "")), ref(path))
+    end,
+    WriteBytesToFile = function(_, overwrite, path, data)
+        same(overwrite, true)
+        disk[path] = as_text(data)
+        steam_hooks.WriteBytesToFile(nil, ref(true), ref(overwrite), ref(path), ref(bytes_of(as_text(data))))
+        return true
+    end,
 }
 function StaticFindObject(path)
     if path:find("SteamUtilities", 1, true) then return steam_helpers end
     return {
         GetSteamFriends = function() return steam_friends end,
+        GetSteamNetworking = function() return steam_network end,
         GetSteamUser = function() return { IsValid = function() return true end } end,
     }
 end
 local steam = require("steam")
 local invited
-steam.start(function(id) invited = id end)
+local contacted
+steam.start(function(id) invited = id end, function(id) contacted = id end)
 steam.listen()
 steam.listen()
 same(table.concat(invites, ","), "EndAuthSession")
@@ -644,6 +734,45 @@ same(steam.game_of("73").mods.b.version, "1.0")
 same(steam.game_of("71").game, nil)
 same(steam.game_of("71").mods, nil)
 same(pcall(steam.game_of, "99"), false)
+same(contacted, nil) -- its own questions about friends don't count
+steam_hooks.RequestFriendRichPresence(nil, ref(people[3]))
+same(contacted, "73")
+same(table.concat(contacts, ","), "RequestFriendRichPresence")
+same(steam.is_friend("71"), true)
+same(steam.is_friend("72"), false)
+same(steam.name("71"), "zed")
+local every_byte = {}
+for index = 0, 599 do every_byte[index + 1] = string.char(index % 256) end
+every_byte = table.concat(every_byte)
+same(steam.receive(), nil)
+same(steam.send("73", every_byte), true)
+local from, packet = steam.receive()
+same(from, "73")
+same(packet, every_byte)
+same(steam.receive(), nil)
+same(emptied, 2)
+-- Files go on a channel of their own, as they are.
+disk.a = every_byte
+same(steam.send_file("73", "a", 600), true)
+same(steam.receive(), nil)
+same(steam.receive_file("73", "b", 600), true)
+same(disk.b, every_byte)
+same(emptied, 6) -- read, sent, received and written
+same(steam.receive_file("73", "b", 600), nil)
+same(pcall(steam.send_file, "73", "a", 599), false)
+same(pcall(steam.send_file, "73", "missing", 600), false)
+steam.send_file("73", "a", 600)
+same(steam.receive_file("71", "c", 600), nil) -- from somebody else
+steam.send_file("73", "a", 600)
+same(steam.receive_file("73", "c", 599), false)
+same(disk.c, nil)
+steam.send_file("73", "a", 600)
+steam.send_file("73", "a", 600)
+steam.drop_files()
+same(steam.receive_file("73", "c", 600), nil)
+steam_full = true
+same(steam.send_file("73", "a", 600), false)
+steam_full = false
 same(steam.invite("71"), true)
 steam.publish("", "")
 same(table.concat(sent, ","), "71-bdsm,bdsm_mods=,bdsm=")

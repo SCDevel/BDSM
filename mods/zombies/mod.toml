@@ -1,6 +1,7 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.9.2"
+version = "0.9.3"
+modes = ["zb"]
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]

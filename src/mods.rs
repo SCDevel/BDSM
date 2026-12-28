@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -25,9 +26,9 @@ const RESERVED_IDS: &[&str] = &["bdsm", "shared"];
 
 /// Parts of a mod that contain code or decide how it runs.
 ///
-/// Mods may write logs or settings into their own folder, so only these are
-/// compared between players.
-const HASHED_PARTS: &[&str] = &[MANIFEST, "Scripts", "dlls"];
+/// Mods may write logs or settings into their own folder, so only these, and what
+/// the manifest names, are compared between players and sent to friends.
+const OWN_PARTS: &[&str] = &[MANIFEST, "Scripts", "dlls"];
 
 /// Errors from reading the `mods/` folder.
 #[derive(Debug, Error)]
@@ -171,6 +172,75 @@ pub enum Side {
     Client,
 }
 
+/// Name of a file or folder directly inside the mod's folder.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ExtraPart(String);
+
+impl TryFrom<String> for ExtraPart {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b" ._-".contains(&b);
+        let known = OWN_PARTS
+            .iter()
+            .chain(&[FORCE_START])
+            .any(|part| part.eq_ignore_ascii_case(&text));
+        if known
+            || text.starts_with('.')
+            || text.ends_with(['.', ' '])
+            || !text.bytes().all(plain)
+            || text.is_empty()
+        {
+            return Err(format!(
+                "`{text}` can't be listed in `files`; it needs the name of another file or folder next to {MANIFEST}"
+            ));
+        }
+        Ok(Self(text))
+    }
+}
+
+/// A game mode, with the name that `bdsm host` uses for it.
+///
+/// `maps.lua` has the same list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Team Deathmatch.
+    Tdm,
+    /// Deathmatch.
+    Dm,
+    /// Gun Game.
+    Gg,
+    /// Hardpoint.
+    Hp,
+    /// Versus.
+    Vs,
+    /// Body Bomb.
+    Bb,
+    /// Wingman.
+    Wm,
+    /// Zombies.
+    Zb,
+}
+
+impl Mode {
+    /// Returns the name used in manifests and commands.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Tdm => "tdm",
+            Self::Dm => "dm",
+            Self::Gg => "gg",
+            Self::Hp => "hp",
+            Self::Vs => "vs",
+            Self::Bb => "bb",
+            Self::Wm => "wm",
+            Self::Zb => "zb",
+        }
+    }
+}
+
 /// Contents of a `mod.toml` file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -184,9 +254,25 @@ pub struct Manifest {
     /// Who needs the mod. Required when left out.
     #[serde(default)]
     pub side: Side,
+    /// Game modes in which everyone needs the mod. Empty means all of them.
+    #[serde(default, deserialize_with = "modes")]
+    pub modes: Vec<Mode>,
+    /// Other files and folders that belong to the mod, such as `assets`.
+    #[serde(default)]
+    pub files: Vec<ExtraPart>,
     /// Settings the mod offers to players, in the order of the file.
     #[serde(default, deserialize_with = "options")]
     pub options: IndexMap<String, ModOption>,
+}
+
+fn modes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Mode>, D::Error> {
+    let modes = Vec::deserialize(deserializer)?;
+    if modes.is_empty() {
+        return Err(serde::de::Error::custom(
+            "`modes` is empty. Name at least one mode, or leave it out for all modes",
+        ));
+    }
+    Ok(modes)
 }
 
 fn options<'de, D: Deserializer<'de>>(
@@ -322,6 +408,15 @@ fn prevent_forced_start(folder: &Path) -> Result<(), ModError> {
     }
 }
 
+/// Reads one mod, whatever the player chose for it.
+///
+/// # Errors
+///
+/// Returns [`ModError`] if the mod can't be used.
+pub fn load_one(folder: &Path) -> Result<InstalledMod, ModError> {
+    load(folder, &BTreeMap::new())
+}
+
 fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<InstalledMod, ModError> {
     let path = folder.join(MANIFEST);
     if !path.is_file() {
@@ -349,7 +444,7 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         Some(false) => Status::Off,
         Some(true) => Status::On,
     };
-    let hash = hash_code(folder)?;
+    let hash = hash_files(folder, &manifest)?;
     Ok(InstalledMod {
         manifest,
         hash,
@@ -369,10 +464,38 @@ pub fn ue4ss_mod_list(mods: &[InstalledMod]) -> String {
     text
 }
 
-fn hash_code(folder: &Path) -> Result<String, ModError> {
+/// Lists the files that belong to a mod, by their path inside its folder and
+/// always in the same order. Others, such as logs, are left out.
+///
+/// # Errors
+///
+/// Returns [`ModError`] if a folder can't be read.
+pub fn files_of(folder: &Path, manifest: &Manifest) -> Result<Vec<(String, PathBuf)>, ModError> {
+    let mut files = Vec::new();
+    let extra = manifest.files.iter().map(|part| part.0.as_str());
+    for part in OWN_PARTS.iter().copied().chain(extra) {
+        add_files(&folder.join(part), part, &mut files)?;
+    }
+    Ok(files)
+}
+
+fn add_files(path: &Path, name: &str, files: &mut Vec<(String, PathBuf)>) -> Result<(), ModError> {
+    if path.is_dir() {
+        for entry in sorted_entries(path)? {
+            let child = entry.file_name().unwrap_or_default().to_string_lossy();
+            add_files(&entry, &format!("{name}/{child}"), files)?;
+        }
+    } else if path.is_file() {
+        files.push((name.to_owned(), path.to_owned()));
+    }
+    Ok(())
+}
+
+/// Returns the fingerprint of a mod's files.
+fn hash_files(folder: &Path, manifest: &Manifest) -> Result<String, ModError> {
     let mut hasher = Sha256::new();
-    for part in HASHED_PARTS {
-        hash_path(&mut hasher, &folder.join(part), part)?;
+    for (name, path) in files_of(folder, manifest)? {
+        add_to_hash(&mut hasher, &name, &path).map_err(|source| ModError::Read { path, source })?;
     }
     let mut text = String::with_capacity(64);
     for byte in hasher.finalize() {
@@ -382,25 +505,20 @@ fn hash_code(folder: &Path) -> Result<String, ModError> {
     Ok(text)
 }
 
-/// Adds a file, or a folder's files in a fixed order, to the hash.
-fn hash_path(hasher: &mut Sha256, path: &Path, name: &str) -> Result<(), ModError> {
-    if path.is_dir() {
-        for entry in sorted_entries(path)? {
-            let child = entry.file_name().unwrap_or_default().to_string_lossy();
-            hash_path(hasher, &entry, &format!("{name}/{child}"))?;
+/// Adds a file in small pieces, because mods can have large ones.
+fn add_to_hash(hasher: &mut Sha256, name: &str, path: &Path) -> std::io::Result<()> {
+    let mut file = File::open(path)?;
+    // Lengths keep "ab" + "c" different from "a" + "bc".
+    hasher.update((name.len() as u64).to_le_bytes());
+    hasher.update(name.as_bytes());
+    hasher.update(file.metadata()?.len().to_le_bytes());
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(()),
+            count => hasher.update(&buffer[..count]),
         }
-    } else if path.is_file() {
-        let data = std::fs::read(path).map_err(|source| ModError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        // Lengths keep "ab" + "c" different from "a" + "bc".
-        hasher.update((name.len() as u64).to_le_bytes());
-        hasher.update(name.as_bytes());
-        hasher.update((data.len() as u64).to_le_bytes());
-        hasher.update(&data);
     }
-    Ok(())
 }
 
 fn sorted_entries(folder: &Path) -> Result<Vec<PathBuf>, ModError> {
@@ -508,6 +626,12 @@ mod tests {
     fn unknown_manifest_fields_are_refused() {
         for line in [
             "sied = \"client\"",
+            "modes = [\"zombies\"]",
+            "modes = []",
+            "files = [\"../other\"]",
+            "files = [\"Scripts\"]",
+            "files = [\"enabled.txt\"]",
+            "files = [\"\"]",
             "[options.Bad-Key]\nname = \"A\"\ntype = \"toggle\"\ndefault = true",
         ] {
             assert!(toml::from_str::<Manifest>(&(manifest("hud") + line)).is_err());

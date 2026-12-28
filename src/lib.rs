@@ -17,9 +17,11 @@ pub mod ports;
 pub mod profile;
 pub mod requests;
 pub mod session;
+pub mod share;
 pub mod update;
 pub mod web;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
@@ -36,10 +38,12 @@ use crate::cli::Cli;
 use crate::config::{Change, Config, HostPort};
 use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
-use crate::mods::Mods;
+use crate::mods::{ModId, Mods};
 use crate::ports::Outside;
 use crate::profile::Prepared;
 use crate::requests::{Answer, Folder, Request, Requests};
+use crate::session::Extras;
+use crate::share::{Backup, Contents, Folders, Offer, OldCopy};
 use crate::update::Channel;
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
@@ -113,6 +117,35 @@ impl Layout {
         self.data().join("ue4ss").join("Mods")
     }
 
+    /// The mods that come with BDSM, as they were made.
+    fn original_mods(&self) -> PathBuf {
+        self.data().join(bundle::SHIPPED_MODS)
+    }
+
+    fn mods_backup(&self) -> PathBuf {
+        self.root.join("mods-backup")
+    }
+
+    /// Packages for friends, by the ID of the mod.
+    fn shared(&self) -> PathBuf {
+        self.run().join("share")
+    }
+
+    /// Parts of a mod that arrives from a friend.
+    fn download(&self) -> PathBuf {
+        self.run().join("download")
+    }
+
+    fn share_folders(&self) -> Folders {
+        Folders {
+            mods: self.mods(),
+            backups: self.mods_backup(),
+            incoming: self.data().join("incoming"),
+            pending: self.data().join("pending"),
+            reserved: self.bundled_mods(),
+        }
+    }
+
     fn ue4ss(&self) -> PathBuf {
         self.data().join("ue4ss").join("UE4SS.dll")
     }
@@ -128,13 +161,29 @@ pub fn log_path() -> std::io::Result<PathBuf> {
     Ok(exe.with_file_name("data").join("run").join("bdsm.log"))
 }
 
-/// Runs BDSM: checks everything, starts the game and waits until it closes.
+/// Runs BDSM: checks everything, starts the game and waits until it closes. Does
+/// it all again if the player chose to restart the game.
 ///
 /// # Errors
 ///
 /// Returns an error if the game, a mod or a setting has a problem, or if the
 /// game could not be started with the network guard active.
 pub fn run(cli: &Cli) -> Result<ExitCode> {
+    loop {
+        match run_once(cli)? {
+            Outcome::Done(code) => return Ok(code),
+            Outcome::Restart => tracing::info!("starting again"),
+        }
+    }
+}
+
+/// What to do after the game closed.
+enum Outcome {
+    Done(ExitCode),
+    Restart,
+}
+
+fn run_once(cli: &Cli) -> Result<Outcome> {
     let layout = Layout::of_this_program()?;
     ensure!(
         readable_by_lua(&layout.root),
@@ -144,7 +193,7 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let config = Config::load(&layout.config())?;
     let lock = lock(&layout)?;
     if let Some(code) = update(&layout, &config, cli, &lock) {
-        return Ok(code);
+        return Ok(Outcome::Done(code));
     }
 
     let game = match cli.game_dir.as_ref().or(config.game_dir.as_ref()) {
@@ -154,6 +203,7 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let build = game.build.as_deref().unwrap_or("unknown");
     tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
+    put_mods_in_place(&layout)?;
     for (id, result) in bundle::ship_mods(&layout.data(), &layout.mods())? {
         tracing::info!(id, ?result, "mod that comes with BDSM");
     }
@@ -179,11 +229,11 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     }
     if cli.check {
         tracing::info!("everything looks fine");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(Outcome::Done(ExitCode::SUCCESS));
     }
     if !known && !dialog::confirm(&wrong_build_message(build)) {
         tracing::info!("cancelled by the player");
-        return Ok(ExitCode::SUCCESS);
+        return Ok(Outcome::Done(ExitCode::SUCCESS));
     }
 
     let prepared = profile::prepare(&layout.profile(), game.normal_saved_dir().as_deref())?;
@@ -194,7 +244,26 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     }
     std::fs::create_dir_all(layout.shader_cache())
         .context("could not create the shader cache folder")?;
-    let session = session::to_lua(build, &config, &mods, ports::local_address());
+    let extras = Extras {
+        originals: mods::load_all(&layout.original_mods(), &BTreeMap::new())
+            .map(|mods| mods.installed)
+            .unwrap_or_default(),
+        backups: share::list_backups(&layout.mods_backup())
+            .into_iter()
+            .filter_map(|backup| {
+                let item = share::load_backup(&layout.mods_backup(), &backup).ok()?;
+                Some((backup, item))
+            })
+            .collect(),
+    };
+    let session = session::to_lua(
+        build,
+        &config,
+        &mods,
+        &extras,
+        &layout.run(),
+        ports::local_address(),
+    );
     write_file(&layout.run().join("session.lua"), &session)?;
     write_file(
         &layout.mods().join("mods.txt"),
@@ -207,23 +276,22 @@ pub fn run(cli: &Cli) -> Result<ExitCode> {
     let plan = plan(&layout, &game.exe, &config, &cli.game_args);
     let mut child = launch::start(&plan)?;
     tracing::info!("Bodycam is running with the network guard active");
-    let status = serve(
-        &mut child,
-        &requests,
-        &Running {
-            layout: &layout,
-            game: &game.root,
-            mods: &mods,
-            port: config.host_port,
-        },
-    )
-    .context("could not wait for the game")?;
+    let running = Running {
+        layout: &layout,
+        game: &game.root,
+        mods: &mods,
+        port: config.host_port,
+        restart: Cell::new(false),
+    };
+    let status = serve(&mut child, &requests, &running).context("could not wait for the game")?;
     tracing::info!(%status, "Bodycam closed");
     drop(lock);
-    Ok(if status.success() {
-        ExitCode::SUCCESS
+    Ok(if running.restart.get() {
+        Outcome::Restart
+    } else if status.success() {
+        Outcome::Done(ExitCode::SUCCESS)
     } else {
-        ExitCode::FAILURE
+        Outcome::Done(ExitCode::FAILURE)
     })
 }
 
@@ -333,6 +401,8 @@ struct Running<'a> {
     mods: &'a Mods,
     /// The port that this run hosts on, whatever was saved since.
     port: HostPort,
+    /// Whether to start the game again after it closes.
+    restart: Cell<bool>,
 }
 
 /// Answers the game's menu until the game closes.
@@ -360,7 +430,15 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
     };
     let (change, message) = match request {
         Request::EnableMod { id, enabled } => {
-            let name = &find(&id)?.manifest.name;
+            // Mods that wait for the next start count too.
+            let name = match find(&id) {
+                Ok(item) => item.manifest.name.clone(),
+                Err(_) => {
+                    share::load_pending(&id, &running.layout.share_folders())?
+                        .manifest
+                        .name
+                }
+            };
             let state = if enabled { "on" } else { "off" };
             let message = format!("{name} is {state} from the next start");
             (Change::Enabled(id, enabled), message)
@@ -384,6 +462,75 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             format!("port {} is used from the next start", port.get()),
         ),
         Request::SetUpdates { channel } => (Change::Updates(channel), "saved".to_owned()),
+        Request::SetShareMods { enabled } => (Change::ShareMods(enabled), "saved".to_owned()),
+        Request::PackMod { id } => {
+            let item = find(&id)?;
+            let (name, hash) = (item.manifest.name.clone(), item.hash.clone());
+            let folder = running.layout.mods().join(id.as_str());
+            let target = running.layout.shared().join(id.as_str());
+            return Ok(Answer::Later(Box::new(move || {
+                let contents = share::pack(&folder, &hash, &target)
+                    .with_context(|| format!("could not share {name}"))?;
+                Ok(contents.to_text())
+            })));
+        }
+        Request::PrepareDownload => {
+            empty_folder(&running.layout.download())?;
+            return Ok(Answer::Now(String::new()));
+        }
+        Request::InstallMod {
+            id,
+            version,
+            hash,
+            size,
+            unpacked,
+            programs,
+            keep,
+        } => {
+            let offer = Offer {
+                id,
+                version,
+                hash,
+                contents: Contents {
+                    size,
+                    unpacked,
+                    programs,
+                },
+            };
+            // The player may have used a mod with this name before and deleted it.
+            // A download must not run because of that old choice.
+            let waits = share::load_pending(&offer.id, &running.layout.share_folders()).is_ok();
+            if find(&offer.id).is_err() && !waits {
+                config::save(config, &Change::Enabled(offer.id.clone(), false))?;
+            }
+            let old = if keep { OldCopy::Keep } else { OldCopy::Delete };
+            let (download, folders) = (running.layout.download(), running.layout.share_folders());
+            return Ok(Answer::Later(Box::new(move || {
+                let result = share::install(&download, &offer, old, &folders);
+                if let Err(error) = empty_folder(&download) {
+                    tracing::warn!("could not delete the download: {error:#}");
+                }
+                changed(&offer.id, "downloaded from a friend", result)
+            })));
+        }
+        Request::RestoreOriginal { id } => {
+            let layout = running.layout;
+            let result = share::restore_original(
+                &layout.original_mods().join(id.as_str()),
+                &id,
+                &layout.share_folders(),
+            );
+            return changed(&id, "restoring the original", result).map(Answer::Now);
+        }
+        Request::RestoreBackup { id, number } => {
+            let backup = Backup { id, number };
+            let result = share::restore(&backup, &running.layout.share_folders());
+            return changed(&backup.id, "restoring a backup", result).map(Answer::Now);
+        }
+        Request::Restart => {
+            running.restart.set(true);
+            return Ok(Answer::Now("The game restarts.".to_owned()));
+        }
         Request::CheckUpdate => {
             let channel = Config::load(config)?.updates;
             return Ok(Answer::Later(Box::new(move || newer_version(channel))));
@@ -413,6 +560,44 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
     };
     config::save(config, &change)?;
     Ok(Answer::Now(message))
+}
+
+/// Finishes what the player chose for mods while the game was running, and removes
+/// what is left of packages.
+fn put_mods_in_place(layout: &Layout) -> Result<()> {
+    let results = share::put_in_place(&layout.share_folders())
+        .context("could not read the mods that wait for this start")?;
+    for (id, result) in results {
+        match result {
+            Ok(()) => tracing::info!(%id, "replaced the mod"),
+            Err(error) => {
+                tracing::warn!(%id, "could not replace the mod: {error:#}");
+                dialog::error(&format!(
+                    "The mod `{id}` could not be replaced: {error:#}.\n\nBDSM starts with the files that are there, and tries again next time."
+                ));
+            }
+        }
+    }
+    for folder in [layout.shared(), layout.download()] {
+        empty_folder(&folder)?;
+    }
+    Ok(())
+}
+
+/// Creates the folder, without anything in it.
+fn empty_folder(path: &Path) -> Result<()> {
+    if path.exists() {
+        std::fs::remove_dir_all(path)
+            .with_context(|| format!("could not empty {}", path.display()))?;
+    }
+    std::fs::create_dir_all(path).with_context(|| format!("could not create {}", path.display()))
+}
+
+/// Logs that a mod's files are replaced at the next start. Returns the mod's name.
+fn changed(id: &ModId, what: &str, result: Result<mods::InstalledMod>) -> Result<String> {
+    let item = result.with_context(|| format!("could not change the mod `{id}`"))?;
+    tracing::info!(%id, version = item.manifest.version.as_str(), hash = item.hash, "{what}");
+    Ok(item.manifest.name)
 }
 
 /// Returns the number of a newer version, or nothing. The menu asks every minute,
@@ -623,6 +808,7 @@ mod tests {
             game: Path::new("game"),
             mods: &mods,
             port: HostPort::default(),
+            restart: Cell::new(false),
         };
         let ask = |text: &str| {
             let request = toml::from_str(text).unwrap();
@@ -647,6 +833,35 @@ mod tests {
         let saved = &Config::load(&config).unwrap().mods[&"hud".parse().unwrap()];
         assert_eq!(saved.enabled, Some(true));
         assert_eq!(saved.options["size"], options::OptionValue::Number(2.0));
+
+        // A mod that arrived while the game runs can be turned on right away.
+        let new = root.path().join("data/pending/new.keep/new");
+        std::fs::create_dir_all(new.join("Scripts")).unwrap();
+        std::fs::write(
+            new.join("mod.toml"),
+            "id = \"new\"\nname = \"New\"\nversion = \"1\"",
+        )
+        .unwrap();
+        ask("action = \"enable-mod\"\nid = \"new\"\nenabled = true").unwrap();
+        ask("action = \"prepare-download\"").unwrap();
+        assert!(layout.download().is_dir());
+        ask("action = \"set-share-mods\"\nenabled = false").unwrap();
+        assert!(!Config::load(&config).unwrap().share_mods);
+        // Turned on once and deleted since: a download doesn't start by itself.
+        let install = |id: &str| {
+            let text = format!(
+                "action = \"install-mod\"\nid = \"{id}\"\nversion = \"1\"\nhash = \"0\"\nsize = 1\nunpacked = 1\nprograms = false\nkeep = true"
+            );
+            assert!(ask(&text).is_err());
+            Config::load(&config).unwrap().mods[&id.parse().unwrap()].enabled
+        };
+        config::save(&config, &Change::Enabled("gone".parse().unwrap(), true)).unwrap();
+        assert_eq!(install("gone"), Some(false));
+        assert_eq!(install("new"), Some(true));
+        assert_eq!(install("hud"), Some(true));
+        assert!(!running.restart.get());
+        ask("action = \"restart\"").unwrap();
+        assert!(running.restart.get());
 
         ask("action = \"collect-logs\"").unwrap();
         assert!(layout.log_archive().is_file());

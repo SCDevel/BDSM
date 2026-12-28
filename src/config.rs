@@ -63,6 +63,8 @@ pub struct Config {
     pub host_port: HostPort,
     /// Which new versions to offer.
     pub updates: Channel,
+    /// Whether friends who join can download the mods they need.
+    pub share_mods: bool,
     /// What the player chose for each mod.
     pub mods: BTreeMap<ModId, ModSettings>,
 }
@@ -92,6 +94,8 @@ pub enum Change {
     HostPort(HostPort),
     /// Sets which new versions to offer.
     Updates(Channel),
+    /// Sets whether friends can download mods.
+    ShareMods(bool),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -103,6 +107,7 @@ struct RawConfig {
     console_key: Option<KeyName>,
     host_port: Option<HostPort>,
     updates: Option<Channel>,
+    share_mods: Option<bool>,
     mods: BTreeMap<ModId, ModSettings>,
 }
 
@@ -127,6 +132,7 @@ impl TryFrom<RawConfig> for Config {
             console_key: raw.console_key.unwrap_or_else(KeyName::console),
             host_port: raw.host_port.unwrap_or_default(),
             updates: raw.updates.unwrap_or_default(),
+            share_mods: raw.share_mods.unwrap_or(true),
             mods: raw.mods,
         })
     }
@@ -186,6 +192,7 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
         Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
         Change::Updates(channel) => set(root, "updates", channel.as_str()),
+        Change::ShareMods(on) => set(root, "share_mods", *on),
     }
     Some(())
 }

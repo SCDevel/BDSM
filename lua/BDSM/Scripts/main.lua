@@ -7,7 +7,9 @@ local maps = require("maps")
 local menu = require("menu")
 local net = require("net")
 local pages = require("pages")
+local launcher = require("launcher")
 local presence = require("presence")
+local share = require("share")
 local steam = require("steam")
 
 local session = BDSM.session()
@@ -21,6 +23,7 @@ local USAGE = {
     "bdsm party [direct]       open the main lobby to others; bdsm host then takes everyone along",
     "bdsm join <ip>[:port]     join a game directly",
     "bdsm leave                leave the game and go to the main lobby",
+    "bdsm restart              close Bodycam and start it again",
     "bdsm maps                 list maps and their modes",
     "bdsm settings             open the menu: mods, hosting, controls",
     "bdsm help                 list these commands",
@@ -37,11 +40,20 @@ local function host(map, with_steam, say)
         return say("Can't host: Steam is not signed in. Host with DIRECT instead, or restart Steam and the game.")
     end
     local how = with_steam and " through Steam" or " on UDP port " .. session.running_port
-    say(map == net.LOBBY and "Opening a party" .. how .. "." or "Starting " .. map:match("[^/]+$") .. how .. ".")
-    print("[BDSM] hosting " .. map .. how .. "\n")
-    menu.travelling()
-    menu.hosting(map, with_steam)
-    net.host(map, with_steam)
+    local what = map == net.LOBBY and "opening a party" .. how or "starting " .. map:match("[^/]+$") .. how
+    local function start()
+        print("[BDSM] hosting " .. map .. how .. "\n")
+        menu.travelling()
+        menu.hosting(map, with_steam)
+        net.host(map, with_steam)
+    end
+    if menu.can_host() then
+        say(what:gsub("^%l", string.upper) .. ".")
+        return start()
+    end
+    say("Going to the main lobby first, then " .. what .. ".")
+    print("[BDSM] leaving this game to host " .. map .. "\n")
+    menu.go_to_lobby(start)
 end
 
 local function party(with_steam, say)
@@ -72,7 +84,11 @@ local function join_friend(id, say, joining, attempts)
         return ExecuteInGameThreadWithDelay(PAUSE, function() join_friend(id, say, joining, attempts - 1) end)
     end
     if not game then return say("Can't join: this player has no game or party open with BDSM right now.") end
-    local problem = presence.problem(session, game, found.mods)
+    local problem, different = presence.problem(session, game, found.mods)
+    if different then
+        menu.fix_mods({ friend = id, name = found.name, mode = game.mode, wanted = game.mods ~= "0" and found.mods or {} })
+        return say("Your mods don't match the ones of " .. found.name .. ".")
+    end
     if problem then return say(problem) end
     print("[BDSM] joining a game through Steam\n")
     joining("Joining. This can take 20 seconds.")
@@ -83,6 +99,15 @@ end
 local function leave(say)
     say("Going to the main lobby.")
     menu.go_to_lobby()
+end
+
+-- BDSM.exe starts the game again when it has closed.
+local function restart(say)
+    launcher.send({ action = "restart" }, function(ok, message)
+        if not ok then return say(message) end
+        say("Restarting.")
+        net.quit()
+    end)
 end
 
 -- Each command gets its arguments and a function that shows a line of text.
@@ -105,6 +130,7 @@ local COMMANDS = {
         join(target, say)
     end,
     leave = function(_, say) leave(say) end,
+    restart = function(_, say) restart(say) end,
     maps = function(_, say)
         for _, line in ipairs(maps.list()) do say(line) end
     end,
@@ -147,6 +173,7 @@ pages.actions = {
     type_address = menu.type_address,
     leave = leave,
     quit = net.quit,
+    restart = restart,
     use_menu_key = menu.use_key,
     use_console_key = function(name)
         local new = keys.engine_name(name)
@@ -164,6 +191,11 @@ local started, problem = pcall(steam.start, function(id)
     print("[BDSM] steam: an invite was accepted\n")
     -- Later, because this runs inside Steam's event.
     ExecuteInGameThreadWithDelay(1, function() join_friend(id, menu.notify, menu.tell) end)
+end, function(id)
+    ExecuteInGameThreadWithDelay(1, function()
+        local ok, message = pcall(share.contacted, id)
+        if not ok then print("[BDSM] share: " .. tostring(message) .. "\n") end
+    end)
 end)
 if not started then print("[BDSM] steam: invites don't work: " .. tostring(problem) .. "\n") end
 menu.start(session, function()

@@ -7,12 +7,15 @@ local BDSM = require("BDSM")
 local UEHelpers = require("UEHelpers")
 local keys = require("keys")
 local launcher = require("launcher")
+local maps = require("maps")
 local messages = require("messages")
 local music = require("music")
 local net = require("net")
 local players = require("players")
 local presence = require("presence")
+local share = require("share")
 local steam = require("steam")
+local mismatch = require("mismatch")
 local view = require("view")
 
 local menu = {}
@@ -42,6 +45,7 @@ local screen     -- the view on the screen
 local wanted = false -- open the tab as soon as the tablet is up
 local tabs_added = 0
 local REFRESH = 10000 -- milliseconds
+local SETTLE = 1000 -- milliseconds in the lobby before hosting the next game
 -- How long the host waits for the match when starting it for a party.
 local PATIENCE = 30000 -- milliseconds
 local UPDATE_CHECK = 60000 -- milliseconds
@@ -292,13 +296,26 @@ local function toggle()
     menu.open()
 end
 
--- Shows Steam friends the hosted game, or that there is none any more.
-local function publish(text)
-    if not text and not state.published then return end
+-- Shows Steam friends the hosted game, or that there is none any more. `game`: its
+-- map, and its mode if that is known.
+local function publish(game)
+    if not game and not state.published then return end
     guarded("telling Steam about the game", function()
-        steam.publish(text or "", text and presence.encode_mods(session) or "")
+        steam.publish(game and presence.encode(session, game.map, game.mode) or "",
+            game and presence.encode_mods(session, game.mode) or "")
     end)
-    state.published = text
+    state.published = game
+end
+
+-- The mode that this player hosts right now, or nil in the lobby. After a map
+-- vote, the name of the map doesn't tell it.
+local function hosted_mode()
+    if state.in_lobby then return nil end
+    local mode = UEHelpers.GetWorld().AuthorityGameMode
+    local class = is_valid(mode) and mode:GetClass():GetFName():ToString() or "none"
+    local known = maps.mode_of_class(class)
+    if not known then log("unknown game mode " .. class .. ", so all mods count for joining") end
+    return known
 end
 
 -- Shows a short message on the screen, without opening the menu.
@@ -310,6 +327,9 @@ function menu.notify(text)
     state.notice = text
     menu.open()
 end
+
+-- Opens the page that helps with different mods; see mismatch.open.
+function menu.fix_mods(host) mismatch.open(state, host) end
 
 -- Keeps a problem in the menu, and shows it on the screen.
 local function report(text)
@@ -329,6 +349,7 @@ function menu.travelling(problem)
     if problem then state.notice = nil end
     state.travelling = true
     state.hosting, state.steam_host, state.party, state.starting = nil, nil, nil, nil
+    state.after_lobby = nil
 end
 
 -- Whether this player hosts a party in the main lobby.
@@ -340,6 +361,10 @@ function menu.hosting(map, with_steam)
 end
 
 local function has_driver() return is_valid(UEHelpers.GetWorld().NetDriver) end
+
+-- Whether hosting works from here. Inside of a match it doesn't: the new game
+-- starts, but without a connection for others.
+function menu.can_host() return (state.in_lobby or state.at_start) and not has_driver() end
 
 -- Call before the host takes the party to a match.
 function menu.starting()
@@ -358,7 +383,7 @@ local function moved_on()
     state.starting, state.party = nil, state.in_lobby
     if not state.steam_host then return end
     local map = UEHelpers.GetPlayerController():GetFullName():match("([%w_]+)%.[%w_]+:")
-    if map then publish(presence.encode(session, map)) end
+    if map then publish({ map = map, mode = hosted_mode() }) end
 end
 
 local function check_hosting()
@@ -367,12 +392,11 @@ local function check_hosting()
     state.hosting = nil
     if has_driver() then
         state.steam_host, state.party = hosting.steam, state.in_lobby
-        if hosting.steam then publish(presence.encode(session, hosting.map)) end
+        if hosting.steam then publish({ map = hosting.map, mode = hosted_mode() }) end
         return messages.add(state.party and "The party is open. Others can join you in the lobby now."
             or "Others can join this game now.")
     end
     if state.in_lobby then return report("The party could not be opened. Press LEAVE, then try again.") end
-    -- Seen when hosting again without going to the lobby in between.
     report("Nobody can join this game. Go back to the main lobby with LEAVE, then host again.")
 end
 
@@ -436,9 +460,21 @@ local function look_for_update()
     end, UPDATE_ATTEMPTS)
 end
 
-function menu.go_to_lobby()
+-- `next`: what to do once there, unless the player does something else first.
+function menu.go_to_lobby(next)
     menu.travelling()
+    state.after_lobby = next
     net.lobby()
+end
+
+local function continue_in_lobby()
+    local next = state.after_lobby
+    if not next then return end
+    ExecuteInGameThreadWithDelay(SETTLE, function()
+        if state.after_lobby ~= next then return end
+        state.after_lobby = nil
+        guarded("going on from the lobby", next)
+    end)
 end
 
 local function map_is(name)
@@ -466,6 +502,7 @@ local function arrive(attempts)
         return guarded("checking the hosted game", function()
             if state.hosting then return check_hosting() end
             if has_driver() then return moved_on() end
+            if state.in_lobby then continue_in_lobby() end
             -- The game's own buttons can end a hosted game too.
             state.steam_host, state.party, state.starting = nil, nil, nil
             publish(nil)
@@ -481,7 +518,9 @@ local function arrive(attempts)
         state.joining = nil
     end
     ExecuteInGameThreadWithDelay(first and FIRST_DELAY or DELAY, function()
-        if map_is(START_MAP) and not state.travelling then guarded("going to the lobby", menu.go_to_lobby) end
+        if map_is(START_MAP) and not state.travelling then
+            guarded("going to the lobby", function() menu.go_to_lobby(state.after_lobby) end)
+        end
     end)
 end
 
@@ -497,6 +536,14 @@ function menu.start(current_session, on_ready)
         menu.use_key("F7")
     end
     keys.start()
+    -- Only Steam friends, only while hosting through Steam, and only mods that
+    -- the hosted mode needs.
+    share.is_open = function() return state.published ~= nil and session.share_mods end
+    share.find = function(id) return presence.needed(session, id, state.published.mode) end
+    share.sending = function(friend, mod)
+        messages.add(steam.name(friend) .. " downloads " .. mod.name .. " from you.", mod.id .. " goes to a friend")
+    end
+    share.start(session.run_dir, repeated)
     LoopInGameThreadWithDelay(500, watch)
     LoopInGameThreadWithDelay(1000, function() guarded("watching the music", music.update) end)
     LoopInGameThreadWithDelay(1000, repeated("watching the players", watch_players))

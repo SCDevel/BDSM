@@ -243,6 +243,10 @@ function View:show(message)
     for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
     self.row_buttons = {}
     self:read_inputs()
+    -- Set when something elsewhere needs the player on a certain page.
+    for index, page in ipairs(pages.list) do
+        if page.title == self.state.open_page then self.page, self.state.open_page = index, nil end
+    end
     self.inputs = {}
     for index, button in ipairs(self.tabs) do
         button:SetBackgroundColor(index == self.page and ACCENT or BUTTON)

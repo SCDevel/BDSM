@@ -2,6 +2,8 @@ id = "example-mod"
 name = "Example mod"
 version = "1.0.0"
 side = "client"      # only affects the player who has it; leave out if everyone needs it
+# modes = ["zb"]     # if everyone needs it, but only in these modes; see: bdsm maps
+# files = ["assets"]   # more files and folders that belong to the mod, besides Scripts and dlls
 
 [options.greeting]
 name = "Greeting"

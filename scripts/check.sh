@@ -16,7 +16,7 @@ style() {
 }
 native() {
     cargo clippy --quiet --workspace --all-targets --locked -- -D warnings &&
-        cargo test --quiet --workspace --locked && lua tests/lua/run.lua && lua tests/lua/menu.lua && lua tests/lua/zombies.lua
+        cargo test --quiet --workspace --locked && lua tests/lua/run.lua && lua tests/lua/menu.lua && lua tests/lua/share.lua && lua tests/lua/zombies.lua
 }
 windows() {
     local flags=(--quiet --workspace --all-targets --locked --target "$TARGET" --target-dir target/xw)

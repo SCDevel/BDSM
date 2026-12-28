@@ -17,6 +17,10 @@ host_port = 7777
 # "off", "stable" or "beta". Nothing is installed without asking you.
 updates = "off"
 
+# Whether Steam friends who join your game can download the mods it needs
+# from you. Their game always asks them first.
+share_mods = true
+
 # Internet hosts that mods may use, besides Steam. For example: ["example.com"]
 # Epic and analytics hosts are always blocked.
 allowed_hosts = []

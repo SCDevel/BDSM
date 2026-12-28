@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::config::HostPort;
 use crate::keys::KeyName;
-use crate::mods::ModId;
+use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
 use crate::update::Channel;
 
@@ -59,6 +59,49 @@ pub enum Request {
         /// The new channel.
         channel: Channel,
     },
+    /// Save whether friends can download mods.
+    SetShareMods {
+        /// Whether they can.
+        enabled: bool,
+    },
+    /// Write a running mod to a package, for a friend who joins.
+    PackMod {
+        /// The mod.
+        id: ModId,
+    },
+    /// Make room for the parts of a download.
+    PrepareDownload,
+    /// Install the mod that was downloaded from a friend, at the next start.
+    InstallMod {
+        /// The mod.
+        id: ModId,
+        /// Its version.
+        version: ModVersion,
+        /// Its hash.
+        hash: String,
+        /// Size of the download.
+        size: u64,
+        /// Size of the files.
+        unpacked: u64,
+        /// Whether the player agreed to programs.
+        programs: bool,
+        /// Whether to keep the player's own copy.
+        keep: bool,
+    },
+    /// Bring back a mod as it comes with BDSM.
+    RestoreOriginal {
+        /// The mod.
+        id: ModId,
+    },
+    /// Bring back a copy that was kept.
+    RestoreBackup {
+        /// The mod.
+        id: ModId,
+        /// Which copy.
+        number: u32,
+    },
+    /// Start the game again after it closes. The menu closes it.
+    Restart,
     /// Look for a newer version. The answer is its number, or empty.
     CheckUpdate,
     /// Check whether others can reach the port for hosting.

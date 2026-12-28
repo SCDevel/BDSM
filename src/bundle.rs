@@ -11,7 +11,7 @@ const OWN_MOD: &str = "ue4ss/Mods/BDSM";
 
 /// Mods for players that come with BDSM, inside the unpacked folder. They are
 /// copied from there to the player's mods.
-const SHIPPED_MODS: &str = "mods";
+pub const SHIPPED_MODS: &str = "mods";
 
 /// The packed files. Only release builds made by `scripts/dist.sh` have them.
 #[cfg(bundled)]

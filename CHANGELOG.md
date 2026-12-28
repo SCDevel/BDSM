@@ -2,6 +2,39 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.10
+
+Tenth beta, for Bodycam 0.9.4 (build 27627648). Everyone in a game needs this version of BDSM; players with an older one are told so.
+
+- You can host a match or open a party from inside another match. BDSM goes to the main lobby first and continues from there by itself. Players in the old match are disconnected and have to join again.
+- Mods can name the game modes they belong to, with `modes` in `mod.toml`. Players can join other modes without the same version of such a mod. A party in the lobby still needs the same mods, because any mode can follow.
+- If your mods don't match when you join a Steam friend, a page shows what differs and what you can do about each mod:
+  - turn it on or off;
+  - download the host's copy, and keep yours as a backup or delete it;
+  - go back to the copy that comes with BDSM, if you changed it and the host didn't.
+- Downloads come directly from the host through Steam. They only work between Steam friends. Before each one you see its size and a warning: a mod is a program that can reach your files, so only accept them from friends you fully trust. Mods with DLLs or other Windows programs get an extra warning. A new mod stays off until you turn it on. Hosts can turn this off under HOSTING.
+- Any kind of mod can be sent, including DLLs and other files. BDSM sets no size limit: large mods are sent in parts of 256 KB. A downloaded mod is put in place at the next start.
+- Mods with folders besides `Scripts` and `dlls` name them with `files` in `mod.toml`, so that they are compared and sent too.
+- Copies that were replaced are in `mods-backup`, and the MODS page can bring them back.
+- Bodycam can be closed and started again from the menu (PLAY and MODS) or with `bdsm restart`.
+- **Zombies: Extended Edition** belongs to the zombies mode, so it no longer keeps anyone from joining a Team Deathmatch, for example.
+
+**Please test:** this version passed all automatic checks, but these parts have not been played yet:
+- downloading a mod from a host. Steam carried a message and a 256 KB part correctly on one computer, but not yet between two players;
+- RESTART in the menu, and `bdsm restart`;
+- hosting from inside another match;
+- joining another mode without the same zombies mod. If BDSM doesn't recognise the host's mode, everyone still needs the same mods.
+
+Report what works and what doesn't under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known problems:**
+- Zombies: after a map vote, no zombies may appear on the next map. This may work by now, but isn't confirmed. If it happens, go back to the main lobby with LEAVE and host the match with HOST.
+- A player who joined reported that aiming down sights sometimes doesn't work fully. The cause isn't known yet.
+
+**Known limits:** everyone in a zombies match needs the same version of the zombies mod, turned on. Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab. `.pak` mods don't load.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
+
 ## 9.4.0-beta.9
 
 Ninth beta, for Bodycam 0.9.4 (build 27627648).
