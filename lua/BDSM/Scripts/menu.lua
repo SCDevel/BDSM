@@ -41,6 +41,8 @@ local screen     -- the view on the screen
 local wanted = false -- open the tab as soon as the tablet is up
 local tabs_added = 0
 local REFRESH = 10000 -- milliseconds
+-- How long the host waits for the match when starting it for a party.
+local PATIENCE = 30000 -- milliseconds
 
 local function log(text) print("[BDSM] menu: " .. text .. "\n") end
 
@@ -322,23 +324,50 @@ function menu.travelling(problem)
     state.last_world = is_valid(world) and world:GetAddress() or nil
     if problem then state.notice = nil end
     state.travelling = true
-    state.hosting = nil
+    state.hosting, state.steam_host, state.party, state.starting = nil, nil, nil, nil
 end
+
+-- Whether this player hosts a party in the main lobby.
+function menu.in_party() return state.party == true and state.in_lobby == true end
 
 -- Call after `travelling` when hosting, to check that others can really join.
 function menu.hosting(map, with_steam)
     state.hosting, state.notice = { map = map, steam = with_steam }, nil
 end
 
+local function has_driver() return is_valid(UEHelpers.GetWorld().NetDriver) end
+
+-- Call before the host takes the party to a match.
+function menu.starting()
+    state.starting, state.travelling, state.notice = {}, true, nil
+    local attempt = state.starting
+    ExecuteInGameThreadWithDelay(PATIENCE, function()
+        if state.starting ~= attempt then return end
+        state.starting, state.travelling = nil, nil
+        report("The match did not start. Try again, or leave the party and host the match on its own.")
+    end)
+end
+
+-- The hosted game went on to another map, with everyone in it: from the party to
+-- a match, or after a map vote.
+local function moved_on()
+    state.starting, state.party = nil, state.in_lobby
+    if not state.steam_host then return end
+    local map = UEHelpers.GetPlayerController():GetFullName():match("([%w_]+)%.[%w_]+:")
+    if map then publish(presence.encode(session, map)) end
+end
+
 local function check_hosting()
     local hosting = state.hosting
     if not hosting then return end
     state.hosting = nil
-    local driver = UEHelpers.GetWorld().NetDriver
-    if is_valid(driver) then
+    if has_driver() then
+        state.steam_host, state.party = hosting.steam, state.in_lobby
         if hosting.steam then publish(presence.encode(session, hosting.map)) end
-        return messages.add("Others can join this game now.")
+        return messages.add(state.party and "The party is open. Others can join you in the lobby now."
+            or "Others can join this game now.")
     end
+    if state.in_lobby then return report("The party could not be opened. Press LEAVE, then try again.") end
     -- Seen when hosting again without going to the lobby in between.
     report("Nobody can join this game. Go back to the main lobby with LEAVE, then host again.")
 end
@@ -414,9 +443,17 @@ local function arrive(attempts)
     ready = nil
     state.at_start, state.in_lobby = map_is(START_MAP), map_is(LOBBY_MAP)
     guarded("listening for invites", steam.listen)
-    -- The game's own buttons can end a hosted game too.
-    if state.at_start or state.in_lobby then publish(nil) end
-    if not state.at_start then return guarded("checking the hosted game", check_hosting) end
+    if not state.at_start then
+        return guarded("checking the hosted game", function()
+            if state.hosting then return check_hosting() end
+            if has_driver() then return moved_on() end
+            -- The game's own buttons can end a hosted game too.
+            state.steam_host, state.party, state.starting = nil, nil, nil
+            publish(nil)
+        end)
+    end
+    state.steam_host, state.party, state.starting = nil, nil, nil
+    publish(nil)
     state.travelling = nil
     -- The game comes back here when joining fails or the host is gone.
     if state.joining then
@@ -452,8 +489,11 @@ function menu.start(current_session, on_ready)
     end)
     -- The menu may still have had the mouse when the new map was loaded.
     RegisterHook("/Script/Engine.PlayerController:ClientRestart", function(self)
-        if not state.travelling then return end
+        -- Players who follow the host to another map don't know it beforehand.
+        local lost = screen ~= nil and not screen_is_open()
+        if not state.travelling and not lost then return end
         state.travelling = nil
+        if lost then screen = nil end
         play_input(self:get())
     end)
 end

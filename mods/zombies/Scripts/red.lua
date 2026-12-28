@@ -16,7 +16,8 @@ function red.left_match() waiting, given, offered, used, guns = {}, {}, {}, {}, 
 
 function red.has_given(gun) return guns[gun:GetFullName()] == true end
 
--- The game has just opened this box and put the player's loadout into it.
+-- The game has just opened this box and put the player's loadout into it. Not
+-- for use inside a hook, because this can load a gun.
 function red.opened(box, options, now)
     used[box:GetFullName()] = box
     crates.set_timer(box, false)

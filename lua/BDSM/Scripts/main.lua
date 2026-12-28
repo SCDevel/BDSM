@@ -18,6 +18,7 @@ session.running_port = session.host_port
 
 local USAGE = {
     "bdsm host <mode> <map> [direct]   host through Steam, or by address: bdsm host tdm airsoft",
+    "bdsm party [direct]       open the main lobby to others; bdsm host then takes everyone along",
     "bdsm join <ip>[:port]     join a game directly",
     "bdsm leave                leave the game and go to the main lobby",
     "bdsm maps                 list maps and their modes",
@@ -26,15 +27,26 @@ local USAGE = {
 }
 
 local function host(map, with_steam, say)
+    if menu.in_party() then
+        say("Starting " .. map:match("[^/]+$") .. " for the party.")
+        print("[BDSM] taking the party to " .. map .. "\n")
+        menu.starting()
+        return net.travel(map)
+    end
     if with_steam and not steam.available() then
         return say("Can't host: Steam is not signed in. Host with DIRECT instead, or restart Steam and the game.")
     end
     local how = with_steam and " through Steam" or " on UDP port " .. session.running_port
-    say("Starting " .. map:match("[^/]+$") .. how .. ".")
+    say(map == net.LOBBY and "Opening a party" .. how .. "." or "Starting " .. map:match("[^/]+$") .. how .. ".")
     print("[BDSM] hosting " .. map .. how .. "\n")
     menu.travelling()
     menu.hosting(map, with_steam)
     net.host(map, with_steam)
+end
+
+local function party(with_steam, say)
+    if menu.in_party() then return say("The party is already open.") end
+    host(net.LOBBY, with_steam, say)
 end
 
 local function join(target, say)
@@ -59,11 +71,11 @@ local function join_friend(id, say, joining, attempts)
     if not game and attempts > 1 then
         return ExecuteInGameThreadWithDelay(PAUSE, function() join_friend(id, say, joining, attempts - 1) end)
     end
-    if not game then return say("Can't join: this player is not hosting a game with BDSM right now.") end
+    if not game then return say("Can't join: this player has no game or party open with BDSM right now.") end
     local problem = presence.problem(session, game, found.mods)
     if problem then return say(problem) end
     print("[BDSM] joining a game through Steam\n")
-    joining("Joining the game. This can take 20 seconds.")
+    joining("Joining. This can take 20 seconds.")
     menu.travelling("Can't connect: the host did not answer. The game may have ended, or Steam's network can't be reached.")
     net.join_friend(id, game.port)
 end
@@ -82,8 +94,12 @@ local COMMANDS = {
         if not map then return say(problem .. "; see: bdsm maps") end
         host(map, not direct, say)
     end,
+    party = function(args, say)
+        if #args > 1 or args[1] and args[1] ~= "direct" then return say("usage: " .. USAGE[2]) end
+        party(args[1] ~= "direct", say)
+    end,
     join = function(args, say)
-        if #args ~= 1 then return say("usage: " .. USAGE[2]) end
+        if #args ~= 1 then return say("usage: " .. USAGE[3]) end
         local target, problem = address.parse(args[1])
         if not target then return say(problem) end
         join(target, say)
@@ -119,6 +135,7 @@ end)
 pages.commands = USAGE
 pages.actions = {
     host = host,
+    party = party,
     join = join,
     friends = steam.friends,
     steam_available = steam.available,

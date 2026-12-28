@@ -38,6 +38,12 @@ function net.host(map, steam)
     open(map, steam and "listen" or "listen" .. IP_ONLY)
 end
 
+-- Takes everyone who is connected along to another map. Only for the host.
+function net.travel(map)
+    UEHelpers.GetKismetSystemLibrary():ExecuteConsoleCommand(
+        UEHelpers.GetWorld(), "servertravel " .. map .. "?listen", UEHelpers.GetPlayerController())
+end
+
 function net.join(address)
     use_driver(false)
     open(address, "")
@@ -48,11 +54,11 @@ function net.join_friend(id, port)
     open("steam." .. id .. ":" .. port, "")
 end
 
--- Opens the main lobby. The game only goes there after signing in to Epic, but
--- the map itself doesn't need that.
-function net.lobby()
-    open("/Game/Map/Lobby/Lobby", "")
-end
+-- The main lobby. The game only goes there after signing in to Epic, but the map
+-- itself doesn't need that. Hosting it makes a party.
+net.LOBBY = "/Game/Map/Lobby/Lobby"
+
+function net.lobby() open(net.LOBBY, "") end
 
 function net.quit()
     UEHelpers.GetKismetSystemLibrary():QuitGame(

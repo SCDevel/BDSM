@@ -407,9 +407,17 @@ local waiting = {
         if visible:get() and match() then show_ammo(self:get(), loaded:get(), size:get()) end
     end,
     [BOX .. ":SpawnItem"] = function(self)
-        if hosting() and is_upgraded(self:get()) then
-            red.opened(self:get(), options, game.WaveManagerComponent.CurrentWave)
-        end
+        if not hosting() or not is_upgraded(self:get()) then return end
+        local box = self:get()
+        -- Not in here: UE4SS holds a lock while a hook runs. If the new gun still
+        -- has to be loaded, the game waits for its loading thread and that one for
+        -- the lock, so the game freezes.
+        ExecuteInGameThreadWithDelay(1, function()
+            try("filling a red box", function()
+                if not hosting() or not valid(box) or not box.bIsOpen or not is_upgraded(box) then return end
+                red.opened(box, options, game.WaveManagerComponent.CurrentWave)
+            end)
+        end)
     end,
 }
 for path, run in pairs(special.hooks(options)) do

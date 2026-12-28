@@ -11,7 +11,11 @@ local log = {}
 function print(text) log[#log + 1] = text end
 local loops, later, hooks, map_loaded = {}, {}, {}, nil
 function LoopInGameThreadWithDelay(_, run) loops[#loops + 1] = run end
-function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
+local slow = {} -- what waits much longer than a map takes to load
+function ExecuteInGameThreadWithDelay(delay, run)
+    local list = delay >= 10000 and slow or later
+    list[#list + 1] = run
+end
 function RegisterHook(path, run) hooks[path] = run end
 function RegisterInitGameStatePostHook(run) map_loaded = run end
 function StaticFindObject() return nil end
@@ -161,6 +165,45 @@ menu.travelling()
 menu.hosting("/Game/TDM_Airsoft", true)
 arrive("/TDM_Airsoft.", none)
 shows("Nobody can join this game.")
+
+wait_until_gone()
+
+-- Opens the lobby as a party, takes everyone to a match, and on to the next map.
+local LOBBY = "/Game/Map/Lobby/Lobby.Lobby:PersistentLevel.Controller"
+local host = object({ ServerConnection = none })
+menu.travelling()
+menu.hosting("/Game/Map/Lobby/Lobby", true)
+same(menu.in_party(), false)
+arrive(LOBBY, host)
+shows("The party is open.")
+same(menu.in_party(), true)
+same(sent[#sent]:find(";Lobby/", 1, true) ~= nil, true)
+wait_until_gone()
+menu.starting()
+arrive("/Game/GM_Maps/Zombie/ZB_Asylum.ZB_Asylum:PersistentLevel.Controller", host)
+same(menu.in_party(), false)
+same(sent[#sent]:find(";ZB_Asylum/", 1, true) ~= nil, true)
+second()
+same(shown, nil)
+arrive("/Game/GM_Maps/Zombie/ZB_Village.ZB_Village:PersistentLevel.Controller", host)
+same(sent[#sent]:find(";ZB_Village/", 1, true) ~= nil, true)
+arrive(LOBBY, none) -- the game's own way back
+same(sent[#sent], "/")
+same(menu.in_party(), false)
+
+-- By address, Steam friends are not told. The match doesn't start.
+menu.travelling()
+menu.hosting("/Game/Map/Lobby/Lobby", false)
+local before = #sent
+arrive(LOBBY, host)
+same(menu.in_party(), true)
+wait_until_gone()
+menu.starting()
+for _, run in ipairs(slow) do run() end -- also the one from the match that did start
+shows("The match did not start.")
+same(menu.in_party(), true)
+same(#sent, before)
+wait_until_gone()
 
 for _, line in ipairs(log) do
     assert(not line:find("failed", 1, true), line)

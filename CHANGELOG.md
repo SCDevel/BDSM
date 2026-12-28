@@ -2,6 +2,26 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.0-beta.6
+
+Sixth beta, for Bodycam 0.9.4 (build 27627648).
+
+- Party: OPEN PARTY on the PLAY page, or `bdsm party`, opens your main lobby to others. They join you there from the FRIENDS page or by invite. START then takes everyone to the match you chose.
+- After a map vote, Steam friends now see the new map instead of the old one.
+- **Zombies: Extended Edition**
+  - Should fix the game freezing for the host when a red box is opened.
+
+**Please test:** opening a party worked in a first try. Joining one, START, and the fix for red boxes have not been tried in a match yet. If the game freezes, please report what you did just before under Issues, with the `logs.zip` from the ABOUT page.
+
+**Known problems:**
+- Zombies: after a map vote, no zombies appear on the next map. The same may happen when a party starts a zombies match. Then go back to the main lobby with LEAVE and host the match with HOST.
+- Hosting again from inside a match can fail. Go back to the main lobby first.
+- A player who joined reported that aiming down sights sometimes doesn't work fully. The cause isn't known yet.
+
+**Known limits:** everyone in a game needs the same version of the zombies mod, turned on. Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. The game's own PLAY button and party menu are not connected to BDSM yet, so use the BDSM tab.
+
+**Install:** put `BDSM.exe` into a new folder, outside the game's folder, and start it. On Linux, also download `run-proton.sh` and start that instead. You need your own copy of Bodycam from Steam; this download contains no game files. If you have an earlier beta, it offers this update at the start, if updates are set to beta.
+
 ## 9.4.0-beta.5
 
 Fifth beta, for Bodycam 0.9.4 (build 27627648).

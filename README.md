@@ -39,7 +39,8 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 |---|---|
 | `bdsm host <mode> <map>` | host a game through Steam, for example `bdsm host tdm airsoft` |
 | `bdsm host <mode> <map> direct` | host a game that others join by address |
-| `bdsm join <ip>[:port]` | join a game by address |
+| `bdsm party` | open the main lobby as a party; add `direct` to let others join by address |
+| `bdsm join <ip>[:port]` | join a game or party by address |
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
 | `bdsm settings` | open the menu |
@@ -48,8 +49,9 @@ The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tab
 ### With Steam friends
 
 1. Everyone starts Bodycam through BDSM, with the same game version and the same required mods.
-2. One player hosts on the PLAY page with the connection STEAM.
+2. One player presses OPEN PARTY on the PLAY page, with the connection STEAM, or hosts a match directly with HOST.
 3. The others press JOIN next to that player on the FRIENDS page, or accept an invite sent from there.
+4. In a party, everyone meets in the host's lobby. The host chooses mode and map on the PLAY page and presses START, which takes everyone along.
 
 Send invites only to friends who already have Bodycam open through BDSM. Otherwise Steam starts their normal game, which can't join. While you host, your Steam friends in Bodycam can see your map, port, game version, and the names and versions of your required mods.
 

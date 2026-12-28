@@ -119,25 +119,45 @@ local function play_page(session, state, place)
         session.with_steam = not session.with_steam
         done("")
     end
-    local rows = {
-        { heading = "Host a game" },
+    local rows = {}
+    if state.party then
+        rows = {
+            { heading = "Party" },
+            { label = "Others can join you in this lobby", button = "CLOSE", press = pages.actions.leave },
+            { text = "Choose a match below. START takes everyone in the party along.", dim = true },
+        }
+    elseif state.in_lobby then
+        rows = {
+            { heading = "Party" },
+            { label = "Meet in this lobby before a match", button = "OPEN PARTY", press = function(done)
+                pages.actions.party(session.with_steam, done)
+            end },
+        }
+    end
+    local host_rows = {
+        { heading = state.party and "Start a match" or "Host a game" },
         { label = "Mode", value = maps.mode_name(state.mode), less = mode(-1), more = mode(1) },
         { label = "Map", value = state.map, less = map(-1), more = map(1) },
-        {
+    }
+    for _, row in ipairs(host_rows) do rows[#rows + 1] = row end
+    -- A party keeps its connection.
+    if not state.party then
+        rows[#rows + 1] = {
             label = "Connection",
             value = session.with_steam and "STEAM" or "DIRECT",
             less = connection,
             more = connection,
-        },
-        {
-            label = session.with_steam and "Steam friends can join" or "Anyone who can reach your address can join",
-            button = "HOST",
-            press = function(done)
-                pages.actions.host(maps.find(state.mode, state.map), session.with_steam, done)
-            end,
-        },
-        { heading = "Join a game" },
+        }
+    end
+    rows[#rows + 1] = {
+        label = state.party and "Everyone in the party comes along"
+            or session.with_steam and "Steam friends can join" or "Anyone who can reach your address can join",
+        button = state.party and "START" or "HOST",
+        press = function(done)
+            pages.actions.host(maps.find(state.mode, state.map), session.with_steam, done)
+        end,
     }
+    rows[#rows + 1] = { heading = "Join a game or party" }
     if state.notice then rows[#rows + 1] = { text = state.notice } end
     -- The tablet gets no typed text.
     if place == "screen" then
@@ -185,11 +205,12 @@ local function friends_page(_, state)
             done("")
         end },
         { text = hosting and "Players must have Bodycam open through BDSM before they accept an invite."
-            or "To invite players, first host a game on the PLAY page with the connection STEAM.", dim = true },
+            or "To invite players, first open a party or host a game on the PLAY page, with the connection STEAM.", dim = true },
     }
     if state.notice then rows[#rows + 1] = { text = state.notice } end
     for _, friend in ipairs(state.friends) do
-        local row = { label = friend.name, value = friend.game and "HOSTING " .. (friend.game.map or "") or nil }
+        local map = friend.game and (friend.game.map or "")
+        local row = { label = friend.name, value = map and (map == "Lobby" and "IN A PARTY" or "HOSTING " .. map) or nil }
         if friend.game then
             row.button = "JOIN"
             row.press = function(done)

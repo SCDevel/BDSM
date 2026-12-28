@@ -444,6 +444,15 @@ same(message:find("not an address", 1, true) ~= nil, true)
 same(pcall(play_row, "Address", "tablet"), false)
 same(play_row("Join by address", "tablet").button, "TYPE ADDRESS")
 same(pcall(play_row, "main lobby"), false)
+pages.actions.party = function(with_steam) went = "party" .. (with_steam and " steam" or "") end
+session.with_steam = true
+play_row("Meet in this lobby").press(function() end)
+same(went, "party steam")
+play.party = true
+same(play_row("Others can join you").button, "CLOSE")
+same(play_row("Everyone in the party").button, "START")
+for _, one in ipairs(pages.list[1].rows(session, play, "screen")) do same(one.label ~= "Connection", true) end
+play.party = nil
 play.in_lobby = false
 same(play_row("main lobby").button, "LEAVE")
 

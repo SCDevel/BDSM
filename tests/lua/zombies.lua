@@ -138,6 +138,7 @@ local function holds(gun, wanted) same(table.concat(gun.MagazineManager.Magazine
 
 local none = object("None")
 none.alive = false
+local in_hook = false
 local function new_box(class, places)
     local box = object(class, { RespawnTime = 120.0, SpawnedItems = list({}, function() return none end), bIsOpen = false, WepSpawn = {} })
     box.BodycamInteractable = {
@@ -146,17 +147,24 @@ local function new_box(class, places)
     }
     function box:UpdateDoor() end
     function box:GetDistanceTo() return 10 end
-    function box:SpawnItemForSlot() return new_gun({ 17, 17, 17, 17 }) end
+    -- Called by the mod inside a hook, this can freeze the real game.
+    function box:SpawnItemForSlot()
+        assert(not in_hook, "a gun is made inside a hook")
+        return new_gun({ 17, 17, 17, 17 })
+    end
     function box:OnRep_bIsOpen()
         self.locked = self.bIsOpen
         if not self.bIsOpen then return end
-        for place = 1, places do self.SpawnedItems[place] = self:SpawnItemForSlot() end
+        for place = 1, places do self.SpawnedItems[place] = new_gun({ 17, 17, 17, 17 }) end
         hooks[OPEN][1](param(self))
     end
     function box:open()
         if self.locked or self.bIsOpen then return end
         self.bIsOpen = true
+        in_hook = true
         self:OnRep_bIsOpen()
+        in_hook = false
+        run_later()
     end
     boxes[#boxes + 1] = box
     return box
