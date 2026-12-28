@@ -2,48 +2,33 @@
 --   * guns have a limited number of magazines instead of endless ones, unless
 --     that is switched off;
 --   * mystery boxes can be used again in every round, or as chosen;
---   * with limited ammo, checking the magazine (hold R) also shows all rounds
---     that are left.
+--   * red boxes give random guns with special ammo, see red.lua and special.lua;
+--   * checking the magazine (hold R) also shows all rounds that are left, if
+--     ammo is limited, and the kind of special ammo.
 -- The host decides about magazines and boxes, so everyone needs the mod. Other
 -- modes are not changed.
 
-local rounds, boxes = require("rounds"), require("boxes")
-local apply_style, apply_limit -- set below
+local tools, rounds, boxes, crates = require("tools"), require("rounds"), require("boxes"), require("crates")
+local red, special = require("red"), require("special")
+local say, try, valid, in_level = tools.say, tools.try, tools.valid, tools.in_level
+
+local apply_style, apply_limit, apply_red -- set below
 local options = require("BDSM").options("zombies", function(key)
     if key == "box_refill" then apply_style() end
     if key == "limit_ammo" then apply_limit() end
+    if key == "red_boxes" or key == "red_first" or key == "red_every" then apply_red() end
 end)
 
 local INTERVAL = 500
 -- Lets the game finish equipping a gun before its magazines are replaced.
 local EQUIP_DELAY = 50
--- A box's gun that nobody took is still this close to it, in centimetres.
-local BOX_REACH = 200
-
--- Stands for "never" as the time after which the game refills a box, in seconds.
-local NEVER = 1000000
 
 local ENDLESS = "Gameplay.Weapons.InfiniteMag"
 local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent"
 local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Reload_Base.GA_Reload_Base_C"
 local MATCH = "/Game/GM/Zombie/Gamemode/GT_zombie.GT_zombie_C"
 local GUN = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C"
-
-local function say(text, ...) print(("[zombies] " .. text .. "\n"):format(...)) end
-
--- Runs `run`; a failure is written to the log once, not at every attempt.
-local reported = {}
-local function try(what, run, ...)
-    local ok, problem = pcall(run, ...)
-    if not ok and not reported[what] then
-        reported[what] = true
-        say("%s: %s", what, tostring(problem))
-    end
-    return ok
-end
-
-local function valid(object) return object and object:IsValid() or false end
-local function in_level(object) return object:GetFullName():find("PersistentLevel", 1, true) ~= nil end
+local BOX = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C"
 
 -- The state of the running zombies match, or nil in the lobby and other modes.
 local game
@@ -111,12 +96,10 @@ end
 
 local function is_from_box(gun)
     local address = gun:GetAddress()
-    for _, box in ipairs(FindAllOf("BP_RandomItemBoxMaster_C") or {}) do
-        if valid(box) and in_level(box) then
-            for index = 1, #box.SpawnedItems do
-                local item = box.SpawnedItems[index]
-                if valid(item) and item:GetAddress() == address then return true end
-            end
+    for _, box in ipairs(crates.all()) do
+        for index = 1, #box.SpawnedItems do
+            local item = box.SpawnedItems[index]
+            if valid(item) and item:GetAddress() == address then return true end
         end
     end
     return false
@@ -145,7 +128,7 @@ local function supply(gun, loaded)
     local size = loaded
     for index = 1, #manager.Magazines do size = math.max(size, manager.Magazines[index]) end
 
-    local starting = not is_from_box(gun)
+    local starting = not red.has_given(gun) and not is_from_box(gun)
     if starting and valid(owner) then
         local name = owner:GetFullName()
         starting = not armed[name]
@@ -153,7 +136,8 @@ local function supply(gun, loaded)
     end
 
     local count = rounds.magazines(options, starting)
-    set_magazines(manager, rounds.pack((count - 1) * size, size))
+    local more = red.has_given(gun) and options.red_ammo or 1
+    set_magazines(manager, rounds.pack(rounds.spare(count, size, more), size))
     say("%s gun: %d magazines of %d, %d rounds besides the loaded %d",
         starting and "starting" or "new", count, size, spare_rounds(manager), loaded)
 end
@@ -269,70 +253,61 @@ end
 
 -- 2. Boxes ------------------------------------------------------------------
 
+-- Whether an item near a box belongs to a player.
+local function in_use(item) return valid(item.CharacterOwner) or supplied[item:GetFullName()] == true end
+
+-- Red boxes have their own rules, unless those are switched off.
+local function is_upgraded(box) return options.red_boxes and crates.is_red(box) end
+
 local function reset_boxes()
     local count = 0
-    for _, box in ipairs(FindAllOf("BP_RandomItemBoxMaster_C") or {}) do
-        if valid(box) and in_level(box) and box.bIsOpen then
-            for index = 1, #box.SpawnedItems do
-                local item = box.SpawnedItems[index]
-                if valid(item) and not valid(item.CharacterOwner) and not supplied[item:GetFullName()]
-                    and box:GetDistanceTo(item) < BOX_REACH then
-                    item:K2_DestroyActor()
-                end
-            end
-            -- The box only fills a place whose last item is gone, so it has to
-            -- forget the ones that were taken. Reading past the end of an empty
-            -- list adds an empty place.
-            local places = #box.SpawnedItems
-            box.SpawnedItems:Empty()
-            for index = 1, places do local _ = box.SpawnedItems[index] end
-            box.bIsOpen = false
-            box:OnRep_bIsOpen()
-            box.BodycamInteractable:UnlockInteraction(true)
-            count = count + 1
-        end
+    for _, box in ipairs(crates.all()) do
+        if not is_upgraded(box) and crates.refill(box, in_use) then count = count + 1 end
     end
     return count
 end
 
--- Boxes' own times, by name. The game reads a box's time when it is opened.
-local times = {}
+local function box_style() return boxes.styles[options.box_refill] or boxes.styles["game default"] end
 
-local function set_timers(on)
-    for _, box in ipairs(FindAllOf("BP_RandomItemBoxMaster_C") or {}) do
-        if valid(box) and in_level(box) then
-            local name = box:GetFullName()
-            if on then
-                if times[name] then box.RespawnTime = times[name] end
-                times[name] = nil
-            elseif not times[name] then
-                times[name] = box.RespawnTime
-                box.RespawnTime = NEVER
-            end
-        end
-    end
+local function set_timers()
+    local timer = box_style().timer == true
+    for _, box in ipairs(crates.all()) do crates.set_timer(box, timer and not is_upgraded(box)) end
 end
 
-local function box_style() return boxes.styles[options.box_refill] or boxes.styles["game default"] end
+local function hosting() return match() and game:HasAuthority() and valid(game.WaveManagerComponent) end
 
 -- After a change in the menu. Boxes that were opened while the timer was off
 -- would stay empty, so they are refilled when it is switched on.
+local had_timer
 function apply_style()
     try("box style", function()
-        if not match() or not game:HasAuthority() then return end
-        local style = box_style()
-        local was_off = next(times) ~= nil
-        set_timers(style.timer == true)
-        if style.timer and was_off then reset_boxes() end
+        if not hosting() then return end
+        set_timers()
+        local timer = box_style().timer == true
+        if timer and had_timer == false then reset_boxes() end
+        had_timer = timer
         say("mystery boxes refill: %s", tostring(options.box_refill))
+    end)
+end
+
+function apply_red()
+    try("red boxes", function()
+        if not hosting() then return end
+        set_timers()
+        red.update(options, game.WaveManagerComponent.CurrentWave, false, in_use)
+        say("red boxes: %s, from round %d, every %d rounds", options.red_boxes and "on" or "off",
+            math.floor(options.red_first), math.floor(options.red_every))
     end)
 end
 
 -- 3. Magazine check ---------------------------------------------------------
 
-local function show_total(gun, loaded, size)
-    local spare = spare_rounds(gun.MagazineManager)
-    gun.HudMagazine.AmmoText:SetText(FText(("%d/%d (%d)"):format(loaded, size, loaded + spare)))
+-- All rounds that are left, if ammo is limited, and the kind of special ammo.
+local function show_ammo(gun, loaded, size)
+    local text, kind = ("%d/%d"):format(loaded, size), special.of(gun)
+    if options.limit_ammo then text = ("%s (%d)"):format(text, loaded + spare_rounds(gun.MagazineManager)) end
+    if kind then text = text .. "\n" .. kind.name end
+    if kind or options.limit_ammo then gun.HudMagazine.AmmoText:SetText(FText(text)) end
 end
 
 -- Blueprint functions can only be hooked once the game has loaded them. These
@@ -347,9 +322,17 @@ local waiting = {
         if match() then reload_ended(self:get(), cancelled:get()) end
     end,
     [GUN .. ":SetMagCheckHudVisibility"] = function(self, visible, loaded, size)
-        if visible:get() and options.limit_ammo and match() then show_total(self:get(), loaded:get(), size:get()) end
+        if visible:get() and match() then show_ammo(self:get(), loaded:get(), size:get()) end
+    end,
+    [BOX .. ":SpawnItem"] = function(self)
+        if hosting() and is_upgraded(self:get()) then
+            red.opened(self:get(), options, game.WaveManagerComponent.CurrentWave)
+        end
     end,
 }
+for path, run in pairs(special.hooks) do
+    waiting[path] = function(...) if match() then run(...) end end
+end
 local function hook_loaded()
     for path, run in pairs(waiting) do
         if valid(StaticFindObject(path)) then
@@ -359,24 +342,46 @@ local function hook_loaded()
     end
 end
 
+-- The players' pawns with the gun each has in hand.
+local function held_guns()
+    local held = {}
+    each_player(function(pawn)
+        local abilities = ability_library():GetAbilitySystemComponent(pawn)
+        local manager = valid(abilities) and in_hand[abilities:GetFullName()]
+        local gun = valid(manager) and manager:GetOwner()
+        if valid(gun) then held[#held + 1] = { pawn = pawn, gun = gun } end
+    end)
+    return held
+end
+
 local wave
+local function left_match()
+    wave, supplied, armed, had_timer = nil, {}, {}, nil
+    in_hand, taken_from, reloading = {}, {}, {}
+    crates.left_match()
+    red.left_match()
+    try("special ammo", special.left_match)
+end
+
 LoopInGameThreadWithDelay(INTERVAL, function()
-    if not match() then
-        wave, supplied, armed = nil, {}, {}
-        in_hand, taken_from, reloading, times = {}, {}, {}, {}
-        return
-    end
+    if not match() then return left_match() end
     try("hooks", hook_loaded)
     if options.limit_ammo then try("players", each_player, make_finite) end
+    try("special ammo", function() special.step(held_guns()) end)
     try("rounds", function()
-        if not game:HasAuthority() or not valid(game.WaveManagerComponent) then return end
+        if not hosting() then return end
+        red.step(options, #game.PlayerArray, in_use)
         local now = game.WaveManagerComponent.CurrentWave
         if now == wave then return end
-        if not wave then say("mystery boxes refill: %s", tostring(options.box_refill)) end
-        -- Again in every round, for boxes in parts of the map that load later.
-        local style = box_style()
-        set_timers(style.timer == true)
-        if wave and boxes.refill(style, now) then say("round %d: refilled %d boxes", now, reset_boxes()) end
+        if not wave then
+            apply_style()
+            apply_red()
+        else
+            -- Again in every round, for boxes in parts of the map that load later.
+            set_timers()
+            if boxes.refill(box_style(), now) then say("round %d: refilled %d boxes", now, reset_boxes()) end
+            if options.red_boxes then red.update(options, now, true, in_use) end
+        end
         wave = now
     end)
 end)

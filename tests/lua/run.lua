@@ -39,6 +39,9 @@ same(table.concat(rounds.pack(85, 17), ","), "17,17,17,17,17")
 same(table.concat(rounds.pack(40, 17), ","), "17,17,6")
 same(#rounds.pack(0, 17), 0)
 same(#rounds.pack(10, 0), 0)
+same(rounds.spare(6, 17, 1), 85)
+same(rounds.spare(6, 17, 1.1), 95) -- 112 in all
+same(rounds.spare(1, 17, 1), 0)
 
 local boxes = require("boxes")
 local function refills(name)
@@ -51,10 +54,27 @@ same(refills("every 3 rounds"), "4,7,10")
 same(refills("every 5 rounds"), "6,11")
 same(refills("only once"), "")
 same(refills("game default"), "")
+local red = {}
+for round = 1, 14 do if boxes.red_refill(5, 3, round) then red[#red + 1] = round end end
+same(table.concat(red, ","), "5,8,11,14")
+same(boxes.red_refill(1, 1, 1), true)
+
+-- Only kinds that are switched on are chosen, and mod.toml has a switch for each.
+local kinds = require("kinds")
+local switches = {}
+for id in io.open("mods/zombies/mod.toml"):read("a"):gmatch("%[options%.ammo_(%w+)%]") do switches[id] = true end
+for place, kind in ipairs(kinds.list) do
+    assert(switches[kind.id], kind.id)
+    same(kinds.choose({ ["ammo_" .. kind.id] = true }), place)
+    switches[kind.id] = nil
+end
+same(next(switches), nil)
+same(kinds.choose({}), nil)
+
 -- Every choice in mod.toml has a style and the other way round.
 local known = 0
 for line in io.lines("mods/zombies/mod.toml") do
-    if line:find("^choices") then
+    if line:find("^choices") and line:find("every round") then
         for name in line:gmatch('"([^"]+)"') do
             known = known + 1
             assert(boxes.styles[name], name)

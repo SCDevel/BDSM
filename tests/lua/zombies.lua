@@ -1,0 +1,396 @@
+-- Plays through the zombies mod with stand-ins for the game and UE4SS.
+-- Run from the repository: lua tests/lua/zombies.lua
+package.path = "mods/zombies/Scripts/?.lua;" .. package.path
+
+local options = {
+    limit_ammo = true, starting_magazines = 3.0, min_magazines = 5.0, max_magazines = 5.0, box_refill = "every round",
+    red_boxes = true, red_ammo = 1.5, red_first = 3.0, red_every = 2.0, red_guns = "one",
+}
+local changed
+package.loaded.BDSM = { options = function(_, run) changed = run return options end }
+
+local function same(got, wanted)
+    if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
+end
+
+-- UE4SS ---------------------------------------------------------------------
+
+local log = {}
+function print(text) log[#log + 1] = text end
+local hooks, later, step = {}, {}, nil
+function RegisterHook(path, before, after) hooks[path] = { before, after } end
+function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
+function LoopInGameThreadWithDelay(_, run) step = run end
+local function run_later()
+    local list = later
+    later = {}
+    for _, run in ipairs(list) do run() end
+end
+-- Names and texts are plain strings here, so give strings what names have.
+function FName(text) return text end
+function FText(text) return text end
+getmetatable("").__index.ToString = function(text) return text end
+
+local function param(value) return { get = function() return value end } end
+
+local count = 0
+local function object(class, members)
+    count = count + 1
+    local address, name = count, class .. "_" .. count
+    local me = members or {}
+    me.alive = true
+    function me:IsValid() return self.alive end
+    function me:GetFullName() return class .. " Map:PersistentLevel." .. name end
+    function me:GetAddress() return address end
+    function me:HasAuthority() return true end
+    function me:GetClass() return { GetFName = function() return class end } end
+    function me:FlushNetDormancy() end
+    function me:K2_DestroyActor() self.alive = false end
+    return me
+end
+-- Reading past the end of the game's lists adds an element.
+local function list(items, new)
+    return setmetatable(items or {}, { __index = function(self, key)
+        if key == "Empty" then return function() for index = #self, 1, -1 do self[index] = nil end end end
+        if new and key == #self + 1 then rawset(self, key, new()) return rawget(self, key) end
+    end })
+end
+
+-- The game --------------------------------------------------------------------
+
+local MAGAZINES = "/Script/Bodycam.MagazineManagerComponent:"
+local RELOAD = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Reload/GA_Reload_Base.GA_Reload_Base_C:"
+local OPEN = "/Game/BodycamZombies/Environnment/WeaponsBox/BP_RandomItemBoxMaster.BP_RandomItemBoxMaster_C:SpawnItem"
+local HIT = "/Game/BodycamCore/AbilitySystem/Abilities/Weapons/Fire/GA_Fire_Base.GA_Fire_Base_C:ProcessHitEvent"
+local CHECK = "/Game/BodycamWeapons/Core/Blueprint/WEP.WEP_C:SetMagCheckHudVisibility"
+local PACE = "/Game/BodycamZombies/ZombieAI/BP_NormalZombie.BP_NormalZombie_C:AdaptSpeed"
+local BULLETS = "FXMaterialDataTable_GenericBullets$"
+local KEEPS = "Absorbance_119_E906A72E4D061790AAA8D59C0A9C5580"
+
+local tags = 1
+local ammo = object("WeaponAttributeSet", { CurrentAmmo = { CurrentValue = 17.0 }, AmmoCapacity = { CurrentValue = 17.0 } })
+local abilities = object("Abilities", { SpawnedAttributes = { ammo }, GetGameplayTagCount = function() return tags end })
+local pawn = object("Pawn", { IsLocallyControlled = function() return true end })
+local library = object("Library", {
+    GetAbilitySystemComponent = function() return abilities end,
+    RemoveLooseGameplayTags = function() tags = 0 end,
+    AddLooseGameplayTags = function() tags = tags + 1 end,
+})
+local waves = object("Waves", { CurrentWave = 1 })
+local state = object("GT_zombie_C", { PlayerArray = { { PawnPrivate = pawn } }, WaveManagerComponent = waves })
+
+local rows = { SurfaceType2 = { [KEEPS] = 0.3 }, SurfaceType8 = { [KEEPS] = 0.9 }, SurfaceType1 = { [KEEPS] = 0.0 } }
+local bullets = object("DataTable", { FindRow = function(_, name) return rows[name] end })
+local sent = 0
+local push = object("Push", { MarkPropertyDirtyFromRepIndex = function() sent = sent + 1 end })
+
+local boxes = {}
+function StaticFindObject(path)
+    if path:find("BlueprintLibrary") then return library end
+    if path:find("NetPushModelHelpers") then return push end
+    if path:find(BULLETS) then return bullets end
+    return object(path)
+end
+function StaticConstructObject()
+    return object("Holder", { InheritableOwnedTagsContainer = { CombinedTags = { GameplayTags = { {} } } } })
+end
+local in_match = true
+function FindFirstOf(class)
+    if class == "GT_zombie_C" then return in_match and state or nil end
+    return object(class)
+end
+function FindAllOf() return boxes end
+
+local function new_gun(magazines, owner)
+    local gun = object("Gun_C", { CharacterOwner = owner, ItemTags = { GameplayTags = list({}, function() return {} end) } })
+    local manager = object("Magazines", { Magazines = magazines })
+    gun.MagazineManager, gun.OnRep_bIsVisible = manager, function() end
+    function manager:GetOwner() return gun end
+    function manager:AddMagazine(amount) table.insert(self.Magazines, amount) end
+    function manager:RemoveMag(index)
+        local hook = hooks[MAGAZINES .. "RemoveMag"]
+        hook[1](param(self), param(index))
+        table.remove(self.Magazines, index + 1)
+        hook[2](param(self))
+    end
+    return gun
+end
+local function equip(gun)
+    gun.CharacterOwner = pawn
+    gun.MagazineManager:RemoveMag(0)
+    hooks[MAGAZINES .. "TryInitialize"][1](param(gun.MagazineManager), param(abilities))
+    run_later()
+end
+local function holds(gun, wanted) same(table.concat(gun.MagazineManager.Magazines, ","), wanted) end
+
+local none = object("None")
+none.alive = false
+local function new_box(class, places)
+    local box = object(class, { RespawnTime = 120.0, SpawnedItems = list({}, function() return none end), bIsOpen = false, WepSpawn = {} })
+    box.BodycamInteractable = {
+        LockInteraction = function() box.locked = true end,
+        UnlockInteraction = function() box.locked = false end,
+    }
+    function box:UpdateDoor() end
+    function box:GetDistanceTo() return 10 end
+    function box:SpawnItemForSlot() return new_gun({ 17, 17, 17, 17 }) end
+    function box:OnRep_bIsOpen()
+        self.locked = self.bIsOpen
+        if not self.bIsOpen then return end
+        for place = 1, places do self.SpawnedItems[place] = self:SpawnItemForSlot() end
+        hooks[OPEN][1](param(self))
+    end
+    function box:open()
+        if self.locked or self.bIsOpen then return end
+        self.bIsOpen = true
+        self:OnRep_bIsOpen()
+    end
+    boxes[#boxes + 1] = box
+    return box
+end
+
+local function round(number)
+    waves.CurrentWave = number
+    step()
+end
+
+-- Limited ammo ----------------------------------------------------------------
+
+local normal, red = new_box("BP_WeaponsBox_C", 1), new_box("BP_WeaponsBoxLoadout_C", 2)
+dofile("mods/zombies/Scripts/main.lua")
+step()
+same(tags, 0)
+local gun = new_gun({ 17, 17, 17, 17 })
+equip(gun)
+holds(gun, "17,17")
+
+local ability = {
+    GetAvatarActorFromActorInfo = function() return pawn end,
+    GetAbilitySystemComponentFromActorInfo = function() return abilities end,
+}
+local function reload(loaded, run)
+    ammo.CurrentAmmo.CurrentValue = loaded
+    hooks[RELOAD .. "K2_ActivateAbility"][1](param(ability))
+    run(gun.MagazineManager)
+    hooks[RELOAD .. "K2_OnEndAbility"][1](param(ability), param(false))
+    run_later()
+end
+local function full() ammo.CurrentAmmo.CurrentValue = 17.0 end
+reload(7.0, function(manager) manager:AddMagazine(7) manager:RemoveMag(0) full() end)
+holds(gun, "17,7")
+reload(4.0, function(manager) manager:AddMagazine(4) manager:RemoveMag(0) full() end)
+holds(gun, "11")
+reload(0.0, function(manager) manager:RemoveMag(0) end) -- the game lost this one
+holds(gun, "")
+same(ammo.CurrentAmmo.BaseValue, 11)
+
+-- Normal boxes ------------------------------------------------------------------
+
+normal:open()
+local left = normal.SpawnedItems[1]
+round(2)
+same(normal.bIsOpen, false)
+same(left.alive, false)
+same(#normal.SpawnedItems >= 0 and normal.RespawnTime, 1000000)
+assert(sent > 0)
+options.box_refill = "every 3 rounds"
+changed("box_refill")
+normal:open()
+
+-- Red boxes -----------------------------------------------------------------------
+
+same(red.bIsOpen and red.locked, true) -- not before round 3
+same(#red.SpawnedItems, 0)
+options.ammo_tracer = true
+round(3)
+same(normal.bIsOpen, true) -- opened in round 2, refills in round 4
+same(red.bIsOpen or red.locked, false)
+red:open()
+local special = red.SpawnedItems[1]
+same(red.SpawnedItems[2].alive, false) -- one gun, not the two of the loadout
+same(#special.ItemTags.GameplayTags, 5)
+round(4)
+same(special.alive and red.bIsOpen, true)
+round(5) -- nobody took it
+same(special.alive or red.bIsOpen, false)
+same(normal.bIsOpen, false)
+
+red:open()
+special = red.SpawnedItems[1]
+equip(special)
+holds(special, "17,17,17,17,17,17,9") -- 5 magazines of 17, times 1.5, less the loaded one
+step()
+same(red.bIsOpen, true) -- one gun per refill
+round(7)
+same(special.alive, true) -- a taken gun stays
+
+options.red_guns = "one per player"
+state.PlayerArray[2] = { PawnPrivate = pawn }
+red:open()
+red.SpawnedItems[1].CharacterOwner = pawn
+step()
+same(red.bIsOpen, false)
+red:open()
+red.SpawnedItems[1].CharacterOwner = pawn
+step()
+same(red.bIsOpen, true)
+state.PlayerArray[2] = nil
+
+options.red_boxes = false
+changed("red_boxes")
+same(red.bIsOpen, false)
+red:open()
+same(#red.SpawnedItems, 2)
+round(8)
+same(red.bIsOpen, true) -- like a normal box now: rounds 4, 7, 10
+round(10)
+same(red.bIsOpen, false)
+options.red_boxes = true
+options.red_first = 20.0
+changed("red_boxes")
+same(red.locked, true)
+red.bIsOpen, red.locked = false, false -- as if the map had only loaded it now
+red:open()
+same(red.SpawnedItems[1].alive or red.SpawnedItems[2].alive, false)
+same(red.bIsOpen, true)
+
+-- Special ammo ----------------------------------------------------------------------
+
+local function new_zombie()
+    local zombie = object("Zombie", {
+        CharacterSet = { Health = { CurrentValue = 100.0, BaseValue = 100.0 } }, CustomTimeDilation = 1.0, Speed = 75.0,
+        CharacterMovement = { MaxWalkSpeed = 450.0 }, AbilitySystemComponent = {}, TargetToGo = pawn,
+    })
+    zombie.WW_SurvivorStatus = {
+        IsDeadOrDying = function() return zombie.CharacterSet.Health.CurrentValue <= 0 end,
+        GetMaxHealth = function() return 100.0 end,
+    }
+    function zombie:IsA() return true end
+    function zombie:FinishAddComponent() end
+    function zombie:AddComponentByClass()
+        self.light = object("Light", { K2_DestroyComponent = function(light) light.alive = false end })
+        for _, name in ipairs({ "SetMobility", "SetCastShadows", "SetIntensity", "SetAttenuationRadius", "SetLightColor" }) do
+            self.light[name] = function() end
+        end
+        return self.light
+    end
+    return zombie
+end
+function abilities:BP_ApplyGameplayEffectToTarget() self.kills = (self.kills or 0) + 1 end
+
+local kinds = { "hollow", "piercing", "incendiary", "subsonic", "tracer", "cryogenic" }
+local function gun_with(id)
+    local new = new_gun({ 17, 17 })
+    for place, name in ipairs(kinds) do
+        if name == id then for index = 1, place do new.ItemTags.GameplayTags[index].TagName = "SetByCaller.DamageMultiplier" end end
+    end
+    return new
+end
+-- Hits a zombie; returns all damage of the hit, counted by the game's function.
+local function shoot(id, zombie)
+    local damage = 0
+    local fire = { WEP = gun_with(id), IsValid = function() return true end }
+    fire.GetAbilitySystemComponentFromActorInfo = ability.GetAbilitySystemComponentFromActorInfo
+    local hit = { Component = { Get = function() return object("Mesh", { GetOwner = function() return zombie end }) end } }
+    function fire:ProcessHitEvent(again, amount)
+        damage = damage + amount
+        hooks[HIT][1](param(self), param(again), param(amount))
+    end
+    fire:ProcessHitEvent(hit, 1.0)
+    return damage
+end
+local function steps(number) for _ = 1, number do step() end end
+
+same(shoot("hollow", new_zombie()), 1.6)
+same(shoot("none", new_zombie()), 1.0)
+
+local zombie = new_zombie()
+same(shoot("incendiary", zombie), 1.0)
+steps(4)
+same(zombie.CharacterSet.Health.CurrentValue, 80.0)
+same(zombie.light.alive, true)
+steps(20)
+same(zombie.CharacterSet.Health.CurrentValue, 50.0)
+same(zombie.light.alive, false)
+same(abilities.kills, nil)
+zombie.CharacterSet.Health.CurrentValue = 5.0
+shoot("incendiary", zombie)
+step()
+same(abilities.kills, 1)
+
+zombie = new_zombie()
+shoot("cryogenic", zombie)
+same(zombie.CustomTimeDilation, 0.4)
+steps(8)
+same(zombie.CustomTimeDilation, 1.0)
+
+zombie = new_zombie()
+shoot("tracer", zombie)
+steps(15)
+same(zombie.light.alive, true)
+step()
+same(zombie.light.alive, false)
+
+local function pace()
+    local far = new_zombie()
+    hooks[PACE][1](param(far))
+    return far.CharacterMovement.MaxWalkSpeed
+end
+same(pace(), 450.0)
+equip(gun_with("subsonic"))
+step()
+same(pace(), 75.0 + 375.0 * 0.25)
+
+equip(gun_with("piercing"))
+step()
+same(rows.SurfaceType8[KEEPS], 1.0)
+same(rows.SurfaceType2[KEEPS], 0.6)
+same(rows.SurfaceType1[KEEPS], 0.0)
+equip(gun_with("none"))
+step()
+same(rows.SurfaceType8[KEEPS], 0.9)
+same(rows.SurfaceType2[KEEPS], 0.3)
+
+-- The magazine check ------------------------------------------------------------------
+
+local function check(shown)
+    local text
+    shown.HudMagazine = { AmmoText = { SetText = function(_, new) text = new end } }
+    hooks[CHECK][1](param(shown), param(true), param(11), param(17))
+    return text
+end
+same(check(new_gun({ 17, 5 })), "11/17 (33)")
+same(check(gun_with("tracer")), "11/17 (45)\nTracer")
+
+-- Switching the limit off gives the endless magazines back, unless the player has
+-- another gun by now, which brings its own.
+tags = 1
+step()
+same(tags, 0)
+options.limit_ammo = false
+changed("limit_ammo")
+same(tags, 1)
+step()
+same(tags, 1)
+same(check(new_gun({ 17, 5 })), nil)
+same(check(gun_with("tracer")), "11/17\nTracer")
+gun = new_gun({ 30, 30, 30, 30 })
+equip(gun)
+holds(gun, "30,30,30")
+ammo.CurrentAmmo.CurrentValue = 12.0
+options.limit_ammo = true
+changed("limit_ammo")
+same(tags, 0)
+holds(gun, "30,30,30,30")
+
+-- Leaving a match while holding such a gun must not keep the changed numbers.
+equip(gun_with("piercing"))
+step()
+same(rows.SurfaceType8[KEEPS], 1.0)
+state.alive, in_match = false, false
+step()
+same(rows.SurfaceType8[KEEPS], 0.9)
+
+-- Anything that failed inside the mod ends up in its log.
+for _, line in ipairs(log) do assert(not line:find("lua:%d+:"), line) end
+io.write("zombies mod: ok\n")

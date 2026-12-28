@@ -1,7 +1,8 @@
--- When mystery boxes refill, by the name of the choice in mod.toml.
+-- When mystery boxes refill.
 local boxes = {}
 
--- `rounds`: refill in every so many rounds. `timer`: keep the game's own timer.
+-- By the name of the choice in mod.toml. `rounds`: refill in every so many
+-- rounds. `timer`: keep the game's own timer.
 boxes.styles = {
     ["every round"] = { rounds = 1 },
     ["every round + timer"] = { rounds = 1, timer = true },
@@ -16,6 +17,11 @@ boxes.styles = {
 -- "every 3 rounds" means rounds 4, 7, 10 and so on.
 function boxes.refill(style, now)
     return style.rounds ~= nil and now > 1 and (now - 1) % style.rounds == 0
+end
+
+-- The same for red boxes, which are first available in round `first`.
+function boxes.red_refill(first, every, now)
+    return now >= first and (now - first) % every == 0
 end
 
 return boxes

@@ -30,7 +30,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: luac5.4 -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/zombies/Scripts/*.lua
-      - run: lua5.4 tests/lua/run.lua
+      - run: lua5.4 tests/lua/run.lua && lua5.4 tests/lua/zombies.lua
 
   windows:
     runs-on: windows-latest

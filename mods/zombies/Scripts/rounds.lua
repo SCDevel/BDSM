@@ -9,6 +9,10 @@ function rounds.magazines(options, starting)
     return math.random(low, high)
 end
 
+-- Rounds besides the loaded magazine, for `count` magazines of `size` and `more`
+-- times as many rounds as usual.
+function rounds.spare(count, size, more) return math.max(0, math.floor(count * size * more + 0.5) - size) end
+
 -- Spreads spare rounds over full magazines; what is left goes into the last one.
 function rounds.pack(spare, size)
     local list = {}

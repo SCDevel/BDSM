@@ -1,6 +1,6 @@
 id = "zombies"
 name = "Zombies: Extended Edition"
-version = "0.5.0"
+version = "0.6.0"
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]
@@ -45,3 +45,84 @@ section = "Mystery boxes"
 type = "choice"
 default = "every round"
 choices = ["every round", "every round + timer", "every 2 rounds", "every 3 rounds", "every 5 rounds", "only once", "game default"]
+
+# Red boxes are the ones that give the guns of the player's loadout in the normal
+# game. Off: they do that again, and refill like the other boxes.
+[options.red_boxes]
+name = "Random gun with special ammo"
+section = "Red boxes"
+type = "toggle"
+default = true
+
+# How many rounds these guns get, compared with other guns. Only with limited ammo.
+[options.red_ammo]
+name = "Ammo multiplier"
+section = "Red boxes"
+type = "number"
+default = 1.1
+min = 1
+max = 5
+step = 0.1
+
+[options.red_first]
+name = "First round available"
+section = "Red boxes"
+type = "number"
+default = 5
+min = 1
+max = 50
+step = 1
+
+# A gun that nobody took by then is lost.
+[options.red_every]
+name = "Rounds until the next refill"
+section = "Red boxes"
+type = "number"
+default = 3
+min = 1
+max = 50
+step = 1
+
+[options.red_guns]
+name = "Guns per refill"
+section = "Red boxes"
+type = "choice"
+default = "one"
+choices = ["one", "one per player"]
+
+# A gun from a red box has one of the kinds that are on.
+[options.ammo_hollow]
+name = "Hollow point: more damage"
+section = "Special ammo"
+type = "toggle"
+default = true
+
+[options.ammo_piercing]
+name = "Armor piercing: goes through"
+section = "Special ammo"
+type = "toggle"
+default = true
+
+[options.ammo_incendiary]
+name = "Incendiary: burns zombies"
+section = "Special ammo"
+type = "toggle"
+default = true
+
+[options.ammo_subsonic]
+name = "Subsonic: far zombies slower"
+section = "Special ammo"
+type = "toggle"
+default = true
+
+[options.ammo_tracer]
+name = "Tracer: lights up zombies"
+section = "Special ammo"
+type = "toggle"
+default = true
+
+[options.ammo_cryogenic]
+name = "Cryogenic: slows zombies"
+section = "Special ammo"
+type = "toggle"
+default = true
