@@ -28,4 +28,5 @@
 - no secrets in the repo
 - UE4SS version + hash stay pinned
 - use skills: REA, rust-skills
+- tests: use scripts and logs to check results where possible; keep taking and checking screenshots to a minimum
 - fmt, clippy, tests before saying done
