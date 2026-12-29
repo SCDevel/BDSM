@@ -15,6 +15,8 @@ map_file.MAX_PIECES = 5000
 local MAX_JSON = 4 * 1024 * 1024
 local FARTHEST = 200000 -- centimetres from the centre of the map
 local LONGEST_LIST = 1000
+local MOST_ASSETS = 5000
+local LARGEST_SCALE = 100
 local LIGHTS = { directional = true, point = true, spot = true, sky = true }
 
 local function fail(...) error(("map.json: " .. ...), 0) end
@@ -43,6 +45,13 @@ local function name(value, what)
     return value
 end
 
+-- A path to something that the game has. Returns it as the engine wants it: folder/name.name
+local function asset(value, what)
+    local own = type(value) == "string" and #value <= 256 and value:match("^/Game/[%w_/-]*[%w_-]$")
+    if not own or value:find("//", 1, true) then fail(what .. " must be a path that starts with /Game/, without a file ending") end
+    return own .. "." .. own:match("[^/]+$")
+end
+
 local function flag(value, what, default)
     if value == nil then return default end
     if type(value) ~= "boolean" then fail(what .. " must be true or false") end
@@ -50,11 +59,12 @@ local function flag(value, what, default)
 end
 
 -- Reads each entry of a list that can be left out. `what` is for the texts, such as "zones[2]".
-local function each(data, key, read)
+local function each(data, key, read, longest)
+    longest = longest or LONGEST_LIST
     local list, result = data[key], {}
     if list == nil then return result end
     if type(list) ~= "table" or next(list) and #list == 0 then fail(key .. " must be a list") end
-    if #list > LONGEST_LIST then fail(key .. " has more than " .. LONGEST_LIST .. " entries") end
+    if #list > longest then fail(key .. " has more than " .. longest .. " entries") end
     for index, one in ipairs(list) do
         local what = ("%s[%d]"):format(key, index)
         if type(one) ~= "table" then fail(what .. " must be an object") end
@@ -80,14 +90,24 @@ local function read_zone(one, what)
     return zone
 end
 
+local function rotation(value, what)
+    local angles = triple(value or { 0, 0, 0 }, what .. ".rotation", -360, 360)
+    return { Pitch = angles.X, Yaw = angles.Y, Roll = angles.Z }
+end
+
+local function read_asset(one, what)
+    local scale = triple(one.scale or { 1, 1, 1 }, what .. ".scale", -LARGEST_SCALE, LARGEST_SCALE)
+    if scale.X == 0 or scale.Y == 0 or scale.Z == 0 then fail(what .. ".scale can't be 0") end
+    return { asset = asset(one.asset, what .. ".asset"), place = place(one.place, what), scale = scale,
+        rotation = rotation(one.rotation, what), solid = flag(one.solid, what .. ".solid", true) }
+end
+
 local function read_light(one, what)
     if not LIGHTS[one.type] then fail(what .. ".type must be directional, point, spot or sky") end
-    local turned, colour = one.rotation or { 0, 0, 0 }, one.colour or { 1, 1, 1 }
-    local angles = triple(turned, what .. ".rotation", -360, 360)
-    local rgb = triple(colour, what .. ".colour", 0, 1)
+    local rgb = triple(one.colour or { 1, 1, 1 }, what .. ".colour", 0, 1)
     local light = { type = one.type, intensity = number(one.intensity, what .. ".intensity", 0, 1e7),
         place = place(one.place or { 0, 0, 0 }, what), shadows = flag(one.shadows, what .. ".shadows", true),
-        rotation = { Pitch = angles.X, Yaw = angles.Y, Roll = angles.Z },
+        rotation = rotation(one.rotation, what),
         colour = { R = rgb.X, G = rgb.Y, B = rgb.Z, A = 1.0 } }
     if one.type == "point" or one.type == "spot" then light.radius = number(one.radius, what .. ".radius", 1, 100000) end
     if one.type == "spot" then
@@ -138,6 +158,12 @@ function map_file.read(text)
         return { name = name(one.name, what .. ".name"), place = place(one.place, what), yaw = yaw(one.yaw, what),
             size = one.size and size(one.size, what) or nil }
     end), "markers")
+    map.assets = each(data, "assets", read_asset, MOST_ASSETS)
+    map.materials = {}
+    each(data, "materials", function(one, what)
+        if type(one.name) ~= "string" then fail(what .. ".name must be the name of a material in map.glb") end
+        map.materials[one.name:lower()] = asset(one.asset, what .. ".asset")
+    end)
     map.triggers = each(data, "triggers", function(one, what)
         return { event = name(one.event, what .. ".event"), place = place(one.place, what), size = size(one.size, what),
             once = flag(one.once, what .. ".once", true) }

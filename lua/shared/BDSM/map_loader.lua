@@ -29,6 +29,14 @@ end
 
 function map_loader.place(place) return { X = place.X + ORIGIN.X, Y = place.Y + ORIGIN.Y, Z = place.Z + ORIGIN.Z } end
 
+-- Something of the game, which may not be loaded yet. Returns nil if there is no such thing.
+local function from_game(path, class)
+    local found = StaticFindObject(path)
+    if not core.valid(found) then found = LoadAsset(path) end
+    if core.valid(found) and found:IsA(class) then return found end
+    print(("[BDSM] map: the game has no %s %s\n"):format(class:match("[^.]+$"), path:match("^[^.]+")))
+end
+
 local function spawn(world, class, place)
     local actor = world:SpawnActor(object(class), place or ORIGIN, STRAIGHT)
     if not core.valid(actor) then error("the game could not place a " .. class:match("[^.]+$"), 0) end
@@ -49,13 +57,50 @@ local function import(path)
     return meshes
 end
 
-local function show(world, mesh)
+-- `materials`: the game's own ones that are shown instead, by the name in map.glb.
+local function show(world, mesh, materials)
     local actor = spawn(world, "/Script/Engine.StaticMeshActor")
     local component = actor.StaticMeshComponent
     component:SetMobility(MOVABLE) -- the mesh can't be set otherwise
     component:SetStaticMesh(mesh)
+    if next(materials) then
+        for index = 0, component:GetNumMaterials() - 1 do
+            local own = component:GetMaterial(index)
+            local other = core.valid(own) and materials[own:GetFName():ToString():lower()]
+            if other then component:SetMaterial(index, other) end
+        end
+    end
     component:SetCollisionEnabled(0)
     component:SetMobility(STATIC)
+end
+
+-- Places the game's own meshes. They come with their own collision. Returns how many there are,
+-- and makes the box from `low` to `high` larger where needed.
+local function add_assets(world, assets, low, high)
+    local meshes, count = {}, 0
+    for _, one in ipairs(assets) do
+        if meshes[one.asset] == nil then meshes[one.asset] = from_game(one.asset, "/Script/Engine.StaticMesh") or false end
+        local mesh = meshes[one.asset]
+        if mesh then
+            local actor = spawn(world, "/Script/Engine.StaticMeshActor", map_loader.place(one.place))
+            local component = actor.StaticMeshComponent
+            component:SetMobility(MOVABLE)
+            component:SetStaticMesh(mesh)
+            actor:SetActorScale3D(one.scale)
+            actor:K2_SetActorRotation(one.rotation, false) -- SpawnActor mixes up pitch and roll
+            component:SetMobility(STATIC)
+            -- After that: it goes back to the mesh's own setting.
+            component:SetCollisionProfileName(FName(one.solid and "BlockAll" or "NoCollision"), true)
+            local middle, half = {}, {}
+            actor:GetActorBounds(false, middle, half, false)
+            for axis in pairs(low) do
+                low[axis] = math.min(low[axis], middle[axis] - half[axis] - ORIGIN[axis])
+                high[axis] = math.max(high[axis], middle[axis] + half[axis] - ORIGIN[axis])
+            end
+            count = count + 1
+        end
+    end
+    return count
 end
 
 local SAME_PLACE = { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = { X = 0, Y = 0, Z = 0 },
@@ -84,13 +129,13 @@ local function add_ground(world, mesh)
     component:SetMobility(STATIC)
 end
 
-local function build_pieces(world, meshes)
+local function build_pieces(world, meshes, materials)
     local copy = object(LIBRARY .. "StaticMeshFunctions")
     local none = CreateInvalidObject()
     local grounds, total, part = {}, 0, nil
     for _, mesh in ipairs(meshes) do
         local name = mesh:GetFName():ToString():upper()
-        if name:sub(1, #NOT_VISIBLE) ~= NOT_VISIBLE then show(world, mesh) end
+        if name:sub(1, #NOT_VISIBLE) ~= NOT_VISIBLE then show(world, mesh, materials) end
         if name:sub(1, #NOT_SOLID) ~= NOT_SOLID then
             part = part or loose_mesh(world)
             copy:CopyMeshFromStaticMeshV2(mesh, part, { bApplyBuildSettings = false, bRequestTangents = false,
@@ -159,6 +204,19 @@ local function read_file(path)
     return text
 end
 
+-- The part of the game's map that has the look of the camera stays.
+local function is_camera_level(name) return name:find("PostProcess", 1, true) ~= nil end
+
+-- The game's own map also sets the exposure for the whole world. Its rooms are dark, so everything
+-- else would be white until that map is hidden.
+local function drop_exposure()
+    for _, volume in ipairs(FindAllOf("PostProcessVolume") or {}) do
+        if core.valid(volume) and not is_camera_level(volume:GetFullName():match("%s([^.]+)") or "") then
+            volume.bEnabled = false
+        end
+    end
+end
+
 ---Builds the map. Call it on the game thread, for the host and for guests.
 ---@param world any
 ---@param folder string the full path of the folder with map.json and map.glb
@@ -167,16 +225,28 @@ function map_loader.build(world, folder)
     local started = os.clock()
     local map = map_file.read(read_file(folder .. "\\map.json"))
     local path = folder .. "\\map.glb"
-    local file = io.open(path, "rb") or error("the file map.glb can't be opened", 0)
-    local ok, found = pcall(map_file.check_model, file)
-    file:close()
-    if not ok then error(found, 0) end
-    local meshes = import(path)
+    local file = io.open(path, "rb")
+    local found, meshes = { pieces = 0, triangles = 0 }, {}
+    if file then
+        local ok, result = pcall(map_file.check_model, file)
+        file:close()
+        if not ok then error(result, 0) end
+        found, meshes = result, import(path)
+    elseif #map.assets == 0 then
+        error("the file map.glb can't be opened", 0)
+    end
     map.low, map.high = bounds_of(meshes)
-    local solid = build_pieces(world, meshes)
+    local materials = {}
+    for name, asset in pairs(map.materials) do
+        materials[name] = from_game(asset, "/Script/Engine.MaterialInterface")
+    end
+    local solid = build_pieces(world, meshes, materials)
+    local assets = add_assets(world, map.assets, map.low, map.high)
+    if #meshes + assets == 0 then error("the game has none of the map's assets", 0) end
     for _, light in ipairs(map.lights) do add_light(world, light) end
-    print(("[BDSM] map: %d of %d pieces, %d triangles, %d of them solid, %d lights, %.1f s\n"):format(#meshes,
-        found.pieces, found.triangles, solid, #map.lights, os.clock() - started))
+    if map.hide_base then drop_exposure() end
+    print(("[BDSM] map: %d of %d pieces, %d triangles, %d of them solid, %d of %d assets, %d lights, %.1f s\n"):format(
+        #meshes, found.pieces, found.triangles, solid, assets, #map.assets, #map.lights, os.clock() - started))
     return map
 end
 
@@ -185,8 +255,7 @@ function map_loader.hide_base()
     local world = UEHelpers.GetWorld()
     for index = 1, #world.StreamingLevels do
         local level = world.StreamingLevels[index]
-        -- That one has the look of the camera.
-        if core.valid(level) and not level:GetWorldAssetPackageFName():ToString():find("PostProcess", 1, true) then
+        if core.valid(level) and not is_camera_level(level:GetWorldAssetPackageFName():ToString()) then
             level:SetShouldBeVisible(false)
         end
     end

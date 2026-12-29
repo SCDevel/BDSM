@@ -24,7 +24,17 @@ local map = read([=["hide_base":false,
     "lights":[{"type":"spot","place":[1,2,3],"rotation":[-90,0,0],"colour":[1,0.5,0],"intensity":10,"radius":500,"outer":30},
         {"type":"sky","intensity":1}],
     "markers":[{"name":"desk","place":[1,2,3],"yaw":90}],
+    "assets":[{"asset":"/Game/Some-Folder/SM_Chair","place":[1,2,3],"rotation":[10,20,30],"scale":[1,-1,2],"solid":false},
+        {"asset":"/Game/SM_Desk","place":[0,0,0]}],
+    "materials":[{"name":"M_Wall","asset":"/Game/M/MI_Brick"}],
     "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false}]]=])
+same(map.assets[1].asset, "/Game/Some-Folder/SM_Chair.SM_Chair")
+same(map.assets[1].rotation.Roll, 30.0)
+same(map.assets[1].scale.Y, -1.0)
+same(map.assets[1].solid, false)
+same(map.assets[2].solid, true)
+same(map.assets[2].scale.Z, 1.0)
+same(map.materials.m_wall, "/Game/M/MI_Brick.MI_Brick")
 same(map.hide_base, false)
 same(map.zones[1].spawns[1].X, 60.0)
 same(map.lights[1].rotation.Pitch, -90.0)
@@ -55,9 +65,19 @@ for part, text in pairs({
     ["lights[1].type must be"] = '"lights":[{"type":"laser","intensity":1}]',
     ["lights[1].radius must be"] = '"lights":[{"type":"point","intensity":1}]',
     ["only one sky"] = '"lights":[{"type":"sky","intensity":1},{"type":"sky","intensity":1}]',
+    ["assets[1].asset must be a path"] = '"assets":[{"asset":"/Engine/BasicShapes/Cube","place":[0,0,0]}]',
+    ["assets[2].asset must be a path"] = '"assets":[{"asset":"/Game/A","place":[0,0,0]},{"asset":"/Game/../A","place":[0,0,0]}]',
+    ["assets[1].scale can't be 0"] = '"assets":[{"asset":"/Game/A","place":[0,0,0],"scale":[1,0,1]}]',
+    ["assets[1].scale must be a number"] = '"assets":[{"asset":"/Game/A","place":[0,0,0],"scale":[1,1,101]}]',
+    ["materials[1].name must be"] = '"materials":[{"asset":"/Game/A"}]',
+    ["materials[1].asset must be a path"] = '"materials":[{"name":"a","asset":"/Game/A.A"}]',
     ["triggers[1] must be an object"] = '"triggers":[5]',
     ["triggers[1].event can have"] = '"triggers":[{"event":"a\\nb","place":[0,0,0],"size":[1,1,1]}]',
 }) do fails(part, read, text) end
+for _, path in ipairs({ "/Game/", "/Game//A", "/Game/A/", "/Game/A B", "Game/A" }) do
+    fails("must be a path", read, ('"assets":[{"asset":"%s","place":[0,0,0]}]'):format(path))
+end
+fails("more than 5000 entries", read, '"assets":[' .. ("1,"):rep(5000) .. "1]")
 fails("more than 1000 entries", read, '"markers":[' .. ("1,"):rep(1000) .. "1]")
 
 -- map.glb ------------------------------------------------------------------------
