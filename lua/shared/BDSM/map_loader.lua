@@ -72,11 +72,13 @@ local function show(world, mesh, materials)
     end
     component:SetCollisionEnabled(0)
     component:SetMobility(STATIC)
+    return actor
 end
 
 -- Places the game's own meshes. They come with their own collision. Returns how many there are,
 -- and makes the box from `low` to `high` larger where needed.
-local function add_assets(world, assets, low, high)
+local function add_assets(world, map)
+    local assets, low, high = map.assets, map.low, map.high
     local meshes, count = {}, 0
     for _, one in ipairs(assets) do
         if meshes[one.asset] == nil then meshes[one.asset] = from_game(one.asset, "/Script/Engine.StaticMesh") or false end
@@ -97,6 +99,7 @@ local function add_assets(world, assets, low, high)
                 low[axis] = math.min(low[axis], middle[axis] - half[axis] - ORIGIN[axis])
                 high[axis] = math.max(high[axis], middle[axis] + half[axis] - ORIGIN[axis])
             end
+            if one.gate then table.insert(map.gates[one.gate], actor) end
             count = count + 1
         end
     end
@@ -127,15 +130,21 @@ local function add_ground(world, mesh)
     component:EnableComplexAsSimpleCollision()
     component:UpdateCollision(false)
     component:SetMobility(STATIC)
+    return actor
 end
 
-local function build_pieces(world, meshes, materials)
+-- Pieces of gates get ground of their own, which can be switched off.
+local function build_pieces(world, meshes, materials, map)
     local copy = object(LIBRARY .. "StaticMeshFunctions")
     local none = CreateInvalidObject()
     local grounds, total, part = {}, 0, nil
     for _, mesh in ipairs(meshes) do
         local name = mesh:GetFName():ToString():upper()
-        if name:sub(1, #NOT_VISIBLE) ~= NOT_VISIBLE then show(world, mesh, materials) end
+        local gate = map.gates[map.gate_of[name:lower()]]
+        if name:sub(1, #NOT_VISIBLE) ~= NOT_VISIBLE then
+            local actor = show(world, mesh, materials)
+            if gate then gate[#gate + 1] = actor end
+        end
         if name:sub(1, #NOT_SOLID) ~= NOT_SOLID then
             part = part or loose_mesh(world)
             copy:CopyMeshFromStaticMeshV2(mesh, part, { bApplyBuildSettings = false, bRequestTangents = false,
@@ -144,6 +153,9 @@ local function build_pieces(world, meshes, materials)
             if count == 0 or count > MOST_SOLID then
                 print(("[BDSM] map: the piece %s is not solid, because it has %d triangles (1 to %d work)\n"):format(
                     name, count, MOST_SOLID))
+            elseif gate then
+                gate[#gate + 1] = add_ground(world, part)
+                total = total + count
             else
                 local ground = grounds[#grounds]
                 if not ground or ground.triangles + count > MOST_SOLID then
@@ -240,8 +252,8 @@ function map_loader.build(world, folder)
     for name, asset in pairs(map.materials) do
         materials[name] = from_game(asset, "/Script/Engine.MaterialInterface")
     end
-    local solid = build_pieces(world, meshes, materials)
-    local assets = add_assets(world, map.assets, map.low, map.high)
+    local solid = build_pieces(world, meshes, materials, map)
+    local assets = add_assets(world, map)
     if #meshes + assets == 0 then error("the game has none of the map's assets", 0) end
     for _, light in ipairs(map.lights) do add_light(world, light) end
     if map.hide_base then drop_exposure() end

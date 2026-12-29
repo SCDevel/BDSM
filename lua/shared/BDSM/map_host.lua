@@ -62,7 +62,8 @@ end
 ---@param match table
 ---@param map table from map_loader.build
 ---@param is_ready fun(controller: any): boolean whether a guest's computer has built the map
-function map_host.start(match, map, is_ready)
+---@param act fun(trigger: table) does what a trigger does
+function map_host.start(match, map, is_ready, act)
     if match:is_zombies() then
         core.try("the ground of the map", add_ground, match, map)
         core.try("the zombie zones of the map", add_zones, match, map)
@@ -104,7 +105,7 @@ function map_host.start(match, map, is_ready)
                 for _, one in ipairs(list) do
                     if core.valid(one.pawn) and inside(one.pawn:K2_GetActorLocation(), place, trigger.size) then entered = true end
                 end
-                if entered and not fired[index] then match:fire(trigger.event) end
+                if entered and not fired[index] then act(trigger) end
                 fired[index] = entered and (trigger.once and "done" or "in") or nil
             end
         end

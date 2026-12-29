@@ -24,9 +24,13 @@ local map = read([=["hide_base":false,
     "lights":[{"type":"spot","place":[1,2,3],"rotation":[-90,0,0],"colour":[1,0.5,0],"intensity":10,"radius":500,"outer":30},
         {"type":"sky","intensity":1}],
     "markers":[{"name":"desk","place":[1,2,3],"yaw":90}],
-    "assets":[{"asset":"/Game/Some-Folder/SM_Chair","place":[1,2,3],"rotation":[10,20,30],"scale":[1,-1,2],"solid":false},
+    "assets":[{"asset":"/Game/Some-Folder/SM_Chair","place":[1,2,3],"rotation":[10,20,30],"scale":[1,-1,2],"solid":false,"gate":"cage"},
         {"asset":"/Game/SM_Desk","place":[0,0,0]}],
     "materials":[{"name":"M_Wall","asset":"/Game/M/MI_Brick"}],
+    "gates":[{"name":"exit","pieces":["Gate_1","COL_Gate"]}],
+    "buttons":[{"event":"power","text":"TURN ON","place":[0,0,0],"opens":"exit"}],
+    "doors":[{"place":[1,2,3],"yaw":90}],
+    "boxes":[{"place":[1,2,3]},{"place":[1,2,3],"loadout":true}],
     "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false}]]=])
 same(map.assets[1].asset, "/Game/Some-Folder/SM_Chair.SM_Chair")
 same(map.assets[1].rotation.Roll, 30.0)
@@ -34,6 +38,14 @@ same(map.assets[1].scale.Y, -1.0)
 same(map.assets[1].solid, false)
 same(map.assets[2].solid, true)
 same(map.assets[2].scale.Z, 1.0)
+same(map.gate_of.col_gate, "exit")
+same(#map.gates.exit, 0)
+same(#map.gates.cage, 0)
+same(map.buttons[1].opens, "exit")
+same(map.buttons[1].once, true)
+same(map.doors[1].yaw, 90.0)
+same(map.boxes[1].loadout, false)
+same(map.boxes[2].loadout, true)
 same(map.materials.m_wall, "/Game/M/MI_Brick.MI_Brick")
 same(map.hide_base, false)
 same(map.zones[1].spawns[1].X, 60.0)
@@ -71,12 +83,24 @@ for part, text in pairs({
     ["assets[1].scale must be a number"] = '"assets":[{"asset":"/Game/A","place":[0,0,0],"scale":[1,1,101]}]',
     ["materials[1].name must be"] = '"materials":[{"asset":"/Game/A"}]',
     ["materials[1].asset must be a path"] = '"materials":[{"name":"a","asset":"/Game/A.A"}]',
+    ["there is no gate 'a'"] = '"buttons":[{"event":"x","text":"x","place":[0,0,0],"opens":"a"}]',
+    ["triggers[1].opens: there is no gate"] = '"triggers":[{"event":"x","place":[0,0,0],"size":[1,1,1],"opens":"a"}]',
+    ["buttons[1].text must have"] = '"buttons":[{"event":"x","text":" ","place":[0,0,0]}]',
+    ["gates[1].pieces must be a list"] = '"gates":[{"name":"a","pieces":5}]',
+    ["gates[1].pieces must have names"] = '"gates":[{"name":"a","pieces":[5]}]',
+    ["gates has two entries"] = '"gates":[{"name":"a"},{"name":"a"}]',
     ["triggers[1] must be an object"] = '"triggers":[5]',
     ["triggers[1].event can have"] = '"triggers":[{"event":"a\\nb","place":[0,0,0],"size":[1,1,1]}]',
 }) do fails(part, read, text) end
 for _, path in ipairs({ "/Game/", "/Game//A", "/Game/A/", "/Game/A B", "Game/A" }) do
     fails("must be a path", read, ('"assets":[{"asset":"%s","place":[0,0,0]}]'):format(path))
 end
+do
+    local many = {}
+    for index = 1, 51 do many[index] = ('{"name":"g%d"}'):format(index) end
+    fails("more than 50 gates", read, '"gates":[' .. table.concat(many, ",") .. "]")
+end
+fails("more than 100 entries", read, '"doors":[' .. ("1,"):rep(100) .. "1]")
 fails("more than 5000 entries", read, '"assets":[' .. ("1,"):rep(5000) .. "1]")
 fails("more than 1000 entries", read, '"markers":[' .. ("1,"):rep(1000) .. "1]")
 

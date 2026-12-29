@@ -9,6 +9,7 @@ local core = require("BDSM.core")
 local game = require("BDSM.game")
 local map_host = require("BDSM.map_host")
 local map_loader = require("BDSM.map_loader")
+local map_things = require("BDSM.map_things")
 local maps = require("BDSM.maps")
 local messages = require("BDSM.messages")
 local UEHelpers = require("UEHelpers")
@@ -122,6 +123,27 @@ function Match:marker(name)
     return { name = name, place = map_loader.place(marker.place), yaw = marker.yaw, size = marker.size }
 end
 
+local function set_gate(self, name, open)
+    if type(name) ~= "string" then error("a gate has a name", 3) end
+    return rules(self) ~= nil and self.things ~= nil and self.things:set_gate(name, open)
+end
+
+---Opens a gate of the exported map for all players: it can't be seen, and everyone can walk through.
+---@param name string
+---@return boolean found false for guests, and if there is no such gate
+function Match:open_gate(name) return set_gate(self, name, true) end
+
+---Closes a gate again.
+---@param name string
+---@return boolean found
+function Match:close_gate(name) return set_gate(self, name, false) end
+
+-- What a trigger or a button does. Only for the host.
+local function act(what)
+    if what.opens then match:open_gate(what.opens) end
+    match:fire(what.event)
+end
+
 -- Builds the exported map, and returns whether the match can go on.
 local function build(map)
     if not map or not map.folder then return true end
@@ -133,8 +155,17 @@ local function build(map)
         return false
     end
     match.built = built
-    if match.role ~= "guest" then
-        map_host.start(match, built, function(controller) return ready[controller:GetFullName()] == true end)
+    local host = match.role ~= "guest"
+    match.things = map_things.start(world, built, host, {
+        fire = act,
+        changed = function() channel.tell(owner .. "/things", match.things:state()) end,
+        pressed = function(index)
+            if not host then return channel.tell(owner .. "/press", tostring(index)) end
+            match.things:press(index, UEHelpers.GetPlayerController().Pawn)
+        end,
+    })
+    if host then
+        map_host.start(match, built, function(controller) return ready[controller:GetFullName()] == true end, act)
         return true
     end
     channel.tell(owner .. "/ready", "built")
@@ -217,7 +248,18 @@ local function watch(id)
         if controller then answer(controller) else told(text) end
     end)
     channel.listen(id .. "/ready", function(_, controller)
-        if controller then ready[controller:GetFullName()] = true end
+        if not controller then return end
+        ready[controller:GetFullName()] = true
+        if match and match.things then channel.tell(id .. "/things", match.things:state(), controller) end
+    end)
+    channel.listen(id .. "/things", function(text, controller)
+        if not controller and match and match.things and match.role == "guest" then match.things:apply(text) end
+    end)
+    channel.listen(id .. "/press", function(text, controller)
+        local index = math.tointeger(tonumber(text))
+        if controller and index and match and match.things and rules(match) then
+            match.things:press(index, controller.Pawn)
+        end
     end)
     channel.listen(id .. "/event", function(text, controller)
         if controller or not match or match.role ~= "guest" then return end

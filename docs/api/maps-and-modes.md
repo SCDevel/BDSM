@@ -68,6 +68,7 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 | `match:is_zombies()` | whether this mode has zombies |
 | `match:place(place)` | turns a place of the exported map into one in the game's world |
 | `match:marker(name)` | a marker of the exported map with its `place` in the game's world, `yaw` and `size`, or nil |
+| `match:open_gate(name)`, `match:close_gate(name)` | opens or closes a [gate](../modding/map-files.md#gates-and-buttons) of the exported map for all players. Only the host, or a player who is alone, can do this; returns false for guests, and if there is no such gate |
 | `match:is_running()` | false once another map is loaded |
 | `match:every(milliseconds, run)` | calls `run` again and again until the match is over, or `run` returns true |
 

@@ -16,6 +16,8 @@ local MAX_JSON = 4 * 1024 * 1024
 local FARTHEST = 200000 -- centimetres from the centre of the map
 local LONGEST_LIST = 1000
 local MOST_ASSETS = 5000
+local MOST_THINGS, MOST_GATES, MOST_GATE_PIECES = 100, 50, 100
+local LONGEST_TEXT = 40
 local LARGEST_SCALE = 100
 local LIGHTS = { directional = true, point = true, spot = true, sky = true }
 
@@ -99,7 +101,27 @@ local function read_asset(one, what)
     local scale = triple(one.scale or { 1, 1, 1 }, what .. ".scale", -LARGEST_SCALE, LARGEST_SCALE)
     if scale.X == 0 or scale.Y == 0 or scale.Z == 0 then fail(what .. ".scale can't be 0") end
     return { asset = asset(one.asset, what .. ".asset"), place = place(one.place, what), scale = scale,
-        rotation = rotation(one.rotation, what), solid = flag(one.solid, what .. ".solid", true) }
+        rotation = rotation(one.rotation, what), solid = flag(one.solid, what .. ".solid", true),
+        gate = one.gate and name(one.gate, what .. ".gate") }
+end
+
+local function read_gate(one, what)
+    local gate = { name = name(one.name, what .. ".name"), pieces = one.pieces or {} }
+    if type(gate.pieces) ~= "table" or #gate.pieces > MOST_GATE_PIECES then
+        fail(("%s.pieces must be a list with up to %d names"):format(what, MOST_GATE_PIECES))
+    end
+    for _, piece in ipairs(gate.pieces) do
+        if type(piece) ~= "string" then fail(what .. ".pieces must have names of pieces in map.glb") end
+    end
+    return gate
+end
+
+local function read_button(one, what)
+    if type(one.text) ~= "string" or not one.text:find("%S") or #one.text > LONGEST_TEXT or one.text:find("%c") then
+        fail(("%s.text must have 1 to %d characters"):format(what, LONGEST_TEXT))
+    end
+    return { event = name(one.event, what .. ".event"), text = one.text, place = place(one.place, what),
+        once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens") }
 end
 
 local function read_light(one, what)
@@ -166,8 +188,39 @@ function map_file.read(text)
     end)
     map.triggers = each(data, "triggers", function(one, what)
         return { event = name(one.event, what .. ".event"), place = place(one.place, what), size = size(one.size, what),
-            once = flag(one.once, what .. ".once", true) }
+            once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens") }
     end)
+    map.buttons = each(data, "buttons", read_button, MOST_THINGS)
+    map.doors = each(data, "doors", function(one, what)
+        return { place = place(one.place, what), yaw = yaw(one.yaw, what) }
+    end, MOST_THINGS)
+    map.boxes = each(data, "boxes", function(one, what)
+        return { place = place(one.place, what), yaw = yaw(one.yaw, what), loadout = flag(one.loadout, what .. ".loadout", false) }
+    end, MOST_THINGS)
+    -- `gates` are the actors of each gate, once the map is built. `gate_of` says to which one a piece belongs.
+    map.gates, map.gate_of = {}, {}
+    local count = 0
+    local function add_gate(gate)
+        if map.gates[gate] then return end
+        map.gates[gate], count = {}, count + 1
+        if count > MOST_GATES then fail("the map has more than " .. MOST_GATES .. " gates") end
+    end
+    local gates = each(data, "gates", read_gate)
+    unique(gates, "gates")
+    for _, gate in ipairs(gates) do
+        add_gate(gate.name)
+        for _, piece in ipairs(gate.pieces) do map.gate_of[piece:lower()] = gate.name end
+    end
+    for _, one in ipairs(map.assets) do
+        if one.gate then add_gate(one.gate) end
+    end
+    for _, key in ipairs({ "triggers", "buttons" }) do
+        for index, one in ipairs(map[key]) do
+            if one.opens and not map.gates[one.opens] then
+                fail(("%s[%d].opens: there is no gate '%s'"):format(key, index, one.opens))
+            end
+        end
+    end
     return map
 end
 

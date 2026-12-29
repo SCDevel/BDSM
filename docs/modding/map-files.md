@@ -60,6 +60,10 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `zones` | in modes with zombies, they appear at `spawns` while a player is in the box, see [Zombies](../api/maps-and-modes.md#zombies) |
 | `walkable` | boxes with `place` and `size` in which zombies can walk; if left out, the whole map |
 | `lights` | see below |
+| `buttons` | places that players use with the interaction key, see below |
+| `gates` | pieces that can open, see below |
+| `doors` | the game's zombie doors, with `place` and `yaw`. Players push them open, and zombies break them |
+| `boxes` | the game's weapon boxes, with `place` and `yaw`: a random weapon, or with `"loadout": true` the player's own loadout |
 | `markers` | places for your mod: `match:marker("desk")` returns the `place` in the game's world, the `yaw`, and the `size` if there is one |
 | `triggers` | start an [event](../api/maps-and-modes.md#events) when a living player enters the box; use `"once": false` to fire the event every time a living player enters an empty box |
 | `assets` | meshes of the game, see below |
@@ -83,6 +87,22 @@ Zombies can walk on the map a few seconds after it was built. Unless `hide_base`
 | `shadows` | `false` for a light without shadows |
 
 A `sky` also adds a daytime sky. Its light depends on the `directional` light. Once the game's own map is hidden, a map without lights is dark.
+
+### Gates and buttons
+
+```json
+"gates": [ { "name": "exit", "pieces": ["Bars_1", "Bars_2"] } ],
+"buttons": [ { "event": "open_exit", "text": "OPEN THE GATE", "place": [640, 30, 120], "opens": "exit" } ]
+```
+
+An open gate can't be seen, and everyone can walk through. Players who join later see it as it is at that time.
+
+- `pieces` are names from `map.glb`. Meshes of the game belong to a gate with `"gate": "exit"` in their entry in `assets`. A map can have up to 50 gates with 100 pieces each.
+- `buttons` can't be seen. They have a `text` of up to 40 characters, and start an event when a player uses them. With `"once": false` they can be used again and again.
+- `opens` is the name of a gate that opens at the same time. Triggers can have it too.
+- Your mod can use [`match:open_gate` and `match:close_gate`](../api/maps-and-modes.md#the-match).
+
+A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
 
 ### Meshes and materials of the game
 

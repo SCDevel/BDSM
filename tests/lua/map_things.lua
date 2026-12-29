@@ -1,0 +1,91 @@
+-- Gates, buttons, doors and weapon boxes of exported maps, with a small game. Run from the
+-- repository: lua tests/lua/map_things.lua
+package.path = "lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
+
+local function same(actual, expected)
+    if actual ~= expected then
+        error(("expected %s, got %s"):format(tostring(expected), tostring(actual)), 2)
+    end
+end
+
+local real_print = print
+function print() end
+package.loaded.UEHelpers = {}
+package.loaded["BDSM.map_loader"] = { place = function(place) return place end }
+local prompts = {}
+package.loaded["BDSM.prompts"] = { prompt = function(_, options)
+    local prompt = { options = options, close = function(self) self.closed = true end }
+    prompts[#prompts + 1] = prompt
+    return prompt
+end }
+function LoadAsset() end
+function StaticFindObject(path) return { path = path, IsValid = function() return true end } end
+local spawned = {}
+local world = { SpawnActor = function(_, class, _, rotation)
+    spawned[#spawned + 1] = class.path:match("[^.]+$") .. " " .. rotation.Yaw
+    return { IsValid = function() return true end }
+end }
+local function actor()
+    return { IsValid = function() return true end, SetActorHiddenInGame = function(self, hidden) self.hidden = hidden end,
+        SetActorEnableCollision = function(self, on) self.solid = on end }
+end
+local function pawn(x)
+    return { IsValid = function() return true end, K2_GetActorLocation = function() return { X = x, Y = 0, Z = 0 } end }
+end
+
+local map_things = require("BDSM.map_things")
+local HERE = { X = 0, Y = 0, Z = 0 }
+local function new_map()
+    return { gates = { exit = { actor(), actor() }, cage = { actor() } }, doors = { { place = HERE, yaw = 90 } },
+        boxes = { { place = HERE, yaw = 0, loadout = false }, { place = HERE, yaw = 5, loadout = true } },
+        buttons = { { event = "a", text = "A", place = HERE, once = true }, { event = "b", text = "B", place = HERE, once = false } } }
+end
+
+-- The host.
+local fired, changes, pressed = {}, 0, {}
+local map = new_map()
+local host = map_things.start(world, map, true, {
+    fire = function(button) fired[#fired + 1] = button.event end,
+    changed = function() changes = changes + 1 end,
+    pressed = function(index) pressed[#pressed + 1] = index end,
+})
+same(table.concat(spawned, ","), "BP_Door_C 90,BP_WeaponsBox_C 0,BP_WeaponsBoxLoadout_C 5,StaticMeshActor 0,StaticMeshActor 0")
+same(prompts[2].options.text, "B")
+prompts[2].options.on_use()
+same(pressed[1], 2)
+same(host:state(), ";")
+same(host:set_gate("exit", true), true)
+same(map.gates.exit[2].hidden, true)
+same(map.gates.exit[2].solid, false)
+same(map.gates.cage[1].hidden, nil)
+same(host:set_gate("exit", true), true)
+same(changes, 1) -- nothing new
+same(host:set_gate("nope", true), false)
+host:press(1, pawn(501)) -- too far away
+host:press(3, pawn(0))
+host:press(1, nil)
+same(#fired, 0)
+host:press(1, pawn(200))
+host:press(1, pawn(200))
+host:press(2, pawn(200))
+host:press(2, pawn(200))
+same(table.concat(fired, ","), "a,b,b")
+same(prompts[1].closed, true)
+same(prompts[2].closed, nil)
+same(host:state(), "exit;1")
+
+-- A guest who comes later.
+spawned, prompts = {}, {}
+local copy = new_map()
+local guest = map_things.start(world, copy, false, { pressed = function() end })
+same(table.concat(spawned, ","), "StaticMeshActor 0,StaticMeshActor 0")
+guest:apply(host:state())
+same(copy.gates.exit[1].hidden, true)
+same(copy.gates.cage[1].hidden, nil)
+same(prompts[1].closed, true)
+guest:apply("nonsense")
+guest:apply("nope;99")
+same(copy.gates.exit[1].hidden, false)
+host:set_gate("exit", false)
+same(host:state(), ";1")
+real_print("map things: ok")
