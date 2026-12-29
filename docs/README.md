@@ -12,6 +12,7 @@
 - [Mods in games with others](modding/multiplayer.md): who needs the mod, the host's settings, modes
 
 **API for mods**, `require("BDSM")`
+- [Starting a mod](api/start.md): `start`
 - [Options](api/options.md): `options`, `host_options`, `set_option`
 - [Settings page](api/settings-page.md): `settings_page`
 - [Menu page](api/menu-page.md): `menu_page`, `open_menu`

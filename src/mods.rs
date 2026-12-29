@@ -280,6 +280,13 @@ pub struct Manifest {
     /// Whether the mod draws its own settings page while it runs.
     #[serde(default)]
     pub settings_page: bool,
+    /// Whether the mod can also be started while the game runs. Its `main.lua` has to use
+    /// `BDSM.start` for that.
+    #[serde(default)]
+    pub live_start: bool,
+    /// Whether players can use and save presets of the mod. They can when left out.
+    #[serde(default = "enabled")]
+    pub presets_enabled: bool,
     /// Other mods that this one can't run without.
     #[serde(default)]
     pub needs: Vec<ModId>,
@@ -305,6 +312,10 @@ pub struct ModPreset {
     pub name: String,
     /// The settings. Options that aren't named stay as they are.
     pub options: BTreeMap<String, OptionValue>,
+}
+
+const fn enabled() -> bool {
+    true
 }
 
 fn modes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Mode>, D::Error> {
@@ -354,6 +365,8 @@ pub struct InstalledMod {
     pub assets_ready: bool,
     /// Whether it is one of BDSM's own parts, see [`BUILT_IN`], as BDSM made it.
     pub built_in: bool,
+    /// Whether it can be started while the game runs: it says so, and is only made of Lua.
+    pub live_start: bool,
 }
 
 impl InstalledMod {
@@ -553,6 +566,7 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         Some(true) => Status::On,
     };
     let hash = hash_files(folder, &manifest)?;
+    let live_start = manifest.live_start && is_only_lua(folder);
     Ok(InstalledMod {
         manifest,
         hash,
@@ -560,7 +574,14 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         unmet: Vec::new(),
         assets_ready: true,
         built_in: false,
+        live_start,
     })
+}
+
+/// Whether UE4SS runs nothing but Lua for the mod. Its `RestartMod` also starts C++ code of
+/// the same name again, which can't be done safely.
+fn is_only_lua(folder: &Path) -> bool {
+    folder.join("Scripts").join("main.lua").is_file() && !folder.join("dlls").exists()
 }
 
 /// Builds the `mods.txt` that tells UE4SS which mods to start. Mods come after those
@@ -882,6 +903,44 @@ mod tests {
                 "{preset}"
             );
         }
+    }
+
+    #[test]
+    fn presets_are_enabled_unless_the_mod_says_otherwise() {
+        let parse = |text: &str| toml::from_str::<Manifest>(text).unwrap();
+        assert!(parse(&manifest("hud")).presets_enabled);
+        assert!(!parse(&(manifest("hud") + "presets_enabled = false\n")).presets_enabled);
+
+        for (text, wanted) in [
+            (include_str!("../mods/online_play/mod.toml"), false),
+            (include_str!("../mods/bug_fixes/mod.toml"), false),
+            (include_str!("../mods/zombies_extended/mod.toml"), true),
+        ] {
+            let manifest = parse(text);
+            assert_eq!(manifest.presets_enabled, wanted, "{}", manifest.id);
+        }
+    }
+
+    #[test]
+    fn only_lua_mods_that_say_so_start_while_the_game_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let live = |id: &str| manifest(id) + "live_start = true\n";
+        add_mod(root.path(), "silent", &manifest("silent"));
+        add_mod(root.path(), "live", &live("live"));
+        let native = add_mod(root.path(), "native", &live("native"));
+        std::fs::create_dir(native.join("dlls")).unwrap();
+        let empty = add_mod(root.path(), "empty", &live("empty"));
+        std::fs::remove_file(empty.join("Scripts/main.lua")).unwrap();
+
+        let mods = load(root.path()).installed;
+
+        assert_eq!(mods.len(), 4);
+        let able: Vec<_> = mods
+            .iter()
+            .filter(|item| item.live_start)
+            .map(|item| item.manifest.id.as_str())
+            .collect();
+        assert_eq!(able, ["live"]);
     }
 
     #[test]

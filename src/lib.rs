@@ -47,6 +47,7 @@ use crate::config::{Change, Config, HostPort};
 use crate::fetch::Progress;
 use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
+use crate::logs::Source;
 use crate::mod_updates::Package;
 use crate::mods::{InstalledMod, Manifest, ModId, ModVersion, Mods, Status};
 use crate::options::OptionKind;
@@ -65,6 +66,9 @@ const NO_ANTI_CHEAT: &str = "-DisablePlugins=BodycamEac,BodycamEacEos";
 
 /// Folder for the logs of the start before this one.
 const PREVIOUS: &str = "previous";
+
+/// Told to players with every log archive. Not a promise: IPv6 addresses stay, for example.
+const REVIEW_NOTE: &str = "User names, Steam IDs and IPv4 addresses are removed where recognized. Other personal details may remain. Review the file before sharing it.";
 
 /// How often BDSM looks for requests from the game's menu.
 const MENU_INTERVAL: Duration = Duration::from_millis(200);
@@ -240,6 +244,27 @@ pub fn keep_previous(log: &Path) -> std::io::Result<()> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Saves the logs as `logs.zip` next to `BDSM.exe`, as the menu does, and returns what
+/// to tell the player. Starts nothing and leaves the logs as they are.
+///
+/// # Errors
+///
+/// Returns an error if the location of `BDSM.exe` is unknown, a log can't be read or
+/// the archive can't be written.
+pub fn save_logs() -> Result<String> {
+    let layout = Layout::of_this_program()?;
+    collect_logs(&layout)?;
+    let mut message = format!("Saved {}\n{REVIEW_NOTE}", layout.log_archive().display());
+    // Every start writes one of them.
+    let started = [layout.run(), layout.previous()]
+        .iter()
+        .any(|folder| folder.join("bdsm.log").is_file());
+    if !started {
+        message.push_str("\nNo BDSM log was found. Start BDSM once to create one.");
+    }
+    Ok(message)
 }
 
 /// Runs BDSM: checks everything, starts the game and waits until it closes. Does
@@ -653,6 +678,24 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             let message = format!("{name} is {state} from the next start");
             (Change::Enabled(id, enabled), message)
         }
+        Request::CheckLiveStart { id } => {
+            let hash = find(&id)?.hash.clone();
+            let folder = running.layout.mods().join(id.as_str());
+            return Ok(Answer::Later(Box::new(move || {
+                let item = mods::load_one(&folder)?;
+                // Other players compare the hash from the start of the game with theirs.
+                ensure!(
+                    item.hash == hash,
+                    "its files were changed since the game started"
+                );
+                ensure!(
+                    item.live_start,
+                    "it doesn't support starting while the game runs"
+                );
+                tracing::info!(%id, "the mod can start while the game runs");
+                Ok(String::new())
+            })));
+        }
         Request::SetOption { id, key, value } => {
             check_option(find(&id)?, &key, &value)?;
             (Change::Option(id, key, value), "saved".to_owned())
@@ -732,7 +775,13 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             return changed(&backup.id, "restoring a backup", result).map(Answer::Now);
         }
         Request::SavePreset { id, name } => {
-            let preset = current_settings(find(&id)?, &Config::load(config)?, name);
+            let item = find(&id)?;
+            ensure!(
+                item.manifest.presets_enabled,
+                "{} doesn't support presets",
+                item.manifest.name
+            );
+            let preset = current_settings(item, &Config::load(config)?, name);
             // The menu needs the name of the file to delete it again.
             return presets::save(&running.layout.presets(), &preset).map(Answer::Now);
         }
@@ -861,9 +910,8 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
         }
         Request::CollectLogs => {
             collect_logs(running.layout)?;
-            return Ok(Answer::Now(
-                "Saved logs.zip in the BDSM folder. User names, Steam IDs and IP addresses are removed. Review the file before sharing it.".to_owned(),
-            ));
+            let message = format!("Saved logs.zip in the BDSM folder. {REVIEW_NOTE}");
+            return Ok(Answer::Now(message));
         }
     };
     config::save(config, &change)?;
@@ -1063,19 +1111,19 @@ fn newer_version(channel: Channel) -> Result<String> {
 /// the settings as `logs.zip`. Crash dumps are left out, because they hold parts of
 /// the game's memory.
 fn collect_logs(layout: &Layout) -> Result<()> {
-    let (run, previous) = (layout.run(), layout.previous());
-    let crashes = run.join("crashes.txt");
-    write_file(&crashes, &crashes::describe(&layout.crashes()))?;
+    let (run, old) = (layout.run(), layout.previous());
+    // Not saved as a file, because the menu and the command line can collect at once.
+    let crashes = crashes::describe(&layout.crashes());
     logs::collect(
         &[
-            ("bdsm.log", &run.join("bdsm.log")),
-            ("guard.log", &run.join("guard.log")),
-            ("UE4SS.log", &layout.ue4ss_log()),
-            ("crashes.txt", &crashes),
-            ("previous/bdsm.log", &previous.join("bdsm.log")),
-            ("previous/guard.log", &previous.join("guard.log")),
-            ("previous/UE4SS.log", &previous.join("UE4SS.log")),
-            ("bdsm.toml", &layout.config()),
+            ("bdsm.log", Source::File(&run.join("bdsm.log"))),
+            ("guard.log", Source::File(&run.join("guard.log"))),
+            ("UE4SS.log", Source::File(&layout.ue4ss_log())),
+            ("crashes.txt", Source::Text(&crashes)),
+            ("previous/bdsm.log", Source::File(&old.join("bdsm.log"))),
+            ("previous/guard.log", Source::File(&old.join("guard.log"))),
+            ("previous/UE4SS.log", Source::File(&old.join("UE4SS.log"))),
+            ("bdsm.toml", Source::File(&layout.config())),
         ],
         &layout.log_archive(),
     )
@@ -1389,6 +1437,97 @@ mod tests {
         ask("action = \"collect-logs\"").unwrap();
         assert!(layout.log_archive().is_file());
         assert!(ask("action = \"open-folder\"\nfolder = \"game\"").is_err());
+    }
+
+    #[test]
+    fn mods_without_presets_keep_saved_files_and_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            root: root.path().to_owned(),
+        };
+        let folder = layout.mods().join("hud");
+        write_file(&folder.join("Scripts/main.lua"), "").unwrap();
+        write_file(
+            &folder.join("mod.toml"),
+            "id = \"hud\"\nname = \"HUD\"\nversion = \"1\"\npresets_enabled = false\n[options.loud]\nname = \"Loud\"\ntype = \"toggle\"\ndefault = false",
+        )
+        .unwrap();
+        let old = Preset {
+            id: "hud".parse().unwrap(),
+            name: "Old".to_owned(),
+            options: BTreeMap::from([("loud".to_owned(), options::OptionValue::Toggle(true))]),
+        };
+        let file = presets::save(&layout.presets(), &old).unwrap();
+        let mods = mods::load_all(&layout.mods(), &BTreeMap::new()).unwrap();
+        let running = Running {
+            layout: &layout,
+            game: Path::new("game"),
+            mods: &mods,
+            port: HostPort::default(),
+            restart: RefCell::new(None),
+            downloads: Downloads::default(),
+        };
+        let ask = |text: &str| carry_out(toml::from_str(text).unwrap(), &running);
+
+        // Neither a new one nor one in place of the old one.
+        for name in ["New", "Old"] {
+            let text = format!("action = \"save-preset\"\nid = \"hud\"\nname = \"{name}\"");
+            let problem = ask(&text).err().unwrap().to_string();
+            assert_eq!(problem, "HUD doesn't support presets");
+        }
+        assert_eq!(
+            presets::load_all(&layout.presets()),
+            BTreeMap::from([(file, old)])
+        );
+        ask("action = \"set-option\"\nid = \"hud\"\nkey = \"loud\"\nvalue = true").unwrap();
+        let config = Config::load(&layout.config()).unwrap();
+        assert_eq!(
+            config.mods[&"hud".parse().unwrap()].options["loud"],
+            options::OptionValue::Toggle(true)
+        );
+    }
+
+    #[test]
+    fn mods_only_start_live_with_the_files_from_the_start() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            root: root.path().to_owned(),
+        };
+        for (id, live) in [("hud", true), ("old", false)] {
+            let folder = layout.mods().join(id);
+            write_file(&folder.join("Scripts/main.lua"), "first").unwrap();
+            let manifest =
+                format!("id = \"{id}\"\nname = \"X\"\nversion = \"1\"\nlive_start = {live}");
+            write_file(&folder.join("mod.toml"), &manifest).unwrap();
+        }
+        let mods = mods::load_all(&layout.mods(), &BTreeMap::new()).unwrap();
+        let running = Running {
+            layout: &layout,
+            game: Path::new("game"),
+            mods: &mods,
+            port: HostPort::default(),
+            restart: RefCell::new(None),
+            downloads: Downloads::default(),
+        };
+        let check = |id: &str| {
+            let text = format!("action = \"check-live-start\"\nid = \"{id}\"");
+            match carry_out(toml::from_str(&text).unwrap(), &running)? {
+                Answer::Later(work) => work(),
+                Answer::Now(_) | Answer::Quietly(_) => bail!("this holds up other requests"),
+            }
+        };
+
+        assert_eq!(check("hud").unwrap(), "");
+        assert!(check("old").is_err());
+        assert!(check("nope").is_err());
+        let main = layout.mods().join("hud/Scripts/main.lua");
+        write_file(&main, "second").unwrap();
+        let problem = check("hud").unwrap_err().to_string();
+        assert_eq!(problem, "its files were changed since the game started");
+        write_file(&main, "first").unwrap();
+        assert!(check("hud").is_ok());
+        // It only checks; what the player chose is not touched.
+        assert!(!layout.config().exists());
     }
 
     #[test]

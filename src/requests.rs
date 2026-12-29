@@ -33,6 +33,11 @@ pub enum Request {
         /// Whether it should be started.
         enabled: bool,
     },
+    /// Check that a mod can be started while the game runs, right before the menu does it.
+    CheckLiveStart {
+        /// The mod.
+        id: ModId,
+    },
     /// Save an option of a mod.
     SetOption {
         /// The mod.

@@ -2,6 +2,12 @@
 
 ## Put new changes below this line (for next release).
 
+- `./run-proton.sh --collect-logs` on Linux and `BDSM.exe --collect-logs` on Windows save the same redacted `logs.zip` as ABOUT beside the executable, without starting the game or rotating logs. You can collect while Bodycam is running. Review the archive before sharing it. The Linux wrapper requires Steam and Proton.
+- Development only: added an unshipped proof of concept for manually reloading one Lua mod’s payload.
+- Ticking Zombies: Extended Edition or another supported Lua mod on the MODS page can start it without a restart in the solo main lobby. Mod authors can opt in with [`live_start` and `BDSM.start`](docs/api/start.md). Verified under Proton by starting Zombies from the solo lobby after launching with the mod disabled.
+- The updated Zombies: Extended Edition requires a BDSM build with `live_start` support. SYNC MODS on 9.4.1-beta.1 rejects the new manifest field.
+- Online Play and Bug Fixes hide their Presets controls. Mod authors can hide these controls with `presets_enabled = false` in `mod.toml`. Saved preset files stay in `presets/`.
+
 ## 9.4.1-beta.1
 
 For Bodycam 0.9.4 (build 27627648). The connection between players is the same as in 9.4.0, but playing with both versions together is not tested.

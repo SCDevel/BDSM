@@ -17,7 +17,7 @@ local AT_ROOT = {
 
 function parts.statics() return StaticFindObject("/Script/Engine.Default__GameplayStatics") end
 
--- Not for use inside a hook, because this can load the asset: see main.lua.
+-- Not for use inside a hook, because this can load the asset: see zombies.lua.
 function parts.asset_at(path)
     local asset = StaticFindObject(path)
     if not valid(asset) then asset = LoadAsset(path) end

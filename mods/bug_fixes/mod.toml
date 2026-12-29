@@ -2,6 +2,7 @@ id = "bug_fixes"
 name = "Bug Fixes"
 version = "1.0.0"
 side = "client"
+presets_enabled = false
 
 [options.lobby_music]
 name = "Crash when Bodycam is closed in the lobby"

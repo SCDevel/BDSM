@@ -61,11 +61,20 @@ fi
 
 # Each Proton names the Linux runtime it needs.
 runtime_id=$(sed -nE 's/.*"require_tool_appid"[[:space:]]+"([0-9]+)".*/\1/p' "$(dirname "$proton")/toolmanifest.vdf")
-command=("$proton" waitforexitandrun "$exe" "$@")
+runtime_verb=waitforexitandrun
+proton_verb=waitforexitandrun
+# Collecting logs must not wait for a running game to exit.
+if [[ $# -eq 1 && $1 == --collect-logs ]]; then
+    runtime_verb=run
+    # "runinprefix" returns while the game runs, but only "run" can create the prefix.
+    proton_verb=run
+    [[ -f $here/data/proton/pfx/system.reg ]] && proton_verb=runinprefix
+fi
+command=("$proton" "$proton_verb" "$exe" "$@")
 if [[ -n $runtime_id ]]; then
     runtime=$(tool_folder "$runtime_id") ||
         fail "the Steam Linux Runtime for this Proton is missing; install it with: steam steam://install/$runtime_id"
-    command=("$runtime/_v2-entry-point" --verb=waitforexitandrun -- "${command[@]}")
+    command=("$runtime/_v2-entry-point" --verb="$runtime_verb" -- "${command[@]}")
 fi
 
 mkdir -p "$here/data/proton"

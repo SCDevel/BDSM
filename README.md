@@ -6,7 +6,7 @@
 - Your game files are never changed. Your normal saves are only copied.
 - Made for Bodycam 0.9.4. Other versions start after a warning.
 
-Please report problems under [Issues](https://github.com/SCDevel/BDSM/issues), with the `logs.zip` that the menu makes under ABOUT. User names, Steam IDs and IP addresses are blanked out in it, but look through it before you share it. If the game doesn't start, add `data/run/bdsm.log` and `data/ue4ss/UE4SS.log` instead.
+Please report problems under [Issues](https://github.com/SCDevel/BDSM/issues) and attach the `logs.zip` from the ABOUT menu. If the game doesn't start, follow the [command-line log collection instructions](docs/help/troubleshooting.md#reporting-a-problem) to create the same redacted archive. Review `logs.zip` before sharing it.
 
 ## No game files
 
@@ -50,7 +50,7 @@ BDSM comes with three mods:
 
 - **Online Play:** hosting, joining, parties and invites. On by default.
 - **Bug Fixes:** repairs problems of Bodycam itself. On by default.
-- **Zombies: Extended Edition:** limited ammo, ammo on dead zombies, refilling mystery boxes, and red boxes with special ammo, in three difficulties. Off until you turn it on under MODS.
+- **Zombies: Extended Edition:** limited ammo, ammo on dead zombies, refilling mystery boxes, and red boxes with special ammo, in three difficulties. Off by default. Tick it under MODS in the solo main lobby to start it without restarting Bodycam.
 
 More about them, presets and getting mods from friends: [Using mods](docs/help/mods.md).
 

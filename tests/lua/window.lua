@@ -228,6 +228,13 @@ press("Presets")
 steps()
 shows("Fast")
 shows("Save the current settings")
+-- `page:presets()` adds nothing for a mod without presets.
+mod.presets_enabled = false
+menu:show()
+for _, text in ipairs({ "Fast", "Save the current settings", "Presets are saved" }) do same(find(menu.content, text), false) end
+mod.presets_enabled = nil
+menu:show()
+shows("Fast")
 press("Sound")
 steps()
 shows("high")

@@ -20,6 +20,10 @@ pub struct Cli {
     #[arg(long)]
     pub safe: bool,
 
+    /// Save the logs as `logs.zip` in the BDSM folder, without starting anything.
+    #[arg(long, exclusive = true)]
+    pub collect_logs: bool,
+
     /// Extra options passed to the game, after `--`.
     #[arg(last = true)]
     pub game_args: Vec<String>,

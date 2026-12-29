@@ -10,7 +10,7 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 | `presets/` | presets you saved |
 | `data/downloads/` | the files that `BDSM.exe` downloaded for itself |
 | `data/assets/` | files that mods had downloaded |
-| `logs.zip` | made by the menu under ABOUT |
+| `logs.zip` | redacted logs and settings, saved beside the executable from ABOUT or with `--collect-logs` |
 | `data/` | the rest: UE4SS, logs, and saves separate from your normal ones |
 
 `bdsm.toml` explains its settings. Two of them can only be changed there:
@@ -24,8 +24,11 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 |---|---|
 | `--safe` | start without your mods, only this time; Online Play and Bug Fixes still run |
 | `--check` | check the game, mods and settings without starting anything |
+| `--collect-logs` | use by itself to save the same redacted `logs.zip` as ABOUT without starting the game or rotating logs |
 | `--game-dir <folder>` | use this copy of Bodycam |
 | `-- <options>` | pass options on to the game |
+
+See [Reporting a problem](troubleshooting.md#reporting-a-problem) for the log collection commands for Linux and Windows and what the archive contains.
 
 ## Updates
 

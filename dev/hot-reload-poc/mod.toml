@@ -1,0 +1,12 @@
+# Development only: tries out reloading Lua callbacks while the game runs. Never shipped.
+# To use it, copy this folder to the mods folder next to BDSM.exe, turn it on and Online Play
+# off under MODS, and restart. Then edit Scripts/payload.lua in that copy.
+id = "hot-reload-poc"
+name = "Hot reload test (development only)"
+version = "0.1.0"
+side = "client"
+
+[options.ping_key]
+name = "Test the loaded payload"
+type = "key"
+default = "F9"

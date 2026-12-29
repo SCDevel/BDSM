@@ -14,6 +14,10 @@ local function is_on(mod) return mod ~= nil and mod.status == "on" end
 -- `done(ok, message)`.
 function mods.prepare(_, done) done(true) end
 
+-- Called when it was saved that a mod is on or off; pages.lua puts in what tells a start
+-- that is still waiting.
+function mods.chosen(_) end
+
 -- Remembers that a mod's files were replaced; they run after a restart. `answer` comes
 -- from BDSM.exe: the name, and the mods that the new copy needs. Returns the name.
 function mods.replaced(session, id, answer, version, hash)
@@ -50,7 +54,10 @@ end
 local function switch(mod, enabled, done)
     local function save()
         launcher.send({ action = "enable-mod", id = mod.id, enabled = enabled }, function(ok, message)
-            if ok then mod.status = enabled and "on" or "off" end
+            if ok then
+                mod.status = enabled and "on" or "off"
+                mods.chosen(mod)
+            end
             done(ok, message)
         end)
     end

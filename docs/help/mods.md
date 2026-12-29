@@ -2,9 +2,11 @@
 
 **Only use mods from people you trust.** A mod is a program: it can read, change and delete your files, and start other programs.
 
-Put a mod's folder into `mods/`, next to `BDSM.exe`. New mods are off, except for the two that BDSM itself is made of, see below. Tick them on the MODS page of the menu; they run from the next start. Green mods are running now.
+Put a mod's folder into `mods/`, next to `BDSM.exe`. Online Play and Bug Fixes are enabled by default. Other new mods start off. Use the checkboxes on the MODS page to choose which mods run the next time Bodycam starts. Green mods are running now. If you untick a running mod, it keeps running until Bodycam closes. Ticking it again keeps it enabled for the next launch.
 
-If a mod needs other mods, turning it on turns those on too. The page says if one is missing.
+Ticking a supported Lua mod can also start it in the main lobby, while you are alone and no game or party is open. Wait until the lobby has finished loading. The mod must already have been installed when Bodycam started, its files must still match those present at launch, and any required downloads must be ready. A queued start follows the last checkbox choice saved before initialization begins. Restart to use a newly added mod, a changed or replaced copy, or a mod that safe mode skipped.
+
+Turning a mod on also enables its dependencies for the next restart. They must already be running for the selected mod to start immediately. The page says if a dependency is missing. If a mod is enabled but cannot start in the current session, use RESTART after resolving any missing files or dependencies. If the menu asks you to return to the lobby, you can try again there by unticking and ticking the mod.
 
 **Files from websites:** some mods need files that they don't bring along. BDSM checks these when you turn the mod on. If any are missing or don't match, it shows the files, their size and their websites, and downloads them only if you agree. The website sees your IP address, as with any download.
 
@@ -20,12 +22,14 @@ If a mod needs other mods, turning it on turns those on too. The page says if on
 
 SETTINGS shows a mod's settings. Most count at once. In somebody else's game, the host's settings can count instead of yours.
 
-Under Presets you can switch to settings that the mod's author chose, and save your own:
+In mods that offer presets, use Presets to switch to settings that the author chose or save your own:
 
 - SAVE keeps the current settings, under the name you type. In the tablet, presets are numbered instead.
 - RENAME and DELETE are next to each preset that you saved.
 - Saved presets are files in `presets/`. To share one, give the file to somebody. They put it into their `presets/` folder and find it in the menu after the next start.
 - Keys are not part of presets.
+
+Online Play and Bug Fixes hide the Presets controls. If you previously saved presets for either mod, their files stay in `presets/`.
 
 ## If your mods don't match the host's
 
@@ -49,7 +53,9 @@ Repairs problems of Bodycam itself. It is on until you turn it off, and each fix
 
 ### Zombies: Extended Edition
 
-This mod is off until you turn it on. Everyone in a zombies match needs it, but it doesn't keep anyone from joining other modes. The host's settings count, except for the health indicators.
+This mod is off until you turn it on. To start the copy that was installed when Bodycam launched, tick it on the MODS page in the solo main lobby. Wait for its row to turn green before opening a party or starting a match.
+
+The updated mod requires a BDSM build that supports `live_start`. BDSM 9.4.1-beta.1 rejects the new manifest field when loading the mod or installing a copy through SYNC MODS. When a Steam host uses this mod, joining a zombies match or a lobby party requires the same copy. For a match already running in another mode, the join check skips Zombies. The host's settings count, except for the health indicators.
 
 - **Difficulty:** Easy, Normal and Hard change ammo, boxes and special ammo together.
 - **Ammo:** guns have a limited number of magazines. Hold R to see all rounds that are left. Walk over dead zombies to find ammo.

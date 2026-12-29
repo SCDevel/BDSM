@@ -3,6 +3,7 @@ name = "Zombies: Extended Edition"
 version = "0.10.0"
 modes = ["zb"]
 settings_page = true
+live_start = true
 
 # Off: the game's own endless magazines.
 [options.limit_ammo]

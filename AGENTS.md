@@ -6,7 +6,7 @@
 - never start the game without the guard
 - anti-cheat off = official servers off, always
 - no faking EAC, no official matchmaking
-- no game files, assets or keys, in the repo or in releases (scripts/check-files.sh)
+- no game files, assets or keys in the repo or in releases (scripts/check-files.sh)
 - proton first, windows second
 - mods go in mods/, each with a mod.toml; new mods stay off; only online_play and bug_fixes start on
 - ship only what scripts/dist.sh builds: BDSM.exe, BDSM_PACKED.exe, their two ZIP files, run-proton.sh
@@ -15,10 +15,15 @@
 - mods that come with BDSM: packed into BDSM-mods.zip from mods/, by name in scripts/dist.sh and check-files.sh; dev/ is never shipped
 - version = game version + release: 9.4.x for game 0.9.4
 - a version change in Cargo.toml on main publishes a release: ask first, update CHANGELOG.md
-- Do not push to github without confirmation from user.
-- when creating a release do not use the full changelog, only section from latest (relevent) release.
+- Do not push to GitHub without confirmation from user.
+- when creating a release do not use the full changelog, only section from latest (relevant) release.
 - keep CHANGELOG.md up to date.
 - all text in the game must be clear, concise and professional: not overly personal, friendly or rude
+- delegate code and primary code review to Claude subagent (claude-code, opus = Opus 5.6); do it yourself if already on that model
+- delegate grammar, docs, changelog, visuals to a Codex subagent (codex, gpt-6.2-sol)
+- give each subagent one clear goal and keep it focused, do not give it a essay.
+- subagent reasoning: medium to high by expected need (medium = routine, high = complex or risky)
+- subagents do not create other subagents.
 - docs/ is only for help and mod docs; a change of the API or menu changes them too
 - no secrets in the repo
 - UE4SS version + hash stay pinned

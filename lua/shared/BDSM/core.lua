@@ -108,5 +108,9 @@ function core.option_variable(id, key) return "bdsm:" .. id .. ":" .. key end
 function core.host_variable(id) return "bdsm:host:" .. id end -- the host's values, "key=value" per line
 function core.call_variable(name) return "bdsm:command:" .. name end
 function core.page_variable(key, name) return "bdsm:page:" .. key .. ":" .. name end
+function core.start_variable(id) return "bdsm:start:" .. id end -- how a start during the game goes, one of these:
+core.ASKED, core.RUNNING, core.FAILED, core.REFUSED = "asked", "running", "failed", "refused"
+-- Turned off after it was asked to start, and what the mod answers if it is still off then.
+core.PAUSED, core.CANCELLED = "paused", "cancelled"
 
 return core

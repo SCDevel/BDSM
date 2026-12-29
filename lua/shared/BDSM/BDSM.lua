@@ -16,6 +16,8 @@ local options = require("BDSM.options")
 local players = require("BDSM.players")
 
 return {
+    -- docs/api/start.md
+    start = require("BDSM.starting").start,
     -- docs/api/options.md
     options = options.options,
     host_options = options.host_options,

@@ -12,6 +12,7 @@ local changed
 local notes, command, arrived, told = {}, nil, false, nil
 local draw_page
 package.loaded.BDSM = {
+    start = function(_, run) run() end,
     host_options = function(_, run) changed = run return options, function() return arrived end end,
     settings_page = function(_, draw) draw_page = draw end,
     message = function(text, player) notes[#notes + 1], told = text, player end,

@@ -3,38 +3,85 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::net::Ipv4Addr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 /// Only the end of a longer log is used.
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 
-/// Writes `files` (name in the archive, path) to the archive at `target`, without
-/// user names, Steam IDs and IP addresses. Missing files are left out.
+/// How many names to try for the unfinished archive.
+const MOST_NAMES: u32 = 100;
+
+/// Where the text of a file in the archive comes from.
+#[derive(Debug, Clone, Copy)]
+pub enum Source<'a> {
+    /// A file, which is left out if it's missing.
+    File(&'a Path),
+    /// Text that is in no file.
+    Text(&'a str),
+}
+
+/// Writes `files` (name in the archive, source) to the archive at `target`. User names,
+/// Steam IDs and IPv4 addresses are blanked out where they are recognized.
+///
+/// An archive that is already there stays as it is until the new one is complete, and
+/// if there is an error. Several programs can do this at the same time.
 ///
 /// # Errors
 ///
 /// Returns an error if a file can't be read or the archive can't be written.
-pub fn collect(files: &[(&str, &Path)], target: &Path) -> Result<()> {
-    // Renamed at the end, so there is never half an archive.
-    let new = target.with_extension("zip.new");
-    let mut archive = ZipWriter::new(File::create(&new).context("could not create the archive")?);
-    for (name, path) in files {
-        let text = match read_end(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error).with_context(|| format!("could not read {}", path.display()));
-            }
+pub fn collect(files: &[(&str, Source)], target: &Path) -> Result<()> {
+    let (file, new) = create_beside(target)?;
+    // `write` closes the file, because Windows can't rename or delete it before.
+    let result = write(file, files)
+        .and_then(|()| std::fs::rename(&new, target).context("could not save the archive"));
+    if result.is_err() {
+        // The first error says more than one about the cleanup.
+        let _ = std::fs::remove_file(&new);
+    }
+    result
+}
+
+/// Creates a file for the unfinished archive that nobody else uses. It's in the folder
+/// of `target`, because a file can't be renamed to another drive.
+fn create_beside(target: &Path) -> Result<(File, PathBuf)> {
+    // Programs in different Proton prefixes can have the same ID, so only `create_new`
+    // makes sure that the file is new.
+    let id = std::process::id();
+    for number in 0..MOST_NAMES {
+        let path = target.with_extension(format!("zip.{id}-{number}.new"));
+        match File::create_new(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error).context("could not create the archive"),
+        }
+    }
+    bail!("could not create the archive: too many unfinished archives in the folder")
+}
+
+/// Writes and closes the archive.
+fn write(file: File, files: &[(&str, Source)]) -> Result<()> {
+    let mut archive = ZipWriter::new(file);
+    for &(name, source) in files {
+        let text = match source {
+            Source::Text(text) => text.to_owned(),
+            Source::File(path) => match read_end(path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("could not read {}", path.display()));
+                }
+            },
         };
-        archive.start_file(*name, SimpleFileOptions::default())?;
+        archive.start_file(name, SimpleFileOptions::default())?;
         archive.write_all(redact(&text).as_bytes())?;
     }
     archive.finish()?.sync_all()?;
-    std::fs::rename(&new, target).context("could not save the archive")
+    Ok(())
 }
 
 fn read_end(path: &Path) -> std::io::Result<String> {
@@ -102,7 +149,7 @@ fn redact_user_names(text: &str) -> String {
     result
 }
 
-/// Replaces Steam IDs and IP addresses.
+/// Replaces Steam IDs and IPv4 addresses. IPv6 addresses stay.
 fn redact_numbers(text: &str) -> String {
     let is_part = |letter: char| letter.is_ascii_digit() || letter == '.';
     let mut result = String::with_capacity(text.len());
@@ -166,18 +213,60 @@ mod tests {
         let target = folder.path().join("logs.zip");
         std::fs::write(&target, "old").unwrap();
         let missing = folder.path().join("missing.log");
-        collect(&[("bdsm.log", &log), ("UE4SS.log", &missing)], &target).unwrap();
+        collect(
+            &[
+                ("bdsm.log", Source::File(&log)),
+                ("UE4SS.log", Source::File(&missing)),
+                ("crashes.txt", Source::Text("crashed at 10.0.0.3")),
+            ],
+            &target,
+        )
+        .unwrap();
 
         let mut archive = zip::ZipArchive::new(File::open(&target).unwrap()).unwrap();
-        assert_eq!(archive.len(), 1);
-        let mut text = String::new();
-        archive
-            .by_name("bdsm.log")
-            .unwrap()
-            .read_to_string(&mut text)
-            .unwrap();
-        assert_eq!(text, "started from <ip> \u{fffd}");
+        assert_eq!(archive.len(), 2);
+        for (name, expected) in [
+            ("bdsm.log", "started from <ip> \u{fffd}"),
+            ("crashes.txt", "crashed at <ip>"),
+        ] {
+            let mut text = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            assert_eq!(text, expected);
+        }
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn unfinished_archives_never_share_a_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("logs.zip");
+        let (_first, first) = create_beside(&target).unwrap();
+        let (_second, second) = create_beside(&target).unwrap();
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            assert_eq!(path.parent(), target.parent());
+        }
+        // Another one leaves both alone.
+        collect(&[("a.txt", Source::Text("a"))], &target).unwrap();
+        assert!(target.is_file() && first.is_file() && second.is_file());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn nothing_is_left_when_the_archive_cannot_be_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        // A folder is in the way.
+        let target = folder.path().join("logs.zip");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("file"), "").unwrap();
+        let error = collect(&[("a.txt", Source::Text("a"))], &target).unwrap_err();
+        assert_eq!(error.to_string(), "could not save the archive");
+        assert!(target.join("file").is_file());
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

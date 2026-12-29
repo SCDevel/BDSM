@@ -217,7 +217,7 @@ local function step_label()
     show_label(strength)
 end
 
--- For main.lua -------------------------------------------------------------------
+-- For zombies.lua ----------------------------------------------------------------
 
 function health.left_match()
     for _, shown in pairs(zombies) do tools.try("removing health bars", remove_bar, shown) end

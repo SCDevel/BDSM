@@ -43,6 +43,8 @@ end)
 
 What mods print goes to `data/ue4ss/UE4SS.log`.
 
+To let players start a Lua mod from the MODS page while they are in the main lobby, see [`BDSM.start`](../api/start.md).
+
 ## Good to know
 
 - Every mod has its own Lua state. Mods can't see each other's variables.

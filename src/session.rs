@@ -149,7 +149,7 @@ fn add_mod(
     // Writing to a String can't fail.
     let _ = writeln!(
         text,
-        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
+        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, live_start = {}, presets_enabled = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
         quote(manifest.id.as_str()),
         quote(&manifest.name),
         quote(manifest.version.as_str()),
@@ -166,6 +166,8 @@ fn add_mod(
         manifest.update.is_some(),
         item.assets_ready,
         item.built_in,
+        item.live_start,
+        manifest.presets_enabled,
         assets.join(", "),
     );
     for (key, option) in &manifest.options {
@@ -177,13 +179,15 @@ fn add_mod(
         );
     }
     text.push_str("    }, presets = {\n");
-    for preset in manifest.presets.values() {
-        add_preset(text, "nil", &preset.name, &preset.options);
-    }
-    for (file, preset) in presets.iter().filter(|(_, one)| one.id == manifest.id) {
-        // From an older version of the mod, or from somebody else.
-        let values = presets::usable(&preset.options, manifest);
-        add_preset(text, &quote(file), &preset.name, &values);
+    if manifest.presets_enabled {
+        for preset in manifest.presets.values() {
+            add_preset(text, "nil", &preset.name, &preset.options);
+        }
+        for (file, preset) in presets.iter().filter(|(_, one)| one.id == manifest.id) {
+            // From an older version of the mod, or from somebody else.
+            let values = presets::usable(&preset.options, manifest);
+            add_preset(text, &quote(file), &preset.name, &values);
+        }
     }
     text.push_str("    } },\n");
 }
@@ -310,7 +314,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let mods = Mods {
+        let mut mods = Mods {
             installed: vec![InstalledMod {
                 manifest,
                 hash: "abc".to_owned(),
@@ -318,6 +322,7 @@ mod tests {
                 unmet: vec!["lib".parse().unwrap()],
                 assets_ready: false,
                 built_in: false,
+                live_start: true,
             }],
             broken: vec![BrokenMod {
                 folder: "x".to_owned(),
@@ -369,7 +374,7 @@ mod tests {
             "safe = true",
             r#"join = "765""#,
             r#"{ id = "ffffffffffffffffffffffffffffffff", name = "Eve" }"#,
-            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, assets = { "a/b.wav" }"#,
+            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, assets = { "a/b.wav" }"#,
             r#"assets_dir = "assets""#,
             r#"{ file = nil, name = "Fast", values = { ["speed"] = 2.0 } }"#,
             r#"{ file = "gun.x.toml", name = "From a friend", values = { ["look"] = "b" } }"#,
@@ -383,5 +388,12 @@ mod tests {
         }
         // In the order of the file, not of the alphabet.
         assert!(lua.find("\"speed\"") < lua.find("\"look\""));
+
+        // Without presets, neither the mod's own nor saved ones are listed. Settings stay.
+        mods.installed[0].manifest.presets_enabled = false;
+        let lua = to_lua("27627648", &config, &mods, &extras, Path::new("run"));
+        assert!(lua.contains("presets_enabled = false"), "{lua}");
+        assert!(lua.contains("presets = {\n    } },"), "{lua}");
+        assert!(lua.contains(r#"{ key = "speed", name = "Speed""#), "{lua}");
     }
 }

@@ -10,6 +10,19 @@ use tracing_subscriber::fmt::writer::MakeWriterExt as _;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Before a new log replaces the ones to collect.
+    if cli.collect_logs {
+        return match bdsm::save_logs() {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Could not collect the logs: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     start_logging();
     match bdsm::run(&cli) {
         Ok(code) => code,

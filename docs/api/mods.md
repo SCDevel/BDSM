@@ -9,8 +9,8 @@ Returns a list. Each mod has:
 | | |
 |---|---|
 | `id`, `name`, `version` | as in `mod.toml` |
-| `running` | whether it runs now |
-| `status` | for the next start: `"on"`, `"off"` or `"new"` |
+| `running` | whether it runs now, including after a successful [start from the MODS page](start.md) |
+| `status` | the saved choice for the next start, `"on"`, `"off"` or `"new"` |
 | `required` | whether everyone in a game needs it |
 | `modes`, `needs` | lists, as in `mod.toml` |
 | `hash` | identifies the mod's files |

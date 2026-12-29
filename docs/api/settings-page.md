@@ -40,7 +40,7 @@ end)
 | `page:value(label, value)` | a value that can't be changed here |
 | `page:option(key)` | an option of `mod.toml`; BDSM shows and saves it |
 | `page:options(section?)` | all options of a section, or those without one |
-| `page:presets()` | the presets of the mod, saved ones, and saving another |
+| `page:presets()` | the mod's presets and controls for managing saved presets. Adds rows only when [`presets_enabled`](../modding/mod-toml.md#presets) is `true` or omitted. |
 | `page:button(label, button, run, value?)` | a button that calls `run()`, with a value before it |
 | `page:buttons(label, buttons, value?)` | several buttons; each is `{ text = "KICK", run = function() end }` |
 | `page:input(name, label, hint?, secret?)` | a text field; returns what the player typed so far |

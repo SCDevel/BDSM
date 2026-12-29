@@ -31,6 +31,11 @@ The menu then lists the mod's settings without its page. `data/ue4ss/UE4SS.log` 
 
 ## Reporting a problem
 
-Press MAKE LOGS.ZIP under ABOUT, and attach the file to an [issue](https://github.com/SCDevel/BDSM/issues). It has the logs of this and the last start, a summary of the last crashes, and your settings. User names, Steam IDs, IP addresses and blocked players are blanked out, but look through it before you share it.
+Press MAKE LOGS.ZIP under ABOUT. If the game doesn't start or you can't reach the menu, open a terminal in the BDSM folder.
 
-If the game doesn't start, add `data/run/bdsm.log` and `data/ue4ss/UE4SS.log` instead. Nothing is blanked out in those.
+- On Linux, run `./run-proton.sh --collect-logs`. The wrapper requires Steam, Proton and any Steam Linux Runtime required by that Proton version.
+- On Windows, run `.\BDSM.exe --collect-logs` or `.\BDSM_PACKED.exe --collect-logs` in PowerShell, depending on which executable you downloaded.
+
+The command saves the same redacted `logs.zip` beside the executable without starting the game or rotating logs. You can run it while Bodycam is open, including through Proton. It uses the files already on disk and prints a message if it finds no BDSM log.
+
+The archive includes available logs from the current and previous starts, a summary of recent crashes, and your BDSM settings. It excludes crash dumps. BDSM redacts recognized usernames in paths, Steam IDs, IPv4 addresses, and blocked-player entries. IPv6 addresses and other personal details may remain. Review the archive before sharing it, including when attaching it to an [issue](https://github.com/SCDevel/BDSM/issues).

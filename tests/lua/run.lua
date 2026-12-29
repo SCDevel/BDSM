@@ -400,7 +400,13 @@ do
     same(#hud.presets, 2)
     press("Other", "CONFIRM DELETE")
     same(#hud.presets, 1)
-    hud.presets = nil
+    -- A mod without presets only shows its settings, even if the section was open.
+    hud.presets_enabled = false
+    same(shown(look), "Size,Colour,Radar")
+    for _, item in ipairs(page("MODS", look)) do same((item.text or ""):find("Presets", 1, true), nil) end
+    hud.presets_enabled = true
+    same(shown(look):find("Presets,Given,Save the current settings,", 1, true), 1)
+    hud.presets, hud.presets_enabled = nil, nil
 end
 
 -- Searching and filtering, and what is shown about each mod.

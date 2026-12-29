@@ -19,7 +19,13 @@ local known, list
 function installed.list()
     local text = core.get(core.MODS)
     if text and text ~= known then known, list = text, core.unpack(text) end
-    if list then return list end
+    if list then
+        -- A mod that was just started runs before the menu has told everyone.
+        for _, mod in ipairs(list) do
+            if not mod.running and core.get(core.start_variable(mod.id)) == core.RUNNING then mod.running = true end
+        end
+        return list
+    end
     -- The menu hasn't started yet.
     local session, mods = core.session(), {}
     for index, mod in ipairs(session.mods) do

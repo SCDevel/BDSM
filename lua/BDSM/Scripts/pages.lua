@@ -24,12 +24,14 @@
 local downloads = require("downloads")
 local keys = require("keys")
 local launcher = require("BDSM.launcher")
+local live = require("live")
 local menu_side = require("menu_side")
 local mods = require("mods")
 local options = require("BDSM.options")
 local window = require("window")
 
 local pages = {}
+mods.chosen = live.chosen
 
 -- Filled in by main.lua: the console commands, and what the buttons do.
 pages.commands = {}
@@ -152,9 +154,13 @@ local function preset_row(mod, preset, state, place)
     return row
 end
 
+-- Whether the mod has presets; `presets_enabled = false` in mod.toml turns them off.
+local function has_presets(mod) return mod.presets_enabled ~= false end
+
 -- The presets of a mod: its own and saved ones, and saving another.
 local function preset_rows(mod, state, place)
     local rows = {}
+    if not has_presets(mod) then return rows end
     for _, preset in ipairs(mod.presets or {}) do rows[#rows + 1] = preset_row(mod, preset, state, place) end
     -- The tablet gets no typed text, so presets get a number there.
     rows[#rows + 1] = { label = "Save the current settings", input = place == "screen" and "preset_name" or nil,
@@ -177,7 +183,7 @@ local function add_options(rows, mod, state, place)
     end
     local id = mod.id .. "/ presets"
     local open = state.unfolded[id] == true
-    if #mod.options > 0 then
+    if #mod.options > 0 and has_presets(mod) then
         rows[#rows + 1] = { section = "Presets", open = open, child = true, press = function(done)
             state.unfolded[id] = not open
             done("")
@@ -359,7 +365,11 @@ local function mods_page(session, state, place)
             ticked = mod.status == "on",
             active = mod.running,
             press = function(done)
-                mods.enable(session, mod, mod.status ~= "on", function(_, message) done(message) end)
+                local enabled = mod.status ~= "on"
+                mods.enable(session, mod, enabled, function(ok, message)
+                    if not ok or not enabled then return done(message) end
+                    live.start(session, mod, message, done)
+                end)
             end,
         }
         add_problems(rows, session, state, mod)

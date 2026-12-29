@@ -43,6 +43,10 @@ BDSM refuses a mod with an unknown field, so typing mistakes show up under MODS.
 | `needs` | IDs of mods that this one can't run without |
 | `update` | the `https` address of a file that tells the newest version, see [Updates](#updates) |
 | `settings_page` | `true` if the mod draws its [own settings page](../api/settings-page.md) |
+| `presets_enabled` | optional top-level setting. Defaults to `true`. Set `false` to hide preset controls in the mod's settings. |
+| `live_start` | `true` to let players start a Lua mod from its MODS checkbox in the main lobby. Requires [`BDSM.start`](../api/start.md), `Scripts/main.lua` and the absence of `dlls`. Defaults to `false`. |
+
+Older versions of BDSM that predate these settings reject `live_start` and `presets_enabled` as unknown fields, even when set to `false`. See [`BDSM.start`](../api/start.md) for Lua compatibility.
 
 BDSM compares and sends `mod.toml`, `Scripts/`, `dlls/` and what `files` names. Anything else in the folder, such as logs, stays on the player's computer.
 
@@ -70,6 +74,8 @@ Names of keys are those of [UE4SS](https://docs.ue4ss.com/lua-api/table-definiti
 ## Presets
 
 Named settings, one table per preset, `[presets.<key>]`, with a `name` and `options`. Options that a preset doesn't name stay as they are. Keys can't be in a preset. Players find presets in the settings of the mod, and can save their own.
+
+Set `presets_enabled = false` at the top level to hide presets in both the default settings and custom settings pages. Preset definitions still use `[presets.<key>]`, and saved preset files stay in `presets/`.
 
 ## Assets
 

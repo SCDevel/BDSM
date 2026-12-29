@@ -108,7 +108,7 @@ local CHEST = 40 -- above the hips, in centimetres
 local NO_TURN = { Pitch = 0, Yaw = 0, Roll = 0 }
 local function same_size(size) return { X = size, Y = size, Z = size } end
 
--- Not for use inside a hook, because this can load the effect: see main.lua.
+-- Not for use inside a hook, because this can load the effect: see zombies.lua.
 local function ice()
     local effect = StaticFindObject(ICE)
     if not valid(effect) then effect = LoadAsset(ICE) end
@@ -149,7 +149,7 @@ end
 
 local function is_dead(target) return target.WW_SurvivorStatus:IsDeadOrDying() end
 
--- Whether special ammo of `shooter` affects this player. Set by main.lua.
+-- Whether special ammo of `shooter` affects this player. Set by zombies.lua.
 function special.is_enemy() return false end
 
 -- The living zombie or enemy that was hit, or nil.
@@ -315,7 +315,7 @@ function special.left_match()
     set_piercing(nil)
 end
 
--- Blueprint functions to follow, see main.lua.
+-- Blueprint functions to follow, see zombies.lua.
 function special.hooks(options)
     return {
         [FIRE .. ":ProcessHitEvent"] = function(self, hit, damage)
