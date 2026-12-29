@@ -1,0 +1,101 @@
+-- The files of exported maps, also broken ones. Run from the repository:
+-- lua tests/lua/map_files.lua
+package.path = "lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
+local glb, map_file = require("BDSM.glb"), require("BDSM.map_file")
+
+local function same(actual, expected)
+    if actual ~= expected then
+        error(("expected %s, got %s"):format(tostring(expected), tostring(actual)), 2)
+    end
+end
+local function fails(part, run, ...)
+    local ok, problem = pcall(run, ...)
+    if ok then error("wanted a failure: " .. part, 2) end
+    if not tostring(problem):find(part, 1, true) then error(tostring(problem) .. "\nwanted: " .. part, 2) end
+end
+
+-- map.json ---------------------------------------------------------------------
+
+local START = '"starts":[{"place":[0,0,0]}]'
+local function read(more) return map_file.read('{"format":1,' .. START .. (more and "," .. more or "") .. "}") end
+local map = read([=["hide_base":false,
+    "zones":[{"name":"main","place":[10,0,0],"size":[100,100,100],"spawns":[[60,0,0],[-40,50,-50]]}],
+    "walkable":[{"place":[0,0,0],"size":[5,5,5]}],
+    "lights":[{"type":"spot","place":[1,2,3],"rotation":[-90,0,0],"colour":[1,0.5,0],"intensity":10,"radius":500,"outer":30},
+        {"type":"sky","intensity":1}],
+    "markers":[{"name":"desk","place":[1,2,3],"yaw":90}],
+    "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false}]]=])
+same(map.hide_base, false)
+same(map.zones[1].spawns[1].X, 60.0)
+same(map.lights[1].rotation.Pitch, -90.0)
+same(map.lights[1].colour.G, 0.5)
+same(map.lights[1].outer, 30.0)
+same(map.lights[2].shadows, true)
+same(map.markers.desk.yaw, 90.0)
+same(map.triggers[1].once, false)
+same(map.starts[1].yaw, 0.0)
+same(read().hide_base, true)
+
+fails("not valid JSON", map_file.read, "{")
+fails("must have an object", map_file.read, "1")
+fails("format must be 1", map_file.read, "{" .. START .. "}")
+fails("a newer version of BDSM", map_file.read, '{"format":2,' .. START .. "}")
+fails("at least one place for players", map_file.read, '{"format":1}')
+fails("starts must be a list", map_file.read, '{"format":1,"starts":{"a":1}}')
+fails("starts[1].place must be a list of three", map_file.read, '{"format":1,"starts":[{"place":[1,2]}]}')
+fails("starts[1].place must be a number", map_file.read, '{"format":1,"starts":[{"place":[1,2,1e9]}]}')
+fails("starts[1].place must be a number", map_file.read, '{"format":1,"starts":[{"place":[1,2,"x"]}]}')
+for part, text in pairs({
+    ["hide_base must be true or false"] = '"hide_base":1',
+    ["zones[1].spawns[1] is outside"] = '"zones":[{"name":"a","place":[0,0,0],"size":[10,10,10],"spawns":[[6,0,0]]}]',
+    ["zones[1].spawns must be a list"] = '"zones":[{"name":"a","place":[0,0,0],"size":[10,10,10]}]',
+    ["zones[1].size must be a number"] = '"zones":[{"name":"a","place":[0,0,0],"size":[10,0,10],"spawns":[[0,0,0]]}]',
+    ["zones[1].name can have"] = '"zones":[{"name":"a b","place":[0,0,0],"size":[1,1,1],"spawns":[[0,0,0]]}]',
+    ["two entries with the name 'a'"] = '"markers":[{"name":"a","place":[0,0,0]},{"name":"a","place":[0,0,0]}]',
+    ["lights[1].type must be"] = '"lights":[{"type":"laser","intensity":1}]',
+    ["lights[1].radius must be"] = '"lights":[{"type":"point","intensity":1}]',
+    ["only one sky"] = '"lights":[{"type":"sky","intensity":1},{"type":"sky","intensity":1}]',
+    ["triggers[1] must be an object"] = '"triggers":[5]',
+    ["triggers[1].event can have"] = '"triggers":[{"event":"a\\nb","place":[0,0,0],"size":[1,1,1]}]',
+}) do fails(part, read, text) end
+fails("more than 1000 entries", read, '"markers":[' .. ("1,"):rep(1000) .. "1]")
+
+-- map.glb ------------------------------------------------------------------------
+
+-- An open file with these contents.
+local function opened(bytes)
+    local at = 0
+    return {
+        seek = function(_, where) at = where == "end" and #bytes or 0 return at end,
+        read = function(_, count) local part = bytes:sub(at + 1, at + count) at = at + #part return part end,
+    }
+end
+local function model(text)
+    text = text .. (" "):rep(-#text % 4)
+    return "glTF" .. string.pack("<I4I4I4I4", 2, 20 + #text, #text, 0x4E4F534A) .. text
+end
+local function described(nodes, more)
+    return model([[{"scenes":[{"nodes":[0]}],"nodes":]] .. nodes .. [[,"accessors":[{"count":36},{"count":3000000}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":0},{"attributes":{"POSITION":0}}]},
+        {"primitives":[{"indices":1}]}] ]] .. (more or "") .. "}")
+end
+local function check(bytes) return map_file.check_model(opened(bytes)) end
+local found = check(described('[{"name":"a","mesh":0,"children":[1,2]},{"name":"b","mesh":0},{"name":"empty"}]'))
+same(found.pieces, 2)
+same(found.triangles, 48)
+fails("not a .glb file", check, "nonsense that is long enough")
+fails("not a .glb file", check, "")
+fails("incomplete", check, model("{}"):sub(1, -2))
+fails("the name 'A'", check, described('[{"name":"a","mesh":0,"children":[1]},{"name":"A","mesh":0}]'))
+fails("a piece has no name", check, described('[{"mesh":0}]'))
+fails("nested in a wrong way", check, described('[{"name":"a","children":[0]}]'))
+fails("no valid part", check, described('[{"name":"a","children":[7]}]'))
+fails("no valid mesh", check, described('[{"name":"a","mesh":9}]'))
+fails("the file has no geometry", check, described('[{"name":"a"}]'))
+fails("more than 2000000 triangles", check, described('[{"name":"a","mesh":1,"children":[1,2]},{"name":"b","mesh":1},{"name":"c","mesh":1}]'))
+fails("KHR_draco", check, described('[{"name":"a","mesh":0}]', ',"extensionsRequired":["KHR_draco_mesh_compression"]'))
+map_file.MAX_BYTES = 10
+fails("larger than", check, described('[{"name":"a","mesh":0}]'))
+same(type(glb.read), "function")
+
+print("map files: ok")

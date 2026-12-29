@@ -224,4 +224,52 @@ function glb.read(bytes, pause)
     return result
 end
 
+---Reads only the description of a file that the game itself imports.
+---@param file any an open file, at its start
+---@param length integer its size
+---@return table description
+function glb.describe(file, length)
+    local head = file:read(20) or ""
+    check(#head == 20 and head:sub(1, 4) == "glTF", "this is not a .glb file")
+    local version, whole, size, kind = string.unpack("<I4I4I4I4", head, 5)
+    check(version == 2, "only glTF 2.0 is supported")
+    check(whole <= length and kind == JSON and 20 + size <= whole, "the file is incomplete")
+    check(size <= glb.MAX_BYTES, "its description is too large")
+    local text = file:read(size) or ""
+    check(#text == size, "the file is incomplete")
+    local data = json.read(text)
+    check(type(data) == "table", "the file has no geometry")
+    local needed = data.extensionsRequired
+    check(not needed or #needed == 0, "it needs " .. tostring(needed and needed[1]) .. ", which is not supported")
+    return data
+end
+
+---Calls `run(name, triangles)` for each part of a described file that has a mesh.
+function glb.each_piece(file, run)
+    local sizes, seen = {}, {}
+    local function triangles_of(index)
+        if sizes[index] then return sizes[index] end
+        local total = 0
+        for _, primitive in ipairs(entry(file.meshes, index, "mesh").primitives or {}) do
+            local corners = primitive.indices or (primitive.attributes or {}).POSITION
+            local count = entry(file.accessors, corners, "accessor").count
+            check(math.type(count) == "integer" and count >= 0, "the geometry is incomplete")
+            total = total + count // 3
+        end
+        sizes[index] = total
+        return total
+    end
+    local function visit(index, depth)
+        check(depth < DEEPEST and not seen[index], "the parts are nested in a wrong way")
+        local node = entry(file.nodes, index, "part")
+        seen[index] = true
+        if node.mesh then
+            check(type(node.name) == "string" and node.name ~= "", "a piece has no name")
+            run(node.name, triangles_of(node.mesh))
+        end
+        for _, child in ipairs(node.children or {}) do visit(child, depth + 1) end
+    end
+    for _, index in ipairs(entry(file.scenes, file.scene or 0, "scene").nodes or {}) do visit(index, 0) end
+end
+
 return glb

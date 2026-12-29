@@ -136,6 +136,14 @@ function Ground:remove()
     destroy(volume)
 end
 
+-- Whether zombies can walk at a place already. The game needs a few seconds for that.
+function zones.is_walkable(world, place)
+    local system = world.NavigationSystem
+    local ground = core.valid(system) and system.MainNavData
+    return core.valid(ground) and system:K2_ProjectPointToNavigation(world, place, {}, ground, nil,
+        { X = 100.0, Y = 100.0, Z = 150.0 })
+end
+
 local Zone = {}
 Zone.__index = Zone
 

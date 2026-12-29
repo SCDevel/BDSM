@@ -3,10 +3,14 @@
 -- The host knows from `core.OPENING` that a match is on one of this mod's maps or in one of its
 -- modes. A guest asks the host's copy of the mod.
 
+local assets = require("BDSM.assets")
 local channel = require("BDSM.channel")
 local core = require("BDSM.core")
 local game = require("BDSM.game")
+local map_host = require("BDSM.map_host")
+local map_loader = require("BDSM.map_loader")
 local maps = require("BDSM.maps")
+local messages = require("BDSM.messages")
 local UEHelpers = require("UEHelpers")
 local zones = require("BDSM.zones")
 
@@ -19,6 +23,7 @@ local owner -- the mod's ID
 local match -- the one that runs now
 local arrived_in -- the address of the world for which this is known
 local seen -- the number of the last opening that was looked at
+local ready = {} -- guests whose computers have built the map, by their controllers' names
 
 -- Matches ---------------------------------------------------------------------
 
@@ -98,12 +103,66 @@ function Match:zombie_zone(options)
     return world and zones.add(world, options) or nil
 end
 
+---Whether this mode has the game's zombies.
+---@return boolean
+function Match:is_zombies() return game.now().mode == "zb" end
+
+---Where a place of the exported map is in the game's world.
+---@param place { X: number, Y: number, Z: number } as in Unreal, in centimetres
+---@return { X: number, Y: number, Z: number }
+function Match:place(place) return map_loader.place(place) end
+
+---A marker of the exported map.
+---@param name string
+---@return { name: string, place: table, yaw: number, size: table? }? marker with its place in
+---the game's world, or nil if there is none
+function Match:marker(name)
+    local marker = self.built and self.built.markers[name]
+    if not marker then return nil end
+    return { name = name, place = map_loader.place(marker.place), yaw = marker.yaw, size = marker.size }
+end
+
+-- Builds the exported map, and returns whether the match can go on.
+local function build(map)
+    if not map or not map.folder then return true end
+    local world = world_of(match)
+    if not world then return false end
+    local ok, built = core.try("building " .. map.name, map_loader.build, world, map.folder)
+    if not ok then
+        messages.message(("The map %s could not be loaded. See the log for details."):format(map.name))
+        return false
+    end
+    match.built = built
+    if match.role ~= "guest" then
+        map_host.start(match, built, function(controller) return ready[controller:GetFullName()] == true end)
+        return true
+    end
+    channel.tell(owner .. "/ready", "built")
+    -- Once the host has brought this player to the map, its own copy of the game's map can go too.
+    if built.hide_base then
+        match:every(500, function()
+            local controller = UEHelpers.GetPlayerController()
+            local pawn = core.valid(controller) and controller.Pawn
+            if not core.valid(pawn) then return false end
+            local centre, size = {}, {}
+            for axis, low in pairs(built.low) do
+                centre[axis], size[axis] = (low + built.high[axis]) / 2, built.high[axis] - low + 2000
+            end
+            if not map_host.inside(pawn:K2_GetActorLocation(), map_loader.place(centre), size) then return false end
+            map_loader.hide_base()
+            return true
+        end)
+    end
+    return true
+end
+
 local function begin(map, mode, role)
     local parts = {}
     if map then parts[1] = map end
     if mode then parts[#parts + 1] = mode end
     if #parts == 0 then return end
     match = setmetatable({ map = map and map.id, mode = mode and mode.id, role = role, parts = parts }, Match)
+    if not build(map) then return end
     for _, part in ipairs(parts) do
         if part.on_start then core.try("starting " .. part.name, part.on_start, match) end
     end
@@ -137,7 +196,7 @@ local function told(text)
 end
 
 local function arrive(now)
-    match = nil
+    match, ready = nil, {}
     arrived_in = UEHelpers.GetWorld():GetAddress()
     local opened = core.unpack(core.get(core.OPENING)) or {}
     local new = opened.number ~= seen
@@ -156,6 +215,9 @@ local function watch(id)
     seen = (core.unpack(core.get(core.OPENING)) or {}).number
     channel.listen(id .. "/match", function(text, controller)
         if controller then answer(controller) else told(text) end
+    end)
+    channel.listen(id .. "/ready", function(_, controller)
+        if controller then ready[controller:GetFullName()] = true end
     end)
     channel.listen(id .. "/event", function(text, controller)
         if controller or not match or match.role ~= "guest" then return end
@@ -203,7 +265,8 @@ end
 
 ---Adds a map. It is built on one of the game's own maps.
 ---@param mod string the id of your mod. The mod needs `side = "required"`.
----@param options { id: string, name: string, base: string, modes: string[]?, on_start: fun(match: table)? }
+---@param options { id: string, name: string, base: string, modes: string[]?, folder: string?, on_start: fun(match: table)? }
+---`folder` is a folder in the mod's own one, with the files of an exported map.
 ---`base` is a map of the game, `modes` are as in `bdsm host` and only `zb` if left out.
 ---`on_start` is called in each match on this map, for the host and for guests.
 ---@return table map with `on_event`
@@ -218,7 +281,10 @@ function custom.add_map(mod, options)
     for _, mode in ipairs(modes) do
         if not maps.is_mode(mode) then error("unknown mode '" .. tostring(mode) .. "'", 2) end
     end
-    return add("map", mod, options, { base = base, modes = modes })
+    local folder = options.folder and assets.file(mod, options.folder)
+    local entry = add("map", mod, options, { base = base, modes = modes })
+    entry.folder = folder
+    return entry
 end
 
 ---Adds a game mode: one of the game's modes, with the rules of your mod on top.

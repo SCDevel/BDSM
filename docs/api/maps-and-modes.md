@@ -30,6 +30,7 @@ The player starts this map with `bdsm host zb bunker`.
 | `name` | up to 40 characters; for the menu |
 | `base` | the map of the game that is loaded, for example `"Asylum"`; see `bdsm maps` |
 | `modes` | the modes it can be played in; `{ "zb" }` if left out |
+| `folder` | a folder in your mod with an exported map, see [Map files](../modding/map-files.md); leave out if your mod builds the map itself |
 | `on_start(match)` | called in each match on this map, on the computers of all players |
 
 All players need the map, so the mod needs `side = "required"` in [mod.toml](../modding/mod-toml.md).
@@ -64,6 +65,9 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 |---|---|
 | `match.map`, `match.mode` | the IDs of the map and mode, or nil if it isn't from your mod |
 | `match.role` | `"alone"`, `"host"` or `"guest"` |
+| `match:is_zombies()` | whether this mode has zombies |
+| `match:place(place)` | turns a place of the exported map into one in the game's world |
+| `match:marker(name)` | a marker of the exported map with its `place` in the game's world, `yaw` and `size`, or nil |
 | `match:is_running()` | false once another map is loaded |
 | `match:every(milliseconds, run)` | calls `run` again and again until the match is over, or `run` returns true |
 

@@ -11,6 +11,7 @@
 - [mod.toml](modding/mod-toml.md): every field, options, presets, needed mods, assets, updates
 - [Modpacks](modding/modpacks.md): several mods with one switch and one update address, and how to publish them
 - [Mods in games with others](modding/multiplayer.md): who needs the mod, the host's settings, modes
+- [Map files](modding/map-files.md): maps that were made in another program
 
 **API for mods**, `require("BDSM")`
 - [Starting a mod](api/start.md): `start`
