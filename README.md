@@ -18,14 +18,19 @@ BDSM is not affiliated with Bodycam's developers.
 
 Download the files from [Releases](https://github.com/SCDevel/BDSM/releases) into a new folder, outside the game's folder. Steam must be running and signed in.
 
-**Linux** (main platform): download `BDSM.exe` and `run-proton.sh`. You need GE-Proton, or any Proton installed in Steam.
+There are two versions:
+
+- `BDSM.exe` is small. At the first start of each version, it downloads its files (about 9 MB) from this project's releases, and checks them.
+- `BDSM_PACKED.exe` has everything inside, for example for computers without internet access.
+
+**Linux** (main platform): download one of them and `run-proton.sh`. You need GE-Proton, or any Proton installed in Steam.
 
 ```
 chmod +x run-proton.sh
 ./run-proton.sh
 ```
 
-**Windows**: download `BDSM.exe` and start it. It isn't signed, so Windows may warn about it.
+**Windows**: download one of them and start it. It isn't signed, so Windows may warn about it.
 
 BDSM keeps [everything next to itself](docs/help/settings.md), with separate saves. To uninstall it, delete the folder. It can update itself, but this is off at first: choose stable or beta in the menu, under ABOUT.
 
@@ -41,11 +46,17 @@ Hosting by address with a password, kicking players, and all commands: [Playing 
 
 ## Mods
 
-BDSM comes with one mod, **Zombies: Extended Edition**: limited ammo, ammo on dead zombies, refilling mystery boxes, and red boxes with special ammo, in three difficulties. It is off until you turn it on under MODS. More about it, presets and getting mods from friends: [Using mods](docs/help/mods.md).
+BDSM comes with three mods:
+
+- **Online Play:** hosting, joining, parties and invites. On by default.
+- **Bug Fixes:** repairs problems of Bodycam itself. On by default.
+- **Zombies: Extended Edition:** limited ammo, ammo on dead zombies, refilling mystery boxes, and red boxes with special ammo, in three difficulties. Off until you turn it on under MODS.
+
+More about them, presets and getting mods from friends: [Using mods](docs/help/mods.md).
 
 **Only use mods from people you trust.** They are programs that run on your computer.
 
-To make one, start with [Your first mod](docs/modding/first-mod.md). BDSM gives mods options in the menu, their own settings pages, presets, keys, commands, and settings that follow the host.
+To make one, start with [Your first mod](docs/modding/first-mod.md). BDSM gives mods options in the menu, their own pages, presets, keys, commands, messages between players, and settings that follow the host.
 
 ## Documentation
 
@@ -59,7 +70,7 @@ Needs Rust, [cargo-xwin](https://github.com/rust-cross/cargo-xwin), Wine and Lua
 
 ```
 scripts/check.sh    # lints and tests
-scripts/dist.sh     # builds dist/BDSM/
+scripts/dist.sh     # builds dist/release/
 ```
 
 A new version in `Cargo.toml` on `main` makes a release, once [CHANGELOG.md](CHANGELOG.md) describes it. The first two numbers follow the game: 9.4.x is for Bodycam 0.9.4.

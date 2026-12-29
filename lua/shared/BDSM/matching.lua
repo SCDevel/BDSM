@@ -1,15 +1,9 @@
--- What a host tells others about the game, through Steam: a short text such as
--- "2;7777;27627648;0;tdm;TDM_Airsoft" with the protocol, port, game build, a code
--- for the mods that everyone needs, mode and map. A second text lists those mods,
--- such as "zombies_extended=0.7.0=b25e57aa". Both come from another computer, so they are
--- checked.
+-- Compares the mods of two players. Everyone in a game needs the same ones. See
+-- docs/api/mods.md. The texts come from other computers, so they are checked.
 
-local maps = require("maps")
-local mods = require("mods")
+local installed = require("BDSM.installed")
 
-local presence = {}
-
-local ANY = "any" -- in place of the mode in a party, where any mode can follow
+local matching = {}
 
 local LONGEST = 255 -- what Steam accepts for one text
 local HASH = 8 -- how much of a mod's hash is enough to tell versions apart
@@ -25,7 +19,7 @@ local function counts(mod, mode)
 end
 
 -- Returns the same text for the same mods, or "0" without any.
-local function mods_text(session, mode)
+function matching.code(session, mode)
     local list = {}
     for _, mod in ipairs(session.mods) do
         if counts(mod, mode) then list[#list + 1] = mod.id .. ":" .. tostring(mod.hash) end
@@ -37,26 +31,24 @@ local function mods_text(session, mode)
     return ("%dx%08x"):format(#list, sum)
 end
 
--- `mode` is nil if it isn't known, or can still change.
-function presence.encode(session, map, mode)
-    return table.concat({
-        session.protocol, session.running_port, session.build, mods_text(session, mode), mode or ANY,
-        map:match("([%w_]+)$"),
-    }, ";")
-end
-
--- Lists the mods that everyone needs. Empty if there are none, or too many.
-function presence.encode_mods(session, mode)
+-- Lists the mods that everyone needs, such as "zombies_extended=0.7.0=b25e57aa". Empty
+-- if there are none.
+local function describe(session, mode)
     local list = {}
     for _, mod in ipairs(session.mods) do
         if counts(mod, mode) then list[#list + 1] = ("%s=%s=%s"):format(mod.id, mod.version, mod.hash:sub(1, HASH)) end
     end
-    local text = table.concat(list, ",")
+    return table.concat(list, ",")
+end
+
+-- The same for Steam, which only takes short texts. Also empty if there are too many.
+function matching.encode(session, mode)
+    local text = describe(session, mode)
     return #text <= LONGEST and text or ""
 end
 
 -- Returns the listed mods by ID, or nil if the text is not such a list.
-function presence.decode_mods(text)
+function matching.decode(text)
     local list = {}
     for item in text:gmatch("[^,]+") do
         local id, version, hash = item:match("^([%w_-]+)=([%w.+-]+)=(%x+)$")
@@ -66,21 +58,8 @@ function presence.decode_mods(text)
     return next(list) and list or nil
 end
 
--- Returns the described game, or nil if the text doesn't describe one.
-function presence.decode(text)
-    local protocol, rest = text:match("^(%d%d?%d?);(.+)$")
-    if not protocol then return nil end
-    local port, build, mods, mode, map = rest:match("^(%d+);(%w+);(%w+);(%w+);([%w_]+)$")
-    port = math.tointeger(tonumber(port))
-    if not port or port < 1 or port > 65535 then port = nil end
-    return {
-        protocol = tonumber(protocol), port = port, build = build, mods = mods, map = map,
-        mode = mode and maps.is_mode(mode) and mode or nil,
-    }
-end
-
 -- Returns the mod with this ID if everyone in the mode needs it, or nil.
-function presence.needed(session, id, mode)
+function matching.needed(session, id, mode)
     for _, mod in ipairs(session.mods) do
         if mod.id == id and counts(mod, mode) then return mod end
     end
@@ -93,7 +72,7 @@ end
 --   off, extra       only the host uses it, or only this player
 --   blocked          turned on, but something it needs is missing
 --   restart          fine from the next start on
-function presence.differences(session, wanted, mode)
+function matching.differences(session, wanted, mode)
     local list, seen = {}, {}
     for _, mod in ipairs(session.mods) do
         local host = wanted[mod.id]
@@ -106,8 +85,8 @@ function presence.differences(session, wanted, mode)
             kind, text = "files", "your files differ from the host's."
         elseif host and mod.status ~= "on" then
             kind, text = "off", "turned off. Turn it on under MODS."
-        elseif host and (mod.assets_ready == false or mods.unmet(session, mod)) then
-            local unmet = mods.unmet(session, mod)
+        elseif host and (mod.assets_ready == false or installed.unmet(session, mod)) then
+            local unmet = installed.unmet(session, mod)
             kind = "blocked"
             text = "turned on, but can't run. Requires " .. (unmet or "files that are missing") .. "."
         elseif host and (mod.installed or not mod.running) then
@@ -135,27 +114,19 @@ function presence.differences(session, wanted, mode)
     return list
 end
 
--- Returns why this player can't join the game, or nil. `wanted`: the mods that
--- the host lists, if known. If something can be done about mods that differ, also
--- returns the list of those.
-function presence.problem(session, game, wanted)
-    if game.protocol ~= session.protocol or not game.port then
-        return "Can't join: the host uses a different version of BDSM. All players need the same version."
-    end
-    if game.build ~= session.build then
-        return ("Can't join: the host has a different version of Bodycam (build %s, yours is %s). Update the game in Steam."):format(
-            game.build, session.build)
-    end
-    if game.mods == mods_text(session, game.mode) then return nil end
-    -- Without mods the code alone says enough.
-    local list = presence.differences(session, game.mods == "0" and {} or wanted or {}, game.mode)
-    if #list == 0 or not wanted and game.mods ~= "0" then
-        return "Can't join: the host uses different mods. All players need the same mods and versions, turned on."
-    end
-    local lines = {}
-    for index, item in ipairs(list) do lines[index] = item.name .. ": " .. item.text end
-    return "Can't join. These mods don't match:\n" .. table.concat(lines, "\n") .. "\nThen restart the game through BDSM.",
-        list
+---The mods that everyone in a game with this player needs, as a text for another player.
+---@param mode? string a game mode, as in `bdsm host`; nil for all modes
+---@return string text empty if there are none
+function matching.mods_text(mode) return describe({ mods = installed.list() }, mode) end
+
+---Compares this player's mods with another player's `mods_text`.
+---@param text string
+---@param mode? string
+---@return table[]? differences each has `id`, `name`, `kind` and `text`; empty if all
+---match, nil if the text is not valid
+function matching.compare_mods(text, mode)
+    local wanted = text == "" and {} or matching.decode(text)
+    return wanted and matching.differences({ mods = installed.list() }, wanted, mode)
 end
 
-return presence
+return matching

@@ -16,7 +16,7 @@ const RENAMED: [(&str, &str); 1] = [("zombies", "zombies_extended")];
 /// BDSM, because players can have a mod of their own with such an ID. Returns whether
 /// the settings file changed.
 ///
-/// Must run before [`bundle::ship_mods`]. `originals` has the copies from the last start.
+/// Must run before [`bundle::Bundle::ship_mods`]. `originals` has the copies from the last start.
 ///
 /// # Errors
 ///

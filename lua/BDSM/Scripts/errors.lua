@@ -1,7 +1,7 @@
 -- Finds errors of mods in UE4SS's log, so that the menu can show them. Lua names the
 -- file and line in each error, and the file tells whose it is.
 
-local mods = require("mods")
+local installed = require("BDSM.installed")
 
 local errors = {}
 
@@ -40,7 +40,7 @@ function errors.step(session)
         local stop = rest:find("\n", from, true)
         if not stop then break end
         local id, text = errors.parse((rest:sub(from, stop - 1):gsub("\r$", "")))
-        local mod = id and mods.find(session, id)
+        local mod = id and installed.find(session, id)
         if mod then mod.problem = { text = text, count = (mod.problem and mod.problem.count or 0) + 1 } end
         from = stop + 1
     end

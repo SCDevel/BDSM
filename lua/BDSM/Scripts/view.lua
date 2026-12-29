@@ -2,6 +2,7 @@
 -- inside the tablet and on the screen.
 
 local UEHelpers = require("UEHelpers")
+local downloads = require("downloads")
 local keys = require("keys")
 local pages = require("pages")
 local window = require("window")
@@ -300,7 +301,7 @@ function View:navigate()
     if open then
         titles = open.tabs
     else
-        for index, page in ipairs(pages.list) do titles[index] = page.title end
+        for index, page in ipairs(self.pages) do titles[index] = page.title end
     end
     local shown = (open and open.mod.id or "") .. "\n" .. table.concat(titles, "\n")
     if shown ~= self.navigated then
@@ -324,16 +325,32 @@ function View:navigate()
         end
         for index, title in ipairs(titles) do
             self.tabs[index] = add_tab(title, function()
-                if open then window.select(self.state, title) else self:select(index) end
+                if open then window.select(self.state, title) else self:select(title) end
             end)
         end
         if self.close then add_tab("CLOSE", self.close) end
     end
     for index, button in ipairs(self.tabs) do
-        local current = index == self.page
+        local current = titles[index] == self.page
         if open then current = titles[index] == open.tab end
         button:SetBackgroundColor(current and ACCENT or BUTTON)
     end
+end
+
+-- Finds the page to show, by its title. The first one if there is none with that title.
+function View:find_page()
+    local state = self.state
+    self.pages = pages.list(self.session)
+    -- Set when something elsewhere needs the player on a certain page.
+    if state.open_page then
+        self.page, state.open_page, state.window = state.open_page, nil, nil
+    end
+    local found = self.pages[1]
+    for _, page in ipairs(self.pages) do
+        if page.title == self.page then found = page break end
+    end
+    self.page = found.title
+    return found
 end
 
 -- Redraws the current page, with a message below it.
@@ -341,25 +358,29 @@ function View:show(message)
     for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
     self.row_buttons = {}
     self:read_inputs()
-    -- Set when something elsewhere needs the player on a certain page.
-    for index, page in ipairs(pages.list) do
-        if page.title == self.state.open_page then
-            self.page, self.state.open_page, self.state.window = index, nil, nil
-        end
-    end
+    local state = self.state
+    local page = self:find_page()
+    window.show_page(state, page.key and page or nil, page.mod)
     self.inputs, self.typed, self.moving = {}, {}, nil
     self:navigate()
-    local open = self.state.window
+    local open = state.window
     local offset = self.content:GetScrollOffset()
     if open then
         open.page = self.page -- where BACK leads, also from another place
         if open.to_start then offset = 0.0 end
         open.to_start = open.to_start and open.waiting ~= nil
     end
+    local rows
+    if not open and state.download and (page.title == "MODS" or page.title == state.download_page) then
+        rows = downloads.rows(self.session, state)
+    elseif open or page.key then
+        rows = pages.of_mod(state, self.place)
+    else
+        rows = page.rows(self.session, state, self.place)
+    end
     cancel_button = nil
     self.content:ClearChildren()
-    for index, row in ipairs(open and pages.window(self.state, self.place)
-        or pages.list[self.page].rows(self.session, self.state, self.place)) do
+    for index, row in ipairs(rows) do
         self.content:AddChild(self:row(row, index == 1)):SetPadding(row_margin(row, index == 1))
     end
     self.content:SetScrollOffset(offset)
@@ -428,7 +449,8 @@ function view.create(session, state, place, font_source, close)
         inputs = {},
         typed = {},
         font_source = font_source,
-        page = state.window and state.window.page or 1,
+        page = state.window and state.window.page or nil,
+        pages = {},
         tabs = {},
         tab_buttons = {},
         row_buttons = {},

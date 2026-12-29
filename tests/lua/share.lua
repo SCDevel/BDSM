@@ -1,6 +1,7 @@
 -- Two players with stand-ins for Steam and BDSM.exe: one hosts, the other gets the
--- host's mods. Run from the repository: lua tests/lua/share.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
+-- host's mods. The page is the one of Online Play; the warnings and the installing are those
+-- of BDSM's menu. Run from the repository: lua tests/lua/share.lua
+package.path = "lua/BDSM/Scripts/?.lua;mods/online_play/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
 
 local function same(got, wanted)
     if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
@@ -8,14 +9,29 @@ end
 local real_print, log = print, {}
 function print(text) log[#log + 1] = text end
 os.getenv = function() return "run" end
-ModRef = { SetSharedVariable = function() end }
+-- The current player's.
+local shared, timers, loops = nil, nil, nil
+ModRef = {
+    GetSharedVariable = function(_, name) return shared[name] end,
+    SetSharedVariable = function(_, name, value) shared[name] = value end,
+}
+function LoopInGameThreadWithDelay(_, run) loops[#loops + 1] = run end
+function ExecuteInGameThreadWithDelay(_, run) timers[#timers + 1] = run end
+package.loaded.UEHelpers = {}
 
 -- Each player has their own copy of BDSM's modules, and files.
 local mail, parcels, strangers = {}, {}, {}
 local function new_player(id, name, session)
     local player = { id = id, name = name, session = session, files = {}, asked = {} }
-    for _, module in ipairs({ "share", "mismatch", "presence", "mods" }) do package.loaded[module] = nil end
-    package.loaded.menu_side = { tell_option = function() end }
+    player.shared, player.timers, player.loops = {}, {}, {}
+    shared, timers, loops = player.shared, player.timers, player.loops
+    for module in pairs(package.loaded) do
+        if module:find("^BDSM") then package.loaded[module] = nil end
+    end
+    for _, module in ipairs({ "share", "mismatch", "presence", "mods", "downloads", "trust", "answers", "session", "menu_side" }) do
+        package.loaded[module] = nil
+    end
+    package.loaded.keys = {}
     package.loaded.steam = {
         is_friend = function(friend) return not strangers[friend] end,
         send = function(friend, text)
@@ -63,7 +79,7 @@ local function new_player(id, name, session)
             end
         end,
     }
-    package.loaded.launcher = { send = function(request, done)
+    package.loaded["BDSM.launcher"] = { send = function(request, done)
         player.asked[#player.asked + 1] = request
         if player.refuse then return done(false, player.refuse) end
         if request.action == "pack-mod" then
@@ -72,10 +88,29 @@ local function new_player(id, name, session)
         end
         done(true, request.id == "bees" and "Bees" or "Ants")
     end }
-    player.share, player.mismatch, player.presence = require("share"), require("mismatch"), require("presence")
+    package.loaded["BDSM.game"] = { restart = function(_, friend) player.restarted = friend or "nobody" end }
+    require("BDSM.core").session = function() return player.session end
+    player.core, player.installed = require("BDSM.core"), require("BDSM.installed")
+    player.share, player.mismatch, player.matching = require("share"), require("mismatch"), require("BDSM.matching")
+    player.mods, player.answers, player.downloads = require("mods"), require("answers"), require("downloads")
+    player.serve = require("BDSM.page").serve
+    player.state = {} -- of the menu
     player.share.start("run")
+    -- Runs something as this player.
+    function player.as(run, ...)
+        shared, timers, loops = player.shared, player.timers, player.loops
+        player.installed.tell(player.session)
+        return run(...)
+    end
     function player.step()
-        player.share.step()
+        player.as(function()
+            local waiting = player.timers
+            player.timers = {}
+            timers = player.timers
+            for _, run in ipairs(waiting) do run() end
+            for _, run in ipairs(player.loops) do run() end
+            player.answers.step(player.session, player.state)
+        end)
     end
     return player
 end
@@ -88,7 +123,7 @@ local host = new_player("host", "Ann", { share_mods = true, mods = { mod("bees",
 local guest = new_player("guest", "Me", { mods = { mod("ants", "1.0", "c") }, backups = {} })
 local hosting = true
 host.share.is_open = function() return hosting end
-host.share.find = function(id) return host.presence.needed(host.session, id) end
+host.share.find = function(id) return host.matching.needed(host.session, id) end
 local sends = {}
 host.share.sending = function(friend, item) sends[#sends + 1] = friend .. item.id end
 guest.share.is_open = function() return false end
@@ -102,24 +137,47 @@ local function both(steps)
     end
 end
 
--- What the page shows and does.
-local wanted = host.presence.decode_mods(host.presence.encode_mods(host.session))
-local state, message, restarted = {}, nil, 0
+-- What the menu shows and does: the mod's page, or the warning in its place.
+local wanted = host.matching.decode(host.matching.encode(host.session))
+local state, message, number = {}, nil, 0
+guest.as(function()
+    guest.serve("p", { id = "online_play", options = {} }, function(page)
+        if state.different then guest.mismatch.draw(page, state, function(text) message = text or message end) end
+    end)
+end)
 local function done(text) message = text end
-guest.mismatch.open(state, { friend = "host", name = "Ann", wanted = wanted })
-same(state.open_page, "FRIENDS")
-local function rows() return guest.mismatch.rows(guest.session, state, function() restarted = restarted + 1 end) end
+local function open() state.different = { friend = "host", name = "Ann", wanted = wanted } end
+local drawing = 0
+local function ask_page(row, action)
+    number = number + 1
+    guest.as(function()
+        shared[guest.core.page_variable("p", "ask")] = guest.core.pack({ number = number, drawing = drawing, row = row, action = action })
+        loops[#loops]()
+        local answer = guest.core.unpack(shared[guest.core.page_variable("p", "answer")])
+        same(answer.number, number)
+        drawing = answer.drawing
+        if row then message = answer.message or message end
+    end)
+end
+local function rows()
+    if guest.state.download then return guest.as(guest.downloads.rows, guest.session, guest.state) end
+    ask_page()
+    return guest.core.unpack(guest.shared[guest.core.page_variable("p", "answer")]).rows
+end
 local function find(label)
-    for _, row in ipairs(rows()) do
-        if (row.label or row.text or row.heading):find(label, 1, true) then return row end
+    for index, row in ipairs(rows()) do
+        if (row.label or row.text or row.heading):find(label, 1, true) then return row, index end
     end
 end
 local function press(label)
-    local row = find(label)
+    local row, index = find(label)
     if not row then error("no row " .. label, 2) end
     message = nil
-    row.press(done)
+    if type(row.press) == "function" then return guest.as(row.press, done) end
+    ask_page(index, "press")
 end
+local function progress() return guest.core.unpack(guest.shared[guest.core.page_variable("p", "progress")]) end
+open()
 
 -- A missing mod: a warning first, then the download. It stays off.
 assert(find("Not installed.") or find("not installed."))
@@ -129,7 +187,7 @@ both(3)
 same(#parcels, 0) -- nothing before the player agrees
 same(#sends, 0)
 assert(find("WARNING"))
-assert(find("Download: 1.0 MB. Size on disk: 4.8 MB."))
+assert(find("Total download: 1.0 MB. Size on disk: 4.8 MB."))
 assert(find("CONTAINS WINDOWS PROGRAMS"))
 assert(find("read, change and delete any of your files"))
 assert(find("stays off until you turn it on"))
@@ -140,10 +198,12 @@ press("Download from Ann")
 both(3)
 both(1000) -- the player may take their time
 press("Trust Ann")
-local bar = find("Downloading Bees") or find("Downloading bees")
-same(select(2, bar.progress()), "0% of 1.0 MB")
+guest.step()
+assert(find("Downloading bees"))
+guest.step()
+same(progress().text, "0% of 1.0 MB")
 both(4)
-assert((find("Downloading").progress()) > 0.2)
+assert(progress().part > 0.2)
 both(20)
 same(message, "Bees 2.0 is ready for the next start.")
 for number, part in ipairs(host.package) do same(guest.files["run\\download\\" .. number], part) end
@@ -156,6 +216,7 @@ same(install.programs, true)
 same(sends[1], "guestbees")
 same(host.hung_up, "guest")
 press("Use from the next start")
+both(3)
 same(guest.asked[#guest.asked].enabled, true)
 
 -- A mod with changed files: keep a backup, or not.
@@ -167,43 +228,41 @@ press("Change nothing")
 both(3)
 press("and delete yours")
 both(3)
-assert(find("Your copy is deleted permanently"))
+assert(find("Your copies are deleted permanently: ants."))
 press("Trust Ann")
 both(20)
 same(guest.asked[#guest.asked - 1].keep, false)
 same(guest.asked[#guest.asked].action, "enable-mod") -- checks what the new copy needs
 assert(find("Your mods match after a restart"))
 press("Everything is ready")
-same(restarted, 1)
+same(guest.restarted, "host")
 press("Return to the friends list")
 same(state.different, nil)
 
 -- The host uses the copy that comes with BDSM, so no download is needed.
 guest.session.mods = { mod("ants", "1.0", "c"), mod("bees", "2.0", "b") }
 guest.session.mods[1].original, guest.session.mods[1].original_version = ("a"):rep(64), "1.0"
-guest.mismatch.open(state, { friend = "host", name = "Ann", wanted = wanted })
+open()
 press("Use the version included with BDSM")
+both(3)
 same(guest.asked[#guest.asked - 1].action, "restore-original")
 assert(find("Your mods match after a restart"))
 
 -- An older copy comes back.
 guest.session.backups = { { id = "ants", number = 1, name = "Ants", version = "0.9", hash = ("c"):rep(64) } }
-guest.mismatch.restore_backup(guest.session, 1, done)
+guest.as(guest.mods.restore_backup, guest.session, 1, done)
 same(#guest.session.backups, 0)
 assert(find("the host has version 1.0, you have 0.9") or find("The host has version 1.0, you have 0.9"))
 
 -- Everything at once: one download that is missing, one that differs, one to turn on,
 -- one to turn off, and one that comes with BDSM. One warning, then restart and join.
-local joined
-local function all_rows() return guest.mismatch.rows(guest.session, state, function(_, friend) joined = friend or "nobody" end) end
-rows = all_rows
 host.session.mods = { mod("bees", "2.0", "b"), mod("ants", "1.0", "a"), mod("cats", "1.0", "d"), mod("dogs", "1.0", "e") }
-wanted = host.presence.decode_mods(host.presence.encode_mods(host.session))
+wanted = host.matching.decode(host.matching.encode(host.session))
 local function start_all()
     guest.session.mods = { mod("ants", "1.0", "c", "new"), mod("cats", "1.0", "d", "off"), mod("dogs", "1.0", "f"), mod("eels", "1", "9") }
     guest.session.mods[3].original, guest.session.mods[3].original_version = ("e"):rep(64), "1.0"
-    guest.mismatch.open(state, { friend = "host", name = "Ann", wanted = wanted })
-    guest.asked, joined, host.hung_up = {}, nil, nil
+    open()
+    guest.asked, guest.restarted, host.hung_up = {}, nil, nil
     press("Match the host's mods")
     both(6)
 end
@@ -224,7 +283,7 @@ same(#guest.asked, 0)
 start_all()
 press("Trust Ann and apply all changes")
 both(60)
-same(joined, "host")
+same(guest.restarted, "host")
 local did = {}
 for _, request in ipairs(guest.asked) do
     if request.action ~= "prepare-download" then
@@ -232,21 +291,36 @@ for _, request in ipairs(guest.asked) do
     end
 end
 same(table.concat(did, ","), "install-mod ants true,enable-mod ants true,install-mod bees true,enable-mod bees true,"
-    .. "restore-original dogs nil,enable-mod dogs true,enable-mod cats true,enable-mod eels nil")
+    -- Dogs was on already, so the menu checks what the restored copy needs too.
+    .. "restore-original dogs nil,enable-mod dogs true,enable-mod dogs true,enable-mod cats true,enable-mod eels nil")
 same(guest.session.mods[4].status, "off")
 assert(find("Your mods match after a restart"))
 press("Everything is ready")
-same(joined, "host")
+same(guest.restarted, "host")
 
 -- A mod that can't run doesn't lead to a restart that changes nothing.
 start_all()
 guest.session.mods[2].needs = { "lib" }
 press("Trust Ann and apply all changes")
 both(60)
-same(joined, nil)
+same(guest.restarted, nil)
 assert(message:find("cats can't run. Requires lib (not installed)", 1, true), message)
 assert(find("Turned on, but can't run. Requires lib (not installed)."))
 same(find("Your mods match after a restart"), nil)
+
+-- Nothing is installed that the player didn't agree to.
+do
+    local answer
+    guest.asked = {}
+    guest.as(function()
+        guest.core.set(guest.core.ask_variable(1000), guest.core.pack({ action = "install-mod", details = { hash = ("b"):rep(64) } }))
+        guest.core.append(guest.core.ASKS, "1000")
+        guest.answers.step(guest.session, guest.state)
+        answer = guest.core.unpack(guest.core.take(guest.core.answer_variable(1000)))
+    end)
+    same(answer.ok, false)
+    same(#guest.asked, 0)
+end
 
 -- The host's copy changes after the player agreed: nothing is installed.
 start_all()
@@ -257,13 +331,13 @@ both(20)
 host.package = package
 assert(message:find("has changed"), message)
 same(#guest.asked, 0)
-same(joined, nil)
+same(guest.restarted, nil)
 start_all()
 press("Trust Ann and apply all changes")
 both(3)
 press("Stop the download")
-assert(message:find("download cancelled"), message)
-same(joined, nil)
+assert(message:find("Download cancelled"), message)
+same(guest.restarted, nil)
 both(5)
 guest.session.mods = { mod("ants", "1.0", "c") }
 

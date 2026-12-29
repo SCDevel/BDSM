@@ -57,7 +57,7 @@ function StaticFindObject(path)
     end
     return path:match("[^.]+$")
 end
-package.loaded.UEHelpers = { GetWorld = function() end, GetPlayerController = function() end }
+package.loaded.UEHelpers = { GetWorld = function() end, GetPlayerController = function() return nil end }
 
 local choosing = false
 package.loaded.keys = {
@@ -65,11 +65,10 @@ package.loaded.keys = {
     cancel = function() end, capture = function() choosing = true end,
 }
 local saved = {}
-package.loaded.launcher = { send = function(request, done)
+package.loaded["BDSM.launcher"] = { send = function(request, done)
     saved[#saved + 1] = request.id .. "." .. request.key .. "=" .. tostring(request.value)
     done(true, "saved")
 end }
-package.loaded.mismatch = {}
 
 local function options()
     return {
@@ -126,6 +125,7 @@ local mod = { id = "hud", name = "HUD", version = "1.0", hash = "a", status = "o
     options = options() }
 local session = { mods = { mod }, broken = {}, backups = {}, console_key = "F10", menu_key = "F7" }
 local state = { in_lobby = true }
+session.allowed_hosts = {}
 local closed = 0
 local menu = view.create(session, state, "screen", widget("Text"), function() closed = closed + 1 end)
 local visible, drawn = true, 0
@@ -176,6 +176,7 @@ local function shows(text)
     end
 end
 
+pages.actions = { is_guest = function() return false end, type_text = function() end }
 press("MODS")
 shows("HUD  1.0")
 press("SETTINGS")
@@ -305,6 +306,93 @@ menu:show()
 press("SETTINGS")
 shows("available while the mod is running")
 shows("Speed")
+
+-- A page that a mod adds to the menu.
+mod_answers, mod.running = true, true
+local typed, done, moved, turned = nil, nil, 0.25, 0
+local redraw
+redraw = BDSM.menu_page("hud", "Radar", function(page)
+    if pcall(page.tab, page, "x") then error("no tabs here") end
+    page:group("Ann", 3)
+    page:buttons("Choose", {
+        { text = "ONE", run = function() done = 1 end },
+        { text = "SECOND", run = function() done = 2 return "Took the second." end },
+    }, "FREE")
+    page:heading("More")
+    typed = page:input("word", "Word", "a hint")
+    page:input("code", "Code", nil, true)
+    page:button("Slow", "WAIT", function() end)
+    page:text("first\nsecond")
+    page:option("speed")
+    page:progress("Loading", function() return moved, "a lot" end)
+end, 10)
+steps()
+menu.page = nil
+menu:show()
+same(table.concat(texts(menu.navigation), ","), "RADAR,MODS,CONTROLS,NETWORK,ABOUT,CLOSE")
+same(menu.page, "RADAR") -- the first one
+shows("Loading...")
+steps()
+shows("first\nsecond")
+shows("FREE")
+shows("Speed")
+press("SECOND")
+steps()
+same(done, 2)
+same(menu.message.text, "Took the second.")
+-- What is typed arrives with the next press, and stays in the field.
+menu.inputs["hud/RADAR/word"].text = "hello"
+press("WAIT")
+steps()
+same(typed, "hello")
+same(menu.inputs["hud/RADAR/word"].text, "hello")
+same(menu.message.text, "")
+redraw("Finished later.")
+steps(15)
+same(menu.message.text, "Finished later.")
+turned = drawn
+redraw()
+steps(15)
+same(menu.message.text, "Finished later.") -- nothing else was pressed
+moved = 0.5
+steps()
+menu:tick()
+same(menu.moving.text.text, "a lot")
+same(menu.moving.part, 0.5)
+same(drawn, turned)
+-- Another page and back: what was there is shown at once.
+press("NETWORK")
+same(state.mod_page, nil)
+press("RADAR")
+shows("first\nsecond")
+steps()
+-- A page with the title of another one gets a number.
+BDSM.menu_page("hud", "Network", function(page) page:text("not BDSM's") end)
+do
+    local titles = {}
+    for index, page in ipairs(require("pages").list(session)) do titles[index] = page.title end
+    same(table.concat(titles, ","):find("MODS,NETWORK 2,", 1, true) ~= nil, true)
+    same(table.concat(titles, ","):find("CONTROLS,NETWORK,ABOUT", 1, true) ~= nil, true)
+end
+-- The tablet gets no typed text.
+local small = view.create(session, state, "tablet", widget("Text"))
+same(find(small.content, "TYPE"), true)
+same(find(small.content, "NONE"), true)
+state["hud/RADAR/code"] = "1234" -- a secret is not shown
+small:show()
+same(find(small.content, "1234"), false)
+same(find(small.content, "SET"), true)
+-- A question of BDSM takes the page's place, only where it was asked, and on MODS.
+state.download = { rows = function() return { { text = "Really?" } } end }
+menu:show()
+same(find(menu.content, "Really?"), false)
+state.download_page = "RADAR"
+menu:show()
+shows("Really?")
+state.download = nil
+BDSM.open_menu("radar")
+same(require("menu_side").page_to_open(), "RADAR")
+same(require("menu_side").page_to_open(), "")
 
 local errors = 0
 for _, line in ipairs(log) do

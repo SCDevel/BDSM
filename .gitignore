@@ -3,6 +3,8 @@
 # Created next to BDSM.exe when it runs.
 /data
 /mods/*
+!/mods/bug_fixes
+!/mods/online_play
 !/mods/zombies_extended
 /bdsm.toml
 /logs.zip

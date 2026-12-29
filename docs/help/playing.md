@@ -1,6 +1,6 @@
 # Playing with others
 
-The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with F7. Everything here is on its PLAY and FRIENDS pages.
+The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with F7. Everything here is on its PLAY and FRIENDS pages. They belong to the mod Online Play, which is on unless you turn it off on the MODS page.
 
 Everyone needs the same version of BDSM and Bodycam, and the same [required mods](mods.md).
 
@@ -32,7 +32,7 @@ The PLAY page lists the players in your game.
 - **KICK** removes a player. They can join again.
 - **BLOCK** removes them and keeps them out of all your games. The PLAY page lists blocked players, with UNBLOCK.
 
-BDSM gives every installation a random ID, which a host sees when you join. Blocking uses this ID, so somebody who installs BDSM anew counts as a new player. Removing relies on the other player's game doing as it's told, so somebody who changed their game could resist; they lose their character then. To be safe from strangers, use Steam or a password.
+BDSM gives every installation a random ID, which a host sees when you join. Blocking uses this ID, so somebody who installs BDSM anew counts as a new player. Removing relies on the other player's game doing as it is told, so somebody who changed their game could resist; they lose their character then. To be safe from strangers, use Steam or a password.
 
 ## Commands
 

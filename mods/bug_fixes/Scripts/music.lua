@@ -33,7 +33,7 @@ local function defer(component)
                 component.OnAudioFinished:Remove(actor, FName(name))
                 component.OnAudioFinished:Add(actor, FName(STAND_IN))
                 if not known then
-                    print("[BDSM] music: " .. actor:GetClass():GetFName():ToString() .. " is safe to close\n")
+                    print("[bug_fixes] " .. actor:GetClass():GetFName():ToString() .. " is safe to close\n")
                 end
             end
         end

@@ -4,6 +4,7 @@
 -- Inside a hook the original is still there. So IDs are only used within
 -- `with_id`, and are kept as text everywhere else.
 
+local matching = require("BDSM.matching")
 local presence = require("presence")
 
 local steam = {}
@@ -101,7 +102,7 @@ function steam.friends()
                 id = to_text(id),
                 name = friends:GetFriendPersonaName(id):ToString(),
                 game = presence.decode(friends:GetFriendRichPresence(id, KEY):ToString()),
-                mods = presence.decode_mods(friends:GetFriendRichPresence(id, MODS_KEY):ToString()),
+                mods = matching.decode(friends:GetFriendRichPresence(id, MODS_KEY):ToString()),
             }
         end)
         if friend then list[#list + 1] = friend end
@@ -122,7 +123,7 @@ function steam.game_of(id)
         return {
             name = friends:GetFriendPersonaName(friend):ToString(),
             game = presence.decode(friends:GetFriendRichPresence(friend, KEY):ToString()),
-            mods = presence.decode_mods(friends:GetFriendRichPresence(friend, MODS_KEY):ToString()),
+            mods = matching.decode(friends:GetFriendRichPresence(friend, MODS_KEY):ToString()),
         }
     end)
 end

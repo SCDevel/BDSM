@@ -2,6 +2,26 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.1-beta.1
+
+For Bodycam 0.9.4 (build 27627648). The connection between players is the same as in 9.4.0, but playing with both versions together is not tested.
+
+- Playing with others is now a mod of its own, **Online Play**, with the PLAY and FRIENDS pages. It is on by default. Turning it off removes the pages and commands.
+- New mod **Bug Fixes**, on by default: repairs problems of Bodycam itself, each of which can be turned off. The first one is the crash of the lobby music when the game closes.
+- Players who were kicked, blocked or had the wrong password now really leave the game, and see why. In 9.4.0 they could stay.
+- When the host leaves, guests return to the lobby with a message. Bodycam could leave them on the map without a connection.
+- After a party moved to another map, guests no longer miss messages and the LEAVE button.
+- Messages that appear while a map loads are no longer lost.
+- Problems with the internet connection are explained in plain words.
+- If BDSM.exe and BDSM_PACKED.exe are both there, `run-proton.sh` starts BDSM_PACKED.exe and says so.
+- A failed download no longer deletes the file from the last one.
+- `--safe` and starting without mods after a crash keep Online Play and Bug Fixes, unless their files were changed.
+- There are two versions of BDSM now. `BDSM.exe` is small and downloads its files from GitHub at its first start, after asking. `BDSM_PACKED.exe` has everything inside and needs no download. An updated 9.4.0 becomes the small one.
+- Modpacks: enter an address under "Add mods" on the MODS page. BDSM shows the mods, their size and a warning before it downloads them. New mods stay off until you turn them on.
+- The mods that come with BDSM are also a separate download, `BDSM-mods.zip`.
+- For mod authors: mods can add pages to the menu, find out the map, mode and players, send texts to their copies in the games of other players, and read which mods are installed. New rows for pages: groups, text fields, progress and several buttons. See the [documentation](docs/README.md).
+- For mod authors: an update file can describe a modpack with `[mods]`. Mods from a modpack can use the same file for their updates.
+
 ## 9.4.0
 
 First full release, for Bodycam 0.9.4 (build 27627648). BDSM starts Bodycam for modding: with UE4SS, private games through Steam or by address, and a menu for mods. Anti-cheat is off, and the official servers can't be reached.

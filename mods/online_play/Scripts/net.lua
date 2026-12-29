@@ -1,5 +1,6 @@
 -- Hosts and joins games directly between players.
 
+local game = require("BDSM.game")
 local UEHelpers = require("UEHelpers")
 
 local net = {}
@@ -28,14 +29,10 @@ local function use_driver(steam)
     error("the game has no network driver")
 end
 
-local function open(target, options)
-    UEHelpers.GetGameplayStatics():OpenLevel(UEHelpers.GetPlayerController(), FName(target), true, options)
-end
-
 -- `steam` hosts for friends through Steam instead of by address.
 function net.host(map, steam)
     use_driver(steam)
-    open(map, steam and "listen" or "listen" .. IP_ONLY)
+    game.open(map, steam and "listen" or "listen" .. IP_ONLY)
 end
 
 -- Takes everyone who is connected along to another map. Only for the host.
@@ -46,23 +43,12 @@ end
 
 function net.join(address)
     use_driver(false)
-    open(address, "")
+    game.open(address, "")
 end
 
 function net.join_friend(id, port)
     use_driver(true)
-    open("steam." .. id .. ":" .. port, "")
-end
-
--- The main lobby. The game only goes there after signing in to Epic, but the map
--- itself doesn't need that. Hosting it makes a party.
-net.LOBBY = "/Game/Map/Lobby/Lobby"
-
-function net.lobby() open(net.LOBBY, "") end
-
-function net.quit()
-    UEHelpers.GetKismetSystemLibrary():QuitGame(
-        UEHelpers.GetWorld(), UEHelpers.GetPlayerController(), 0, false)
+    game.open("steam." .. id .. ":" .. port, "")
 end
 
 return net

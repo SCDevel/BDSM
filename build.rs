@@ -1,46 +1,39 @@
-//! Packs everything BDSM needs at run time into the exe.
+//! Tells BDSM about the files that it unpacks when it starts.
 //!
-//! `scripts/dist.sh` puts the files in a folder and names it in `BDSM_BUNDLE`.
-//! Without it, for example while testing, the exe contains no files.
+//! `scripts/dist.sh` makes them, and names the ZIP files in `BDSM_FILES` and
+//! `BDSM_MODS`. With `BDSM_PACKED`, they become a part of the exe; otherwise it only gets
+//! their size and hash, and downloads them. Without them, for example while testing, the
+//! exe knows no files.
 
-use std::fs::File;
-use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
 
-use zip::write::SimpleFileOptions;
+use sha2::{Digest as _, Sha256};
 
 fn main() -> io::Result<()> {
-    println!("cargo::rerun-if-env-changed=BDSM_BUNDLE");
-    println!("cargo::rustc-check-cfg=cfg(bundled)");
-    let Some(folder) = std::env::var_os("BDSM_BUNDLE").map(PathBuf::from) else {
+    println!("cargo::rustc-check-cfg=cfg(packed, fetched)");
+    for name in ["BDSM_FILES", "BDSM_MODS", "BDSM_PACKED"] {
+        println!("cargo::rerun-if-env-changed={name}");
+    }
+    let path = |name| std::env::var_os(name).map(PathBuf::from);
+    let (Some(files), Some(mods)) = (path("BDSM_FILES"), path("BDSM_MODS")) else {
         return Ok(());
     };
-    println!("cargo::rustc-cfg=bundled");
-    println!("cargo::rerun-if-changed={}", folder.display());
-
-    let out = std::env::var_os("OUT_DIR").map(PathBuf::from);
-    let out = out.ok_or_else(|| io::Error::other("cargo did not set OUT_DIR"))?;
-    let mut archive = zip::ZipWriter::new(File::create(out.join("bundle.zip"))?);
-    add_folder(&mut archive, &folder, "")?;
-    archive.finish()?;
-    Ok(())
-}
-
-/// Adds files in a fixed order and without times, so builds are repeatable.
-fn add_folder(archive: &mut zip::ZipWriter<File>, folder: &Path, prefix: &str) -> io::Result<()> {
-    let mut paths = std::fs::read_dir(folder)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<Vec<_>>>()?;
-    paths.sort();
-    for path in paths {
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-        let name = format!("{prefix}{file_name}");
-        if path.is_dir() {
-            add_folder(archive, &path, &format!("{name}/"))?;
-        } else {
-            archive.start_file(name, SimpleFileOptions::default())?;
-            archive.write_all(&std::fs::read(&path)?)?;
-        }
+    let packed = std::env::var_os("BDSM_PACKED").is_some();
+    println!(
+        "cargo::rustc-cfg={}",
+        if packed { "packed" } else { "fetched" }
+    );
+    for (name, path) in [("FILES", files), ("MODS", mods)] {
+        println!("cargo::rerun-if-changed={}", path.display());
+        let data = std::fs::read(&path)?;
+        let hash: String = Sha256::digest(&data)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        println!("cargo::rustc-env=BDSM_{name}_PATH={}", path.display());
+        println!("cargo::rustc-env=BDSM_{name}_SIZE={}", data.len());
+        println!("cargo::rustc-env=BDSM_{name}_HASH={hash}");
     }
     Ok(())
 }

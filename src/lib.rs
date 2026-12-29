@@ -9,6 +9,7 @@ pub mod config;
 pub mod crashes;
 pub mod dialog;
 pub mod fetch;
+pub mod files;
 pub mod folders;
 pub mod game;
 pub mod keys;
@@ -46,8 +47,8 @@ use crate::config::{Change, Config, HostPort};
 use crate::fetch::Progress;
 use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
-use crate::mod_updates::ModUpdate;
-use crate::mods::{InstalledMod, Manifest, ModId, Mods, Status};
+use crate::mod_updates::Package;
+use crate::mods::{InstalledMod, Manifest, ModId, ModVersion, Mods, Status};
 use crate::options::OptionKind;
 use crate::players::PlayerId;
 use crate::ports::Outside;
@@ -183,6 +184,11 @@ impl Layout {
         self.data().join("assets")
     }
 
+    /// The ZIP files that BDSM.exe downloaded for itself.
+    fn downloaded_files(&self) -> PathBuf {
+        self.data().join("downloads")
+    }
+
     /// A download from a website, until it was checked.
     fn unchecked(&self) -> PathBuf {
         self.run().join("unchecked")
@@ -281,6 +287,14 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     );
     let mut config = Config::load(&layout.config())?;
     let lock = lock(&layout)?;
+    // Before a new version tells the old one that it works.
+    let bundle = files::get(&layout.downloaded_files(), &|size| {
+        std::env::var_os(update::ENV_UPDATED).is_some()
+            || dialog::ask(&format!(
+                "BDSM has to download its files ({:.1} MB) from github.com once.\n\nDownload now?",
+                size as f64 / 1_048_576.0
+            ))
+    })?;
     // The new version would not know whom to join, so that update waits.
     if join.is_none()
         && let Some(code) = update(&layout, &config, cli, &lock, no_mods)
@@ -296,7 +310,7 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
     put_mods_in_place(&layout)?;
-    if bundle::is_packed()
+    if bundle.is_some()
         && renames::apply(
             &layout.original_mods(),
             &layout.config(),
@@ -305,17 +319,37 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     {
         config = Config::load(&layout.config())?;
     }
-    for (id, result) in bundle::ship_mods(&layout.data(), &layout.mods())? {
-        tracing::info!(id, ?result, "mod that comes with BDSM");
+    let mut built_in = Vec::new();
+    if let Some(bundle) = &bundle {
+        for (id, result) in bundle.ship_mods(&layout.data(), &layout.mods())? {
+            tracing::info!(id, ?result, "mod that comes with BDSM");
+            if result != bundle::Shipped::Deleted && mods::BUILT_IN.contains(&id.as_str()) {
+                built_in.push((id.parse::<ModId>()?, result));
+            }
+        }
+    }
+    for (id, _) in built_in
+        .iter()
+        // Another mod can have the same folder. It stays off, like all new ones.
+        .filter(|(_, result)| *result != bundle::Shipped::Edited)
+    {
+        let settings = config.mods.entry(id.clone()).or_default();
+        settings.enabled.get_or_insert(true);
     }
     let mut mods = mods::load_all(&layout.mods(), &config.mods)?;
+    for item in &mut mods.installed {
+        // One that the player changed counts as any other mod.
+        item.built_in = built_in
+            .iter()
+            .any(|(id, result)| *id == item.manifest.id && *result != bundle::Shipped::Edited);
+    }
     mods::check_assets(&mut mods, &layout.assets());
     log_mods(&mods);
-    let written = bundle::unpack(&layout.data())?;
-    if written > 0 {
-        tracing::info!(files = written, "unpacked BDSM's files");
-    }
-    if bundle::is_packed() {
+    if let Some(bundle) = bundle {
+        let written = bundle.unpack(&layout.data())?;
+        if written > 0 {
+            tracing::info!(files = written, "unpacked BDSM's files");
+        }
         mods::check_names(&mods, &layout.bundled_mods())?;
     }
     for file in [layout.guard(), layout.ue4ss()] {
@@ -340,7 +374,7 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
 
     let safe = no_mods || wants_no_mods(&layout, &mods);
     if safe {
-        tracing::info!("starting without mods");
+        tracing::info!("starting only with BDSM's own parts");
     }
 
     let prepared = profile::prepare(&layout.profile(), game.normal_saved_dir().as_deref())?;
@@ -423,7 +457,7 @@ fn wants_no_mods(layout: &Layout, mods: &Mods) -> bool {
     let running: Vec<_> = mods
         .installed
         .iter()
-        .filter(|item| item.runs())
+        .filter(|item| item.runs() && !item.starts(true))
         .map(|item| item.manifest.name.as_str())
         .collect();
     crashed
@@ -444,7 +478,7 @@ fn update(
     lock: &File,
     safe: bool,
 ) -> Option<ExitCode> {
-    if !bundle::is_packed() || cli.check {
+    if !files::IS_RELEASE || cli.check {
         return None;
     }
     if std::env::var_os(update::ENV_UPDATED).is_some() {
@@ -577,8 +611,8 @@ struct Running<'a> {
 #[derive(Debug, Default)]
 struct Downloads {
     progress: Arc<Progress>,
-    /// The newer versions that the menu was told about.
-    updates: Arc<Mutex<BTreeMap<ModId, ModUpdate>>>,
+    /// Mods on websites that the menu was told about.
+    packages: Arc<Mutex<Vec<Package>>>,
 }
 
 /// Answers the game's menu until the game closes.
@@ -672,12 +706,7 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                     programs,
                 },
             };
-            // The player may have used a mod with this name before and deleted it.
-            // A download must not run because of that old choice.
-            let waits = share::load_pending(&offer.id, &running.layout.share_folders()).is_ok();
-            if find(&offer.id).is_err() && !waits {
-                config::save(config, &Change::Enabled(offer.id.clone(), false))?;
-            }
+            stay_off_if_new(&offer.id, running, config)?;
             let old = if keep { OldCopy::Keep } else { OldCopy::Delete };
             let (download, folders) = (running.layout.download(), running.layout.share_folders());
             return Ok(Answer::Later(Box::new(move || {
@@ -742,36 +771,54 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 .filter_map(|item| newest_manifest(&item.manifest.id, running).ok())
                 .filter(|manifest| manifest.update.is_some())
                 .collect();
-            let updates = Arc::clone(&running.downloads.updates);
+            let known = Arc::clone(&running.downloads.packages);
             return Ok(Answer::Later(Box::new(move || {
-                Ok(find_mod_updates(&web::get, &manifests, &updates))
+                Ok(find_mod_updates(&web::get, &manifests, &known))
             })));
         }
-        Request::UpdateMod { id, version } => {
-            let update = running
+        Request::LookForMods { url } => {
+            let known = Arc::clone(&running.downloads.packages);
+            let installed: BTreeMap<_, _> = running
+                .mods
+                .installed
+                .iter()
+                .map(|item| (item.manifest.id.clone(), item.manifest.version.clone()))
+                .collect();
+            return Ok(Answer::Later(Box::new(move || {
+                let package = mod_updates::look(&web::get, &url, None)?;
+                let text = describe_package(&package, &installed);
+                remember(&known, package);
+                Ok(text)
+            })));
+        }
+        Request::InstallMods { package, mods } => {
+            let found = running
                 .downloads
-                .updates
+                .packages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .get(&id)
-                .filter(|update| update.version == version)
+                .iter()
+                .find(|known| known.file.sha256 == package)
                 .cloned()
-                .context("this version is no longer offered; check for updates again")?;
-            let (package, folders) = (running.layout.unchecked(), running.layout.share_folders());
+                .context("this download is no longer offered; check again")?;
+            let (zip, folders) = (running.layout.unchecked(), running.layout.share_folders());
             let job = running.downloads.progress.begin()?;
+            for id in &mods {
+                stay_off_if_new(id, running, config)?;
+            }
             return Ok(Answer::Later(Box::new(move || {
-                update.package.save(&web::download, &package, &job)?;
-                let result = share::install_update(&package, &id, &update, &folders);
-                if let Err(error) = std::fs::remove_file(&package) {
+                found.file.save(&web::download, &zip, &job)?;
+                let result = share::install_package(&zip, &found, &mods, &folders);
+                if let Err(error) = std::fs::remove_file(&zip) {
                     tracing::warn!("could not delete the download: {error}");
                 }
-                // The menu compares the hash with the host's.
-                let hash = result
-                    .as_ref()
-                    .map(|item| item.hash.clone())
-                    .unwrap_or_default();
-                changed(&id, "updated from its website", result)
-                    .map(|name| format!("{hash} {name}"))
+                let lines = result?.into_iter().map(|item| {
+                    let (id, hash) = (item.manifest.id.clone(), item.hash.clone());
+                    let version = item.manifest.version.as_str().to_owned();
+                    changed(&id, "downloaded from a website", Ok(item))
+                        .map(|name| format!("{id}\t{version}\t{hash}\t{name}"))
+                });
+                Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
             })));
         }
         Request::DownloadProgress => {
@@ -854,30 +901,61 @@ fn describe_assets(folder: &Path, manifest: &Manifest) -> String {
     lines.join("\n")
 }
 
-/// Looks for newer versions and remembers them. Lists for each: ID, version, size, whether
-/// there are programs, website and changes, separated by tabs. For a mod whose website
-/// can't be used: `!`, ID and problem.
+/// The player may have used a mod with this ID before and deleted it. A download must not
+/// run because of that old choice.
+fn stay_off_if_new(id: &ModId, running: &Running, config: &Path) -> Result<()> {
+    let waits = share::load_pending(id, &running.layout.share_folders()).is_ok();
+    if running.mods.get(id).is_none() && !waits {
+        config::save(config, &Change::Enabled(id.clone(), false))?;
+    }
+    Ok(())
+}
+
+/// Keeps a package that the menu is told about, because only those can be installed.
+fn remember(known: &Mutex<Vec<Package>>, package: Package) {
+    let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+    known.retain(|other| other.file.sha256 != package.file.sha256);
+    known.push(package);
+}
+
+/// Hash, size, whether there are programs, website and changes, separated by tabs.
+fn package_text(package: &Package) -> String {
+    format!(
+        "{}\t{}\t{}\t{}\t{}",
+        package.file.sha256.as_str(),
+        package.file.size,
+        u8::from(package.programs),
+        package.file.url.host(),
+        package.changes
+    )
+}
+
+/// The package, then each mod in it: ID, version, and the installed version or nothing.
+fn describe_package(package: &Package, installed: &BTreeMap<ModId, ModVersion>) -> String {
+    let mut lines = vec![package_text(package)];
+    for (id, version) in &package.mods {
+        let own = installed.get(id).map_or("", ModVersion::as_str);
+        lines.push(format!("{id}\t{}\t{own}", version.as_str()));
+    }
+    lines.join("\n")
+}
+
+/// Looks for newer versions and remembers them. Lists for each: ID, version and package,
+/// separated by tabs. For a mod whose website can't be used: `!`, ID and problem.
 fn find_mod_updates(
     fetch: update::Fetch,
     manifests: &[Manifest],
-    updates: &Mutex<BTreeMap<ModId, ModUpdate>>,
+    known: &Mutex<Vec<Package>>,
 ) -> String {
     let mut lines = Vec::new();
     for manifest in manifests {
         let id = &manifest.id;
         match mod_updates::find(fetch, manifest) {
             Ok(None) => {}
-            Ok(Some(update)) => {
-                lines.push(format!(
-                    "{id}\t{}\t{}\t{}\t{}\t{}",
-                    update.version.as_str(),
-                    update.package.size,
-                    u8::from(update.programs),
-                    update.package.url.host(),
-                    update.changes
-                ));
-                let mut known = updates.lock().unwrap_or_else(PoisonError::into_inner);
-                known.insert(id.clone(), update);
+            Ok(Some(package)) => {
+                let version = package.mods[id].as_str();
+                lines.push(format!("{id}\t{version}\t{}", package_text(&package)));
+                remember(known, package);
             }
             Err(error) => {
                 let problem = format!("{error:#}").replace(char::is_control, " ");
@@ -1300,7 +1378,13 @@ mod tests {
         ask("action = \"cancel-download\"").unwrap();
         // Only what was offered can be installed.
         assert_eq!(ask("action = \"check-mod-updates\"").unwrap(), "");
-        assert!(ask("action = \"update-mod\"\nid = \"hud\"\nversion = \"2\"").is_err());
+        assert!(
+            ask(&format!(
+                "action = \"install-mods\"\npackage = \"{}\"\nmods = [\"hud\"]",
+                "0".repeat(64)
+            ))
+            .is_err()
+        );
 
         ask("action = \"collect-logs\"").unwrap();
         assert!(layout.log_archive().is_file());
@@ -1342,7 +1426,10 @@ mod tests {
         let known = Mutex::default();
         let text = find_mod_updates(&fetch, &manifests, &known);
         let lines: Vec<_> = text.lines().collect();
-        assert_eq!(lines[0], "a\t1.1.0\t7\t0\tx.example\ta b");
+        assert_eq!(
+            lines[0],
+            format!("a\t1.1.0\t{}\t7\t0\tx.example\ta b", "0".repeat(64))
+        );
         assert!(lines[1].starts_with("!\tb\tthe update file is not valid"));
         assert!(lines[2].starts_with("!\tc\tcould not reach example.com"));
         assert_eq!(lines.len(), 3);

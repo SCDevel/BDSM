@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
-use crate::mod_updates::ModUpdate;
+use crate::mod_updates::Package;
 use crate::mods::{self, InstalledMod, MANIFEST, ModId, ModVersion};
 
 /// Size of each part but the last. Steam takes up to 1 MB in one message. The
@@ -217,7 +217,7 @@ pub fn install(
     remove(&folders.incoming)?;
     let new = folders.incoming.join(offer.id.as_str());
     let result = join(download, offer.contents.size)
-        .and_then(|package| unpack(package, &offer.contents, &new, None))
+        .and_then(|package| unpack(package, &offer.contents, &new))
         .and_then(|()| check(&new, offer))
         .and_then(|item| {
             wait_for_start(&new, &offer.id, old, folders)?;
@@ -229,47 +229,96 @@ pub fn install(
     result
 }
 
-/// Unpacks a newer version of a mod from a website, for the next start. The player's copy
-/// is kept as a backup. The mod can be the whole package or a folder in it.
+/// Unpacks mods from a website, for the next start. The player's copies are kept as
+/// backups. `chosen` are those to install, of all in the package. In the ZIP, each mod is a
+/// folder named like its ID; a single one can also be the whole ZIP.
 ///
 /// # Errors
 ///
-/// Returns an error if the package isn't the version that was announced, or if a file
-/// can't be written. Nothing changes then.
-pub fn install_update(
-    package: &Path,
-    id: &ModId,
-    update: &ModUpdate,
+/// Returns an error if the package isn't what was announced, or if a file can't be
+/// written. Nothing changes then.
+pub fn install_package(
+    zip: &Path,
+    package: &Package,
+    chosen: &[ModId],
     folders: &Folders,
-) -> Result<InstalledMod> {
+) -> Result<Vec<InstalledMod>> {
     let _work = work();
+    for id in chosen {
+        ensure!(
+            !is_reserved(id, &folders.reserved)?,
+            "`{id}` is the name of one of UE4SS's own mods"
+        );
+    }
     remove(&folders.incoming)?;
-    let new = folders.incoming.join(id.as_str());
-    let size = std::fs::metadata(package)?.len();
-    let contents = Contents {
-        size,
-        // Unknown, but a small file must not fill the drive.
-        unpacked: size.saturating_mul(20).max(MIN_UNPACKED),
-        programs: update.programs,
-    };
-    let result = File::open(package)
-        .context("could not read the download")
-        .and_then(|file| unpack(file, &contents, &new, Some(id)))
-        .and_then(|()| Ok(mods::load_one(&new)?))
-        .and_then(|item| {
-            ensure!(
-                item.manifest.version == update.version,
-                "the package has version {}, not {}",
-                item.manifest.version.as_str(),
-                update.version.as_str()
-            );
-            wait_for_start(&new, id, OldCopy::Keep, folders)?;
-            Ok(item)
-        });
+    let result = unpack_mods(zip, package, chosen, folders);
     if let Err(error) = remove(&folders.incoming) {
         tracing::warn!("could not clean up: {error:#}");
     }
     result
+}
+
+fn unpack_mods(
+    zip: &Path,
+    package: &Package,
+    chosen: &[ModId],
+    folders: &Folders,
+) -> Result<Vec<InstalledMod>> {
+    let size = std::fs::metadata(zip)?.len();
+    let mut archive = open_package(File::open(zip).context("could not read the download")?)?;
+    let mut names = names_in(&mut archive, true)?;
+    if let Some((id, _)) = package.mods.first_key_value()
+        && package.mods.len() == 1
+        && names.iter().any(|(_, name)| name == MANIFEST)
+    {
+        for (_, name) in &mut names {
+            *name = format!("{id}/{name}");
+        }
+    }
+    let mut programs = false;
+    for (_, name) in &names {
+        let (folder, inside) = name.split_once('/').unwrap_or((name, ""));
+        ensure!(
+            package.mods.keys().any(|id| id.as_str() == folder),
+            "{name:?} is not in the folder of a mod that was announced"
+        );
+        programs |= is_program(inside);
+    }
+    ensure!(package.programs || !programs, UNEXPECTED_PROGRAMS);
+    // Unknown, but a small file must not fill the drive.
+    let most = size.saturating_mul(20).max(MIN_UNPACKED);
+    write_files(&mut archive, names, &folders.incoming, most)?;
+
+    let mut items = Vec::new();
+    for (id, version) in &package.mods {
+        let item = mods::load_one(&folders.incoming.join(id.as_str()))
+            .with_context(|| format!("the mod `{id}` in the package can't be used"))?;
+        ensure!(
+            item.manifest.version == *version,
+            "the package has version {} of `{id}`, not {}",
+            item.manifest.version.as_str(),
+            version.as_str()
+        );
+        items.push(item);
+    }
+    items.retain(|item| chosen.contains(&item.manifest.id));
+    ensure!(
+        items.len() == chosen.len(),
+        "the package doesn't have all of these mods"
+    );
+    for (index, id) in chosen.iter().enumerate() {
+        let new = folders.incoming.join(id.as_str());
+        if let Err(error) = wait_for_start(&new, id, OldCopy::Keep, folders) {
+            // All of them or none.
+            for id in &chosen[..=index] {
+                if let Err(error) = remove(&pending_path(folders, id, OldCopy::Keep)) {
+                    tracing::warn!(%id, "could not undo: {error:#}");
+                }
+            }
+            return Err(error);
+        }
+    }
+    Ok(items)
 }
 
 /// Puts the parts together, and removes each one when it's done.
@@ -291,43 +340,50 @@ fn join(download: &Path, size: u64) -> Result<File> {
     File::open(&path).context("could not read the download")
 }
 
-/// `website` is the mod in a package that wasn't made by BDSM: it can also list folders,
-/// and have everything in one that is named like the mod.
-fn unpack(
-    package: File,
-    contents: &Contents,
-    target: &Path,
-    website: Option<&ModId>,
-) -> Result<()> {
-    let mut archive = ZipArchive::new(package).context("the download is not a mod package")?;
+const UNEXPECTED_PROGRAMS: &str = "it has programs, but was offered without any";
+
+fn unpack(package: File, contents: &Contents, target: &Path) -> Result<()> {
+    let mut archive = open_package(package)?;
+    let names = names_in(&mut archive, false)?;
+    ensure!(
+        contents.programs || !names.iter().any(|(_, name)| is_program(name)),
+        UNEXPECTED_PROGRAMS
+    );
+    write_files(&mut archive, names, target, contents.unpacked)
+}
+
+fn open_package(package: File) -> Result<ZipArchive<File>> {
+    let archive = ZipArchive::new(package).context("the download is not a mod package")?;
     ensure!(archive.len() <= MAX_FILES, "it has too many files");
+    Ok(archive)
+}
+
+/// Lists the files, by their place in the package. Those that weren't made by BDSM can
+/// also list `folders`.
+fn names_in(archive: &mut ZipArchive<File>, folders: bool) -> Result<Vec<(usize, String)>> {
     let mut names = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive.by_index(index).context("the download is damaged")?;
-        if website.is_some() && entry.is_dir() {
+        if folders && entry.is_dir() {
             continue;
         }
         ensure!(entry.is_file(), "it holds something else than files");
         let name = entry.name().context("the download is damaged")?;
         names.push((index, name.into_owned()));
     }
-    let folder = website.map(|id| format!("{id}/")).unwrap_or_default();
-    if !folder.is_empty() && !names.iter().any(|(_, name)| name == MANIFEST) {
-        for (_, name) in &mut names {
-            let inside = name.strip_prefix(&folder).with_context(|| {
-                format!("{name:?} is outside of the folder {folder} in the package")
-            })?;
-            *name = inside.to_owned();
-        }
-    }
-    check_names(names.iter().map(|(_, name)| name.as_str()))?;
-    ensure!(
-        contents.programs || !names.iter().any(|(_, name)| is_program(name)),
-        "it has programs, but was offered as a mod without any"
-    );
+    Ok(names)
+}
 
+/// Unpacks files, `most` bytes at the most.
+fn write_files(
+    archive: &mut ZipArchive<File>,
+    names: Vec<(usize, String)>,
+    target: &Path,
+    most: u64,
+) -> Result<()> {
+    check_names(names.iter().map(|(_, name)| name.as_str()))?;
     // The sizes in the package can be wrong, so what comes out is counted.
-    let mut left = contents.unpacked;
+    let mut left = most;
     for (index, name) in names {
         let path = target.join(&name);
         if let Some(parent) = path.parent() {
@@ -1005,14 +1061,14 @@ mod tests {
             let data = package(files);
             let path = player.root.path().join("package");
             std::fs::write(&path, &data).unwrap();
-            let update = ModUpdate {
-                version: "2.0".to_owned().try_into().unwrap(),
-                package: crate::fetch::tests::remote(&data, data.len() as u64),
+            let id: ModId = "hud".parse().unwrap();
+            let announced = Package {
+                mods: [(id.clone(), "2.0".to_owned().try_into().unwrap())].into(),
+                file: crate::fetch::tests::remote(&data, data.len() as u64),
                 programs,
                 changes: String::new(),
             };
-            let id = "hud".parse().unwrap();
-            let result = install_update(&path, &id, &update, &player.folders);
+            let result = install_package(&path, &announced, &[id], &player.folders);
             assert_eq!(result.is_ok(), fine, "{files:?}: {result:?}");
             assert_eq!(player.main(), "old");
             player.restart();
@@ -1022,5 +1078,101 @@ mod tests {
                 usize::from(fine)
             );
         }
+    }
+
+    #[test]
+    fn a_modpack_is_installed_whole_or_not_at_all() {
+        let manifest = |id: &str| format!("id = \"{id}\"\nname = \"X\"\nversion = \"2.0\"\n");
+        let (horn, hud) = (manifest("horn"), manifest("hud"));
+        let data = package(&[
+            ("horn/mod.toml", horn.as_str()),
+            ("horn/Scripts/main.lua", "new"),
+            ("hud/mod.toml", hud.as_str()),
+            ("hud/Scripts/main.lua", "new"),
+        ]);
+        let player = Player::new();
+        player.add("1.0", "old");
+        let path = player.root.path().join("package");
+        std::fs::write(&path, &data).unwrap();
+        let ids: Vec<ModId> = vec!["horn".parse().unwrap(), "hud".parse().unwrap()];
+        let version: ModVersion = "2.0".to_owned().try_into().unwrap();
+        let announced = Package {
+            mods: ids.iter().map(|id| (id.clone(), version.clone())).collect(),
+            file: crate::fetch::tests::remote(&data, data.len() as u64),
+            programs: false,
+            changes: String::new(),
+        };
+        // A file where the folder of the second one has to go.
+        std::fs::create_dir_all(&player.folders.pending).unwrap();
+        let blocker = pending_path(&player.folders, &ids[1], OldCopy::Keep);
+        std::fs::write(&blocker, "").unwrap();
+        assert!(install_package(&path, &announced, &ids, &player.folders).is_err());
+        assert!(!pending_path(&player.folders, &ids[0], OldCopy::Keep).exists());
+        std::fs::remove_file(&blocker).unwrap();
+        player.restart();
+        assert_eq!(player.main(), "old");
+        assert!(!player.folders.mods.join("horn").exists());
+    }
+
+    #[test]
+    fn modpacks_bring_several_mods() {
+        let manifest = |id: &str| format!("id = \"{id}\"\nname = \"X\"\nversion = \"2.0\"\n");
+        let (hud, horn) = (manifest("hud"), manifest("horn"));
+        let files = [
+            ("hud/mod.toml", hud.as_str()),
+            ("hud/Scripts/main.lua", "new"),
+            ("horn/mod.toml", horn.as_str()),
+            ("horn/Scripts/main.lua", "horn"),
+        ];
+        let ids =
+            |list: &[&str]| -> Vec<ModId> { list.iter().map(|id| id.parse().unwrap()).collect() };
+        let install = |files: &[(&str, &str)], announced: &[&str], chosen: &[&str]| {
+            let player = Player::new();
+            player.add("1.0", "old");
+            let data = package(files);
+            let path = player.root.path().join("package");
+            std::fs::write(&path, &data).unwrap();
+            let version: ModVersion = "2.0".to_owned().try_into().unwrap();
+            let announced = Package {
+                mods: ids(announced)
+                    .into_iter()
+                    .map(|id| (id, version.clone()))
+                    .collect(),
+                file: crate::fetch::tests::remote(&data, data.len() as u64),
+                programs: false,
+                changes: String::new(),
+            };
+            let result = install_package(&path, &announced, &ids(chosen), &player.folders);
+            player.restart();
+            let horn = player.folders.mods.join("horn/Scripts/main.lua").exists();
+            (
+                result.map(|items| items.len()).ok(),
+                player.main() == "new",
+                horn,
+            )
+        };
+        assert_eq!(
+            install(&files, &["hud", "horn"], &["hud", "horn"]),
+            (Some(2), true, true)
+        );
+        assert_eq!(
+            install(&files, &["hud", "horn"], &["horn"]),
+            (Some(1), false, true)
+        );
+        // One that wasn't announced, one that is missing, and one that nobody offered.
+        assert_eq!(install(&files, &["hud"], &["hud"]), (None, false, false));
+        assert_eq!(
+            install(&files, &["hud", "horn", "x"], &["hud"]),
+            (None, false, false)
+        );
+        assert_eq!(
+            install(&files, &["hud", "horn"], &["x"]),
+            (None, false, false)
+        );
+        let hidden = [files.as_slice(), &[("horn/dlls/a.dll", "")]].concat();
+        assert_eq!(
+            install(&hidden, &["hud", "horn"], &["hud"]),
+            (None, false, false)
+        );
     }
 }

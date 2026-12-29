@@ -5,15 +5,9 @@ local core = require("BDSM.core")
 
 local menu_side = { session = core.session, commands = commands.list }
 
--- Calls `show(text)` for each text that mods want to show.
+-- Calls `show(text, seconds)` for each text that mods want to show.
 function menu_side.each_message(show)
-    for line in core.take(core.MESSAGES):gmatch("[^\n]+") do show(line) end
-end
-
--- Calls `send(player, text)` for each text for another player. `player` is the full
--- name of their controller.
-function menu_side.each_player_message(send)
-    for player, text in core.take(core.PLAYER_MESSAGES):gmatch("([^\t\n]+)\t([^\n]+)\n") do send(player, text) end
+    for seconds, text in core.take(core.MESSAGES):gmatch("([^\t\n]+)\t([^\n]*)\n") do show(text, tonumber(seconds)) end
 end
 
 -- Runs a mod's command. Returns false if there is none.
@@ -41,41 +35,37 @@ function menu_side.each_change(save)
     end
 end
 
--- Whether a mod wants its options to follow the host's.
-function menu_side.follows_host(id)
-    return ("\n" .. (core.get(core.FOLLOWERS) or "")):find("\n" .. id .. "\n", 1, true) ~= nil
+-- The pages that mods add to the menu: each with the `id` of the mod, `title`, `order` and
+-- the `key` for questions about it.
+function menu_side.pages()
+    local list = {}
+    for id, order, title in (core.get(core.PAGES) or ""):gmatch("([^\t\n]+)\t([^\t\n]+)\t([^\n]*)\n") do
+        list[#list + 1] = { id = id, title = title, order = tonumber(order), key = id .. "/" .. title }
+    end
+    return list
 end
 
--- Passes the host's values on to a mod: "key=value" per line, or "" outside of
--- somebody else's game.
-function menu_side.tell_host_values(id, text)
-    if (core.get(core.host_variable(id)) or "") ~= text then core.set(core.host_variable(id), text) end
-end
+-- Returns the title of the page that a mod wants to open the menu with, " " for any, or "".
+function menu_side.page_to_open() return core.take(core.OPEN) end
 
--- Asks for a mod's page. `question` has a `number`, and for a press
--- the `drawing`, the `row` and the `action`; `tab` is the one to show.
-function menu_side.ask_page(id, question)
-    core.set(core.page_variable(id, "ask"), table.concat({
-        question.number, question.drawing or 0, question.row or 0, question.action or "", question.tab or "",
-    }, "\t"))
-end
+-- Asks for a mod's page; see BDSM/page.lua for the question.
+function menu_side.ask_page(key, question) core.set(core.page_variable(key, "ask"), core.pack(question)) end
 
 -- The answer to a question, or nil. `text` is the same if the page is.
-function menu_side.page_answer(id, number)
-    local answer = core.get(core.page_variable(id, "answer")) or ""
-    local asked, drawing, tab, message, text = answer:match("^(%d+)\t(%d+)\t([^\t\n]*)\t([^\t\n]*)\n(.*)$")
-    if tonumber(asked) ~= number then return nil end
-    local tabs, rows = {}, {}
-    for line in text:gmatch("[^\n]+") do
-        local fields = {}
-        for name, value in line:gmatch("(%a+)=([^\t]*)") do fields[name] = value end
-        local list = fields.kind == "tab" and tabs or rows
-        list[#list + 1] = fields.kind == "tab" and fields.label or fields
-    end
-    return { drawing = tonumber(drawing), tab = tab, message = message, tabs = tabs, rows = rows, text = tab .. "\n" .. text }
+function menu_side.page_answer(key, number)
+    local answer = core.unpack(core.get(core.page_variable(key, "answer")))
+    if not answer or answer.number ~= number then return nil end
+    answer.text = core.pack({ answer.tab or "", answer.tabs, answer.rows })
+    return answer
+end
+
+-- How far the bar on a mod's page is: the part that is done, and a text.
+function menu_side.page_progress(key)
+    local now = core.unpack(core.get(core.page_variable(key, "progress")))
+    return now and tonumber(now.part) or 0.0, now and now.text or ""
 end
 
 -- Differs after the mod wants its page drawn again.
-function menu_side.page_changes(id) return core.get(core.page_variable(id, "changed")) or 0 end
+function menu_side.page_changes(key) return core.get(core.page_variable(key, "changed")) or 0 end
 
 return menu_side

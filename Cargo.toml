@@ -1,9 +1,9 @@
 [workspace]
-members = ["guard"]
+members = ["guard", "pack"]
 resolver = "3"
 
 [workspace.package]
-version = "9.4.0"
+version = "9.4.1-beta.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -75,7 +75,7 @@ tracing-subscriber.workspace = true
 zip.workspace = true
 
 [build-dependencies]
-zip.workspace = true
+sha2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

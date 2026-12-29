@@ -2,7 +2,11 @@
 
 ## The game crashes
 
-After a crash, BDSM asks at the next start whether to leave your mods out this time. They stay turned on for the start after that. If the game runs without them, turn them on one by one to find the reason. `BDSM.exe --safe` starts without mods at any time (`./run-proton.sh --safe` on Linux).
+After a crash, BDSM asks at the next start whether to leave your mods out this time. They stay turned on for the start after that. If the game runs without them, turn them on one by one to find the reason. `BDSM.exe --safe` starts without them at any time (`./run-proton.sh --safe` on Linux). Online Play and Bug Fixes, which come with BDSM, still run then, unless you turned them off or changed their files.
+
+## The PLAY and FRIENDS pages are missing
+
+Turn on the mod Online Play on the MODS page, and restart. If it isn't listed, it was deleted: take it from `BDSM-mods.zip` on the [releases page](https://github.com/SCDevel/BDSM/releases) and put it into `mods/`.
 
 ## Somebody can't join
 

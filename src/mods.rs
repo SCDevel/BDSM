@@ -27,6 +27,10 @@ const FORCE_START: &str = "enabled.txt";
 /// Names already used by BDSM or UE4SS.
 const RESERVED_IDS: &[&str] = &["bdsm", "shared"];
 
+/// Parts of BDSM that are mods, so that players can turn them off. The only mods that are
+/// on until the player decides otherwise.
+pub const BUILT_IN: &[&str] = &["bug_fixes", "online_play"];
+
 /// Parts of a mod that contain code or decide how it runs.
 ///
 /// Mods may write logs or settings into their own folder, so only these, and what
@@ -348,6 +352,8 @@ pub struct InstalledMod {
     pub unmet: Vec<ModId>,
     /// Whether the mod's assets are there. It isn't started without them.
     pub assets_ready: bool,
+    /// Whether it is one of BDSM's own parts, see [`BUILT_IN`], as BDSM made it.
+    pub built_in: bool,
 }
 
 impl InstalledMod {
@@ -355,6 +361,12 @@ impl InstalledMod {
     #[must_use]
     pub fn runs(&self) -> bool {
         self.status == Status::On && self.unmet.is_empty() && self.assets_ready
+    }
+
+    /// Whether the mod is started. With `safe`, only BDSM's own parts are.
+    #[must_use]
+    pub fn starts(&self, safe: bool) -> bool {
+        self.runs() && (self.built_in || !safe)
     }
 }
 
@@ -547,11 +559,12 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         status,
         unmet: Vec::new(),
         assets_ready: true,
+        built_in: false,
     })
 }
 
 /// Builds the `mods.txt` that tells UE4SS which mods to start. Mods come after those
-/// that they need. With `safe`, none is started.
+/// that they need. With `safe`, only BDSM's own parts are started.
 #[must_use]
 pub fn ue4ss_mod_list(mods: &[InstalledMod], safe: bool) -> String {
     let mut text = String::from("; Written by BDSM at every start. Edit bdsm.toml instead.\n");
@@ -560,7 +573,7 @@ pub fn ue4ss_mod_list(mods: &[InstalledMod], safe: bool) -> String {
     let mut sorted: Vec<&InstalledMod> = mods.iter().collect();
     sorted.sort_by_cached_key(|item| depends_on(item, mods));
     for item in sorted {
-        let started = u8::from(item.runs() && !safe);
+        let started = u8::from(item.starts(safe));
         // Writing to a String can't fail.
         let _ = writeln!(text, "{} : {started}", item.manifest.id);
     }
@@ -818,7 +831,7 @@ mod tests {
                 .collect();
             load_all(root.path(), &settings).unwrap()
         };
-        let all = on(&["a", "b", "c", "x", "y", "z"]);
+        let mut all = on(&["a", "b", "c", "x", "y", "z"]);
         let list = ue4ss_mod_list(&all.installed, false);
         let place = |id: &str| list.find(&format!("\n{id} : 1\n")).unwrap();
         assert!(place("c") < place("b") && place("b") < place("a"), "{list}");
@@ -833,6 +846,11 @@ mod tests {
         assert!(place("a") > place("x") && place("a") > place("y"), "{list}");
         std::fs::write(&path, text).unwrap();
         assert!(!ue4ss_mod_list(&all.installed, true).contains(": 1"));
+        all.installed[0].built_in = true;
+        assert_eq!(
+            ue4ss_mod_list(&all.installed, true).matches(": 1").count(),
+            1
+        );
         // Without c, neither of the others can run.
         let some = on(&["a", "b"]);
         assert!(some.installed.iter().all(|item| !item.runs()));

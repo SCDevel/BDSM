@@ -10,16 +10,18 @@
 -- The proof shows that a guest knows the password without sending it. Everything
 -- comes from another computer, so it is checked, and never carried out.
 
-local launcher = require("launcher")
-local menu_side = require("menu_side")
-local mods = require("mods")
-local players = require("players")
+local core = require("BDSM.core")
+local game = require("BDSM.game")
+local installed = require("BDSM.installed")
+local launcher = require("BDSM.launcher")
+local messages = require("BDSM.messages")
+local options = require("BDSM.options")
 local sha256 = require("sha256")
 
 local guests = {}
 
 local CONTROLLER = "/Script/Engine.PlayerController"
-local HELLO, OPTIONS, MESSAGE, BYE = "BDSM.hello", "BDSM.options", "BDSM.message", "BDSM.bye"
+local HELLO, OPTIONS, MESSAGE, BYE = "BDSM.hello", "BDSM.options", messages.KIND, "BDSM.bye"
 local ASK_EVERY, PATIENCE = 3, 30 -- seconds until a guest has to answer
 local GOODBYE = 2 -- seconds for the reason to arrive before the connection ends
 local IGNORED = 5 -- seconds until a guest who doesn't leave loses their character
@@ -33,11 +35,11 @@ local REASONS = {
 
 local session
 local password          -- of the game that this player hosts
-local game, list = nil, {} -- guests in the hosted game
+local hosted, list = nil, {} -- guests in the hosted game
 local own_password      -- for the game that this player joined
 local host_values = {}  -- what the host sent, by mod
--- Set by the menu: what to show, and what to do when the host removes this player.
-guests.show, guests.removed = function() end, function() end
+-- Set by hosting.lua: what to do when the host removes this player.
+guests.removed = function() end
 
 local function log(text) print("[BDSM] guests: " .. text .. "\n") end
 
@@ -68,14 +70,8 @@ end
 local function settings()
     local texts = {}
     for _, mod in ipairs(session.mods) do
-        if mod.running and menu_side.follows_host(mod.id) then
-            local lines = { mod.id }
-            for _, option in ipairs(mod.options) do
-                if option.type ~= "key" and not option.personal then
-                    lines[#lines + 1] = option.key .. "=" .. tostring(option.value)
-                end
-            end
-            texts[mod.id] = table.concat(lines, "\n")
+        if mod.running and options.follows_host(mod.id) then
+            texts[mod.id] = mod.id .. "\n" .. options.for_guests(mod.id)
         end
     end
     return texts
@@ -85,9 +81,7 @@ local function look_after(guest, texts)
     if guest.leaving then
         guest.leaving = guest.leaving - 1
         if guest.leaving > 0 then return end
-        -- The engine at the other end does this, also without BDSM. Tested in the game:
-        -- destroying the controller, as the engine's own kick does, has no effect.
-        guest.controller:ClientReturnToMainMenuWithTextReason(FText(REASONS[guest.reason]))
+        game.send_away(guest.controller)
         -- Somebody with a changed game could ignore it, but can't play then.
         local pawn = guest.controller.Pawn
         if guest.leaving < -IGNORED and pawn:IsValid() then pawn:K2_DestroyActor() end
@@ -109,10 +103,19 @@ local function look_after(guest, texts)
     end
 end
 
+-- Tells mods whose messages count: those of guests who were let in.
+local function tell_mods()
+    local names = {}
+    for _, guest in ipairs(list) do
+        if guest.ready and not guest.leaving then names[#names + 1] = guest.controller:GetFullName() .. "\n" end
+    end
+    core.set(core.GUESTS, table.concat(names))
+end
+
 -- Call every second while hosting. `current` identifies the running game; `people` are
--- the other players, each with a `controller` and a `name`.
+-- the other players, each with a `controller`, and a `name` if it is known.
 function guests.look(current, people)
-    if current ~= game then game, list = current, {} end
+    if current ~= hosted then hosted, list = current, {} end
     local known = {}
     for _, guest in ipairs(list) do known[guest.key] = guest end
     list = {}
@@ -122,10 +125,11 @@ function guests.look(current, people)
         local guest = known[key] or {
             key = key, age = 0, sent = {}, number = ("%08x%08x"):format(math.random(0, 0xFFFFFFFF), math.random(0, 0xFFFFFFFF)),
         }
-        guest.controller, guest.name = person.controller, players.shown_name(person.name) or guest.name
+        guest.controller, guest.name = person.controller, person.name or guest.name
         list[#list + 1] = guest
         look_after(guest, texts)
     end
+    tell_mods()
 end
 
 local function answered(controller, text)
@@ -139,13 +143,17 @@ local function answered(controller, text)
             if is_blocked(id) then return remove(guest, "blocked") end
             if password and given ~= proof(guest.number, id, password) then return remove(guest, "password") end
             guest.ready = true
+            tell_mods()
             log("a player is in" .. (password and ", with the password" or ""))
         end
     end
 end
 
 -- Call when a game is opened to others. `word` is its password, or nil.
-function guests.host(word) password, game, list = word, nil, {} end
+function guests.host(word)
+    password, hosted, list = word, nil, {}
+    tell_mods()
+end
 
 function guests.has_password() return password ~= nil end
 function guests.is_password(word) return word == password end
@@ -177,20 +185,11 @@ function guests.unblock(one, done)
     end)
 end
 
--- Passes on what mods want to tell other players.
-function guests.pass_messages()
-    menu_side.each_player_message(function(player, text)
-        for _, guest in ipairs(list) do
-            if guest.controller:IsValid() and guest.controller:GetFullName() == player then send(guest, MESSAGE, text) end
-        end
-    end)
-end
-
 -- For guests ------------------------------------------------------------------
 
 local function use_host_values()
     for _, mod in ipairs(session.mods) do
-        if mod.running then menu_side.tell_host_values(mod.id, host_values[mod.id] or "") end
+        if mod.running then options.tell_host_values(mod.id, host_values[mod.id] or "") end
     end
 end
 
@@ -213,14 +212,14 @@ local FROM_HOST = {
     end,
     [OPTIONS] = function(_, text)
         local id, values = text:match("^([%w_-]+)\n(.*)$")
-        if not id or #text > MOST or not mods.find(session, id) then return end
+        if not id or #text > MOST or not installed.find(session, id) then return end
         -- Never empty, because that means that there is no host.
         host_values[id] = values .. "\n"
         use_host_values()
     end,
     [MESSAGE] = function(_, text)
         text = text:sub(1, LONGEST):gsub("%c", " ")
-        guests.show(text)
+        messages.message(text)
     end,
     [BYE] = function(_, text)
         if REASONS[text] then guests.removed(REASONS[text]) end

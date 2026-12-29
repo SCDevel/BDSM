@@ -74,6 +74,8 @@ mod windows {
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Networking::WinHttp::{
+        ERROR_WINHTTP_CANNOT_CONNECT, ERROR_WINHTTP_CONNECTION_ERROR,
+        ERROR_WINHTTP_NAME_NOT_RESOLVED, ERROR_WINHTTP_SECURE_FAILURE, ERROR_WINHTTP_TIMEOUT,
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
         WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
@@ -88,12 +90,33 @@ mod windows {
     /// Longest wait for each step of a connection, in milliseconds.
     const TIMEOUT: i32 = 8_000;
 
+    /// Windows doesn't know the texts of WinHTTP's own errors by itself, so the common
+    /// ones are here.
+    fn last_error() -> io::Error {
+        let error = io::Error::last_os_error();
+        let text = match error.raw_os_error().map(i32::cast_unsigned) {
+            Some(ERROR_WINHTTP_NAME_NOT_RESOLVED) => {
+                "the website was not found. Check the address and the internet connection"
+            }
+            Some(ERROR_WINHTTP_CANNOT_CONNECT | ERROR_WINHTTP_TIMEOUT) => {
+                "the website did not respond"
+            }
+            Some(ERROR_WINHTTP_CONNECTION_ERROR) => "the connection was lost",
+            Some(ERROR_WINHTTP_SECURE_FAILURE) => "the encrypted connection could not be made",
+            Some(code @ 12_000..13_000) => {
+                return io::Error::other(format!("network error {code}"));
+            }
+            _ => return error,
+        };
+        io::Error::other(text)
+    }
+
     struct Handle(*mut c_void);
 
     impl Handle {
         fn new(handle: *mut c_void) -> io::Result<Self> {
             if handle.is_null() {
-                Err(io::Error::last_os_error())
+                Err(last_error())
             } else {
                 Ok(Self(handle))
             }
@@ -109,7 +132,7 @@ mod windows {
 
     fn check(result: BOOL) -> io::Result<()> {
         if result == 0 {
-            Err(io::Error::last_os_error())
+            Err(last_error())
         } else {
             Ok(())
         }
@@ -229,6 +252,19 @@ mod tests {
         ] {
             assert!(Address::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_problems_are_named() {
+        // The port is free again once the listener is gone, so nobody answers there.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .unwrap()
+            .port();
+        let error =
+            download(&format!("http://127.0.0.1:{port}/"), 10, &mut |_| Ok(())).unwrap_err();
+        assert_eq!(error.to_string(), "the website did not respond");
     }
 
     /// Answers one request with `answer`, and returns the address to ask.

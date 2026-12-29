@@ -13,3 +13,7 @@ BDSM.command("greet", "bdsm greet <name>    say hello", function(name)
     BDSM.message("Hello " .. (name or "you") .. "!")
 end)
 ```
+
+## `BDSM.reply(text)`
+
+Writes a line to the console, and to the log. Use it in a command for what belongs to the console, and `BDSM.message` for what the player should see while playing.

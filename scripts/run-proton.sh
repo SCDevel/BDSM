@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts BDSM.exe on Linux through Proton. Steam must be running and signed in.
+# Starts BDSM.exe or BDSM_PACKED.exe on Linux through Proton. Steam must be running and signed in.
 #
 # Usage: ./run-proton.sh [BDSM options]
 #   PROTONPATH=/path/to/proton-folder    use this Proton instead of the newest one
@@ -8,7 +8,14 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 fail() { printf 'BDSM: %s\n' "$*" >&2; exit 1; }
 
-[[ -f $here/BDSM.exe ]] || fail "BDSM.exe must be next to this script"
+exe=
+# The packed one first, because it also works when the other can't download its files.
+for name in BDSM_PACKED.exe BDSM.exe; do
+    [[ -f $here/$name ]] && { exe=$here/$name; break; }
+done
+[[ -f $here/BDSM.exe && -f $here/BDSM_PACKED.exe ]] &&
+    echo "BDSM: starting BDSM_PACKED.exe. Delete it to use BDSM.exe."
+[[ -n $exe ]] || fail "BDSM.exe or BDSM_PACKED.exe must be next to this script"
 
 steam=
 for folder in "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" "$HOME/.local/share/Steam" "$HOME/.steam/steam"; do
@@ -54,7 +61,7 @@ fi
 
 # Each Proton names the Linux runtime it needs.
 runtime_id=$(sed -nE 's/.*"require_tool_appid"[[:space:]]+"([0-9]+)".*/\1/p' "$(dirname "$proton")/toolmanifest.vdf")
-command=("$proton" waitforexitandrun "$here/BDSM.exe" "$@")
+command=("$proton" waitforexitandrun "$exe" "$@")
 if [[ -n $runtime_id ]]; then
     runtime=$(tool_folder "$runtime_id") ||
         fail "the Steam Linux Runtime for this Proton is missing; install it with: steam steam://install/$runtime_id"

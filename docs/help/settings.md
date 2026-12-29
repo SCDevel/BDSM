@@ -8,6 +8,7 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 | `mods/` | your mods |
 | `mods-backup/` | copies of mods that were replaced |
 | `presets/` | presets you saved |
+| `data/downloads/` | the files that `BDSM.exe` downloaded for itself |
 | `data/assets/` | files that mods had downloaded |
 | `logs.zip` | made by the menu under ABOUT |
 | `data/` | the rest: UE4SS, logs, and saves separate from your normal ones |
@@ -21,7 +22,7 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 
 | | |
 |---|---|
-| `--safe` | start without mods, only this time |
+| `--safe` | start without your mods, only this time; Online Play and Bug Fixes still run |
 | `--check` | check the game, mods and settings without starting anything |
 | `--game-dir <folder>` | use this copy of Bodycam |
 | `-- <options>` | pass options on to the game |

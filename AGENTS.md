@@ -8,9 +8,11 @@
 - no faking EAC, no official matchmaking
 - no game files, assets or keys, in the repo or in releases (scripts/check-files.sh)
 - proton first, windows second
-- mods go in mods/, each with a mod.toml; new mods stay off
-- ship only BDSM.exe and run-proton.sh
-- mods that come with BDSM: packed into BDSM.exe from mods/, by name in scripts/dist.sh and check-files.sh; dev/ is never shipped
+- mods go in mods/, each with a mod.toml; new mods stay off; only online_play and bug_fixes start on
+- ship only what scripts/dist.sh builds: BDSM.exe, BDSM_PACKED.exe, their two ZIP files, run-proton.sh
+- core = launcher, network block, menu, settings, downloads, updates; playing with others = mods/online_play; fixes of the game = mods/bug_fixes
+- mods use the same API as BDSM (lua/shared/BDSM); risky functions stay out of BDSM.lua
+- mods that come with BDSM: packed into BDSM-mods.zip from mods/, by name in scripts/dist.sh and check-files.sh; dev/ is never shipped
 - version = game version + release: 9.4.x for game 0.9.4
 - a version change in Cargo.toml on main publishes a release: ask first, update CHANGELOG.md
 - Do not push to github without confirmation from user.

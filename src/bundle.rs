@@ -1,5 +1,6 @@
-//! Unpacks the files packed into `BDSM.exe`.
+//! Unpacks the files that come with BDSM; see [`crate::files`] for where they are from.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read as _};
 use std::path::{Path, PathBuf};
@@ -9,22 +10,25 @@ use thiserror::Error;
 /// BDSM's own in-game mod, inside the unpacked folder.
 const OWN_MOD: &str = "ue4ss/Mods/BDSM";
 
-/// Mods for players that come with BDSM, inside the unpacked folder. They are
-/// copied from there to the player's mods.
+/// Where the mods that come with BDSM are, inside the unpacked folder. They are copied
+/// from there to the player's mods.
 pub const SHIPPED_MODS: &str = "mods";
 
-/// The packed files. Only release builds made by `scripts/dist.sh` have them.
-#[cfg(bundled)]
-const ARCHIVE: Option<&[u8]> = Some(include_bytes!(concat!(env!("OUT_DIR"), "/bundle.zip")));
-#[cfg(not(bundled))]
-const ARCHIVE: Option<&[u8]> = None;
+/// The files of a release, as two ZIP files.
+#[derive(Debug, Clone)]
+pub struct Bundle {
+    /// The guard, UE4SS, BDSM's scripts and the licences.
+    pub files: Cow<'static, [u8]>,
+    /// The mods for players, each in a folder with its ID.
+    pub mods: Cow<'static, [u8]>,
+}
 
 /// Errors from unpacking.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum BundleError {
     /// The packed files can't be read.
-    #[error("BDSM.exe is damaged; download it again")]
+    #[error("BDSM's files are damaged; download BDSM again")]
     Damaged(#[source] zip::result::ZipError),
     /// A folder can't be read.
     #[error("could not read {path}")]
@@ -44,29 +48,44 @@ pub enum BundleError {
     },
 }
 
-/// Returns whether this is a release build, with everything packed into it.
-#[must_use]
-pub const fn is_packed() -> bool {
-    ARCHIVE.is_some()
+impl Bundle {
+    /// Brings the files in `folder` in line with this version of BDSM.
+    ///
+    /// Missing and changed files are written again; others stay untouched. Returns
+    /// how many were written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BundleError`] if a ZIP file is damaged or a file can't be written.
+    pub fn unpack(&self, folder: &Path) -> Result<usize, BundleError> {
+        let written = unpack_archive(&self.files, folder, &format!("{OWN_MOD}/Scripts"))?;
+        // Old files are removed, or else a copy would not be equal to what this version
+        // ships.
+        Ok(written + unpack_archive(&self.mods, &folder.join(SHIPPED_MODS), "")?)
+    }
+
+    /// Brings the mods that come with BDSM into the player's `mods` folder.
+    ///
+    /// Must run before [`Bundle::unpack`], which replaces the copies in `data` from the
+    /// last start. They show what the player changed or deleted since.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BundleError`] if a ZIP file is damaged or a file can't be read or
+    /// written.
+    pub fn ship_mods(
+        &self,
+        data: &Path,
+        mods: &Path,
+    ) -> Result<Vec<(String, Shipped)>, BundleError> {
+        ship_mods_from(&self.mods, &data.join(SHIPPED_MODS), mods)
+    }
 }
 
-/// Brings the files in `folder` in line with this version of BDSM.
-///
-/// Missing and changed files are written again; others stay untouched. Returns
-/// how many were written.
-///
-/// # Errors
-///
-/// Returns [`BundleError`] if the exe is damaged or a file can't be written.
-pub fn unpack(folder: &Path) -> Result<usize, BundleError> {
-    ARCHIVE.map_or(Ok(0), |archive| unpack_archive(archive, folder))
-}
-
-fn unpack_archive(archive: &[u8], folder: &Path) -> Result<usize, BundleError> {
+/// Writes what is missing or different, and removes what is no longer packed below `own`.
+fn unpack_archive(archive: &[u8], folder: &Path, own: &str) -> Result<usize, BundleError> {
     let mut archive = open(archive)?;
-    remove_old(&archive, folder, &format!("{OWN_MOD}/Scripts"))?;
-    // Otherwise a copy would not be equal to what this version ships.
-    remove_old(&archive, folder, SHIPPED_MODS)?;
+    remove_old(&archive, folder, own)?;
     let mut written = 0;
     for index in 0..archive.len() {
         if let Some((name, data)) = read_entry(&mut archive, index)? {
@@ -89,20 +108,6 @@ pub enum Shipped {
     Deleted,
 }
 
-/// Brings the mods that come with BDSM into the player's `mods` folder.
-///
-/// Must run before [`unpack`], which replaces the copies in `data` from the last
-/// start. They show what the player changed or deleted since.
-///
-/// # Errors
-///
-/// Returns [`BundleError`] if the exe is damaged or a file can't be read or written.
-pub fn ship_mods(data: &Path, mods: &Path) -> Result<Vec<(String, Shipped)>, BundleError> {
-    ARCHIVE.map_or(Ok(Vec::new()), |archive| {
-        ship_mods_from(archive, &data.join(SHIPPED_MODS), mods)
-    })
-}
-
 /// A mod's files, by their path inside its folder.
 type ModFiles = BTreeMap<PathBuf, Vec<u8>>;
 
@@ -114,20 +119,11 @@ fn ship_mods_from(
     let mut archive = open(archive)?;
     let mut shipped = BTreeMap::<String, ModFiles>::new();
     for index in 0..archive.len() {
-        // Looked at first, because unpacking the large files takes time.
-        let inside = archive
-            .by_index_raw(index)
-            .map_err(BundleError::Damaged)?
-            .enclosed_name()
-            .is_some_and(|path| path.starts_with(SHIPPED_MODS));
-        if !inside {
-            continue;
-        }
         let Some((path, data)) = read_entry(&mut archive, index)? else {
             continue;
         };
         let mut parts = path.components();
-        if let (Some(_), Some(id)) = (parts.next(), parts.next()) {
+        if let Some(id) = parts.next() {
             let id = id.as_os_str().to_string_lossy().into_owned();
             let file = parts.as_path().to_owned();
             shipped.entry(id).or_default().insert(file, data);
@@ -247,7 +243,9 @@ fn remove_old(
         return Ok(());
     };
     for entry in entries.flatten() {
-        let packed = format!("{inside}/{}", entry.file_name().to_string_lossy());
+        let name = entry.file_name();
+        let packed = Path::new(inside).join(&name);
+        let packed = packed.to_string_lossy().replace('\\', "/");
         let path = entry.path();
         // Links are never followed.
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -282,11 +280,11 @@ mod tests {
     fn only_missing_and_changed_files_are_written() {
         let root = tempfile::tempdir().unwrap();
         let archive = pack(&[("guard.dll", "guard"), ("ue4ss/UE4SS.dll", "ue4ss")]);
-        assert_eq!(unpack_archive(&archive, root.path()).unwrap(), 2);
-        assert_eq!(unpack_archive(&archive, root.path()).unwrap(), 0);
+        assert_eq!(unpack_archive(&archive, root.path(), "ue4ss").unwrap(), 2);
+        assert_eq!(unpack_archive(&archive, root.path(), "ue4ss").unwrap(), 0);
 
         std::fs::write(root.path().join("guard.dll"), "tampered").unwrap();
-        assert_eq!(unpack_archive(&archive, root.path()).unwrap(), 1);
+        assert_eq!(unpack_archive(&archive, root.path(), "ue4ss").unwrap(), 1);
         let guard = std::fs::read_to_string(root.path().join("guard.dll")).unwrap();
         assert_eq!(guard, "guard");
     }
@@ -301,7 +299,7 @@ mod tests {
         std::fs::write(root.path().join("profile/save"), "mine").unwrap();
 
         let archive = pack(&[("ue4ss/Mods/BDSM/Scripts/main.lua", "new")]);
-        unpack_archive(&archive, root.path()).unwrap();
+        unpack_archive(&archive, root.path(), "ue4ss").unwrap();
 
         assert!(!scripts.join("old.lua").exists());
         assert!(scripts.join("main.lua").exists());
@@ -315,14 +313,14 @@ mod tests {
         let start = |files: &[(&str, &str)]| {
             let archive = pack(files);
             let result = ship_mods_from(&archive, &data.join(SHIPPED_MODS), &mods).unwrap();
-            unpack_archive(&archive, &data).unwrap();
+            unpack_archive(&archive, &data.join(SHIPPED_MODS), "").unwrap();
             assert_eq!(result.len(), 1);
             assert_eq!(result[0].0, "hud");
             result[0].1
         };
-        let first = [("mods/hud/mod.toml", "1"), ("mods/hud/Scripts/a.lua", "a")];
-        let second = [("mods/hud/mod.toml", "2"), ("mods/hud/Scripts/b.lua", "b")];
-        let third = [("mods/hud/mod.toml", "3")];
+        let first = [("hud/mod.toml", "1"), ("hud/Scripts/a.lua", "a")];
+        let second = [("hud/mod.toml", "2"), ("hud/Scripts/b.lua", "b")];
+        let third = [("hud/mod.toml", "3")];
         let manifest = mods.join("hud/mod.toml");
         let read = || std::fs::read_to_string(&manifest).unwrap();
 
@@ -349,7 +347,7 @@ mod tests {
         let mods = root.path().join("mods");
         std::fs::create_dir_all(mods.join("hud")).unwrap();
         std::fs::write(mods.join("hud/mod.toml"), "other").unwrap();
-        let archive = pack(&[("mods/hud/mod.toml", "1")]);
+        let archive = pack(&[("hud/mod.toml", "1")]);
         let result = ship_mods_from(&archive, &root.path().join("none"), &mods).unwrap();
         assert_eq!(result, [("hud".to_owned(), Shipped::Edited)]);
     }
@@ -358,7 +356,7 @@ mod tests {
     fn paths_outside_the_folder_are_skipped() {
         let root = tempfile::tempdir().unwrap();
         let inner = root.path().join("data");
-        unpack_archive(&pack(&[("../evil", "x")]), &inner).unwrap();
+        unpack_archive(&pack(&[("../evil", "x")]), &inner, "").unwrap();
         assert!(!root.path().join("evil").exists());
     }
 }

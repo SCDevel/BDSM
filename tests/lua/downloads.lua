@@ -8,7 +8,7 @@ end
 local later, asked, answers, waiting = {}, {}, {}, {}
 function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
 package.loaded.menu_side = { tell_option = function() end }
-package.loaded.launcher = { send = function(request, done)
+package.loaded["BDSM.launcher"] = { send = function(request, done)
     asked[#asked + 1] = request.action
     local answer = answers[request.action]
     if answer == nil then
@@ -105,30 +105,59 @@ local function check() downloads.check_updates(session, function(...) message, f
 answers["check-mod-updates"] = ""
 check()
 same(message .. #found, "No updates found.0")
-answers["check-mod-updates"] = "horn\t1.1.0\t5000\t1\texample.com\tLouder"
+local HASH = ("ab"):rep(32)
+answers["check-mod-updates"] = "horn\t1.1.0\t" .. HASH .. "\t5000\t1\texample.com\tLouder"
     .. "\n!\tlost\tcould not reach example.org"
 check()
 same(message, "Updates available: Horn. Could not check: lost (could not reach example.org).")
 local told
-downloads.offer_update(state, horn, function(text) told = text end)
-assert(find("WARNING") and find("Louder") and find("CONTAINS WINDOWS PROGRAMS"))
-same(find("Horn").value, "5 KB FROM example.com")
+local function offer() downloads.offer_update(session, state, horn, function(text) told = text end) end
+offer()
+assert(find("WARNING") and find("Louder") and find("CONTAINS WINDOWS PROGRAMS") and find("5 KB from example.com"))
+same(find("Horn").value, "REPLACES 1.0.0")
 press("CANCEL")
-same(told, "Not updated.")
-downloads.offer_update(state, horn, function(text) told = text end)
+same(told, "Nothing was installed.")
+offer()
 press("DOWNLOAD")
-waiting["update-mod"](false, "the file does not match")
-same(told, "Not updated. the file does not match")
-downloads.offer_update(state, horn, function(text) told = text end)
+waiting["install-mods"](false, "the file does not match")
+same(told, "Nothing was installed: the file does not match")
+offer()
 press("DOWNLOAD")
 -- The new version needs another file, which is asked separately.
 answers["check-assets"] = "1024\t0\texample.com\tnew.wav"
-waiting["update-mod"](true, ("ab"):rep(32) .. " Horn")
-same(horn.installed.version .. horn.installed.hash, "1.1.0" .. ("ab"):rep(32))
+waiting["install-mods"](true, "horn\t1.1.0\t" .. HASH .. "\tHorn\t")
+same(horn.installed.version .. horn.installed.hash, "1.1.0" .. HASH)
 same(horn.update, nil)
 assert(find("new.wav"))
 press("CANCEL")
-assert(told:find("Horn 1.1.0 is ready for the next start", 1, true) and told:find("can't run without", 1, true), told)
+assert(told:find("Ready for the next start: Horn 1.1.0.", 1, true) and told:find("can't run without", 1, true), told)
+
+-- A modpack: one mod is new, one replaces another version, one is there already.
+answers["check-assets"] = ""
+session.mods[2] = { id = "same", name = "Same", version = "3.0", status = "on", options = {} }
+local function add(address) downloads.add_mods(session, state, address, function(text) told = text end) end
+add("  ")
+same(told, "Enter the address of a modpack.")
+answers["look-for-mods"] = { ok = false, text = "could not reach example.com" }
+add("https://example.com/pack.toml")
+same(told, "Can't add mods: could not reach example.com")
+answers["look-for-mods"] = HASH .. "\t2097152\t0\texample.com\t\nhorn\t2.0\t1.0.0\nnew\t1.0\t\nsame\t3.0\t3.0"
+add(" https://example.com/pack.toml ")
+same(find("Horn").value, "REPLACES 1.1.0")
+same(find("new  1.0").value, "NEW")
+same(find("Same"), nil)
+same(find("CONTAINS"), nil)
+assert(find("New mods stay off"))
+press("DOWNLOAD")
+assert(find("Mods from example.com").progress)
+waiting["install-mods"](true, "horn\t2.0\t" .. HASH .. "\tHorn\t\nnew\t1.0\t" .. HASH .. "\tBrand new\tsame")
+assert(told:find("Horn 2.0, Brand new 1.0. New mods stay off", 1, true), told)
+local new = mods.find(session, "new")
+same(new.status .. new.name .. new.needs[1], "newBrand newsame")
+add("https://example.com/pack.toml")
+same(told, "All mods of this modpack are already installed.")
+same(state.download, nil)
+
 assert(drawn > 0)
 
 print("downloads: ok")

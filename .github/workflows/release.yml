@@ -63,6 +63,6 @@ jobs:
           scripts/release-notes.sh "$VERSION" >notes.md
           kind=(--latest)
           [[ $VERSION == *-* ]] && kind=(--prerelease)
-          gh release create "v$VERSION" files/BDSM.exe files/run-proton.sh \
+          gh release create "v$VERSION" files/BDSM.exe files/BDSM_PACKED.exe files/BDSM-files.zip files/BDSM-mods.zip files/run-proton.sh \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "BDSM $VERSION" --notes-file notes.md "${kind[@]}"

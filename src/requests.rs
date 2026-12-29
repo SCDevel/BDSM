@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::config::HostPort;
+use crate::fetch::{FileHash, WebAddress};
 use crate::keys::KeyName;
 use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
@@ -140,12 +141,17 @@ pub enum Request {
     },
     /// Look for newer versions of the installed mods.
     CheckModUpdates,
-    /// Download a version that was found, and install it at the next start.
-    UpdateMod {
-        /// The mod.
-        id: ModId,
-        /// The version that the player agreed to.
-        version: ModVersion,
+    /// Read the listing of a modpack.
+    LookForMods {
+        /// Its address.
+        url: WebAddress,
+    },
+    /// Download mods that were found on a website, and install them at the next start.
+    InstallMods {
+        /// The hash of the package that the player agreed to.
+        package: FileHash,
+        /// Which of its mods.
+        mods: Vec<ModId>,
     },
     /// Ask how many bytes of the download have arrived.
     DownloadProgress,

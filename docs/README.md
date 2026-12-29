@@ -8,15 +8,20 @@
 
 **Making mods**
 - [Your first mod](modding/first-mod.md)
-- [mod.toml](modding/mod-toml.md): every field, options, presets, needed mods, assets, updates
+- [mod.toml](modding/mod-toml.md): every field, options, presets, needed mods, assets, updates, modpacks
 - [Mods in games with others](modding/multiplayer.md): who needs the mod, the host's settings, modes
 
 **API for mods**, `require("BDSM")`
 - [Options](api/options.md): `options`, `host_options`, `set_option`
 - [Settings page](api/settings-page.md): `settings_page`
+- [Menu page](api/menu-page.md): `menu_page`, `open_menu`
 - [Assets](api/assets.md): `asset`
 - [Keys](api/keys.md): `on_key`
-- [Commands](api/commands.md): `command`
+- [Commands](api/commands.md): `command`, `reply`
 - [Messages](api/messages.md): `message`
+- [Game](api/game.md): `game`, `on_arrive`
+- [Players](api/players.md): `players`, `on_players`
+- [Messages between players' mods](api/player-messages.md): `send`, `on_receive`
+- [Installed mods](api/mods.md): `mods`, `mod`, `mods_text`, `compare_mods`
 
 Everything else that a mod can do comes from [UE4SS](https://docs.ue4ss.com/).

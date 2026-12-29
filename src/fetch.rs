@@ -74,6 +74,14 @@ impl TryFrom<String> for WebAddress {
 #[serde(try_from = "String")]
 pub struct FileHash(String);
 
+impl FileHash {
+    /// Returns the hash as lowercase text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl TryFrom<String> for FileHash {
     type Error = String;
 
@@ -127,17 +135,23 @@ impl Remote {
         }
     }
 
-    /// Downloads the file to `target`. Nothing is left there if it's the wrong one.
+    /// Downloads the file to `target`. What was there stays until the new one is complete
+    /// and right.
     ///
     /// # Errors
     ///
     /// Returns an error if the download fails or was cancelled, if the file isn't the
     /// expected one, or if it can't be written.
     pub fn save(&self, download: Download, target: &Path, job: &Job) -> Result<()> {
-        let result = self.save_unchecked(download, target, job);
+        let mut new = target.as_os_str().to_owned();
+        new.push(".new");
+        let new = Path::new(&new);
+        let result = self
+            .save_unchecked(download, new, job)
+            .and_then(|()| std::fs::rename(new, target).context("could not write the download"));
         if result.is_err() {
             // The problem before is the one to tell.
-            let _ = std::fs::remove_file(target);
+            let _ = std::fs::remove_file(new);
         }
         result
     }
@@ -163,7 +177,7 @@ impl Remote {
         file.flush().context("could not write the download")?;
         ensure!(
             hex(hasher) == self.sha256.0,
-            "the file from {} does not match the hash given by the mod",
+            "the file from {} does not match its expected hash",
             self.url.host()
         );
         Ok(())
@@ -297,7 +311,10 @@ pub(crate) mod tests {
         let job = progress.begin().unwrap();
         assert_eq!(progress.received(), 0);
         assert!(file.save(&give(b"wrong"), &target, &job).is_err());
-        assert!(!target.exists());
+        // The one from before stays, and nothing else is left.
+        assert!(file.matches(&target).unwrap());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        std::fs::remove_file(&target).unwrap();
         progress.cancel();
         let error = file.save(&give(b"right"), &target, &job).unwrap_err();
         assert_eq!(error.to_string(), "Download cancelled.");

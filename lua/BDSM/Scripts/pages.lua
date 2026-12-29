@@ -23,13 +23,10 @@
 
 local downloads = require("downloads")
 local keys = require("keys")
-local launcher = require("launcher")
-local maps = require("maps")
-local guests = require("guests")
+local launcher = require("BDSM.launcher")
 local menu_side = require("menu_side")
 local mods = require("mods")
-local mismatch = require("mismatch")
-local presence = require("presence")
+local options = require("BDSM.options")
 local window = require("window")
 
 local pages = {}
@@ -39,7 +36,6 @@ pages.commands = {}
 pages.mod_commands = function() return {} end
 pages.actions = {}
 
-local FRIENDS_AGE = 5 -- seconds
 local CHANNELS = { "off", "stable", "beta" }
 
 local function display(value)
@@ -106,226 +102,12 @@ local function neighbour(list, current, step)
     return list[1]
 end
 
--- A password can be typed in the console too, where a space would end it.
-local function read_password(text)
-    text = (text or ""):match("^%s*(.-)%s*$")
-    if text == "" then return true, nil end
-    if text:find("[%s%c]") or #text > 64 then
-        return false, "Passwords can have up to 64 characters and no spaces."
-    end
-    return true, text
-end
-pages.read_password = read_password
-
--- The password for a new game. Only games joined by address have one, and a party keeps
--- the one it was opened with.
-local function password_for(session, state)
-    if session.with_steam or state.party then return true, nil end
-    return read_password(state.host_password)
-end
-
 -- Saves a setting and keeps it for the menu when that worked.
 local function save(session, key, value, request, done)
     launcher.send(request, function(ok, message)
         if ok then session[key] = value end
         done(message)
     end)
-end
-
--- The other players, for the host.
-local function add_guests(rows)
-    local list = guests.list()
-    if #list == 0 then return end
-    rows[#rows + 1] = { heading = "Players in your game" }
-    for _, guest in ipairs(list) do
-        local name = guest.name or "A player"
-        if guest.leaving then
-            rows[#rows + 1] = { label = name, value = "REMOVED" }
-        else
-            rows[#rows + 1] = { label = name, value = guests.has_password() and not guest.ready and "WAITING FOR PASSWORD" or nil,
-                button = "KICK", press = function(done)
-                    guests.kick(guest)
-                    done(name .. " was removed. This player can join again unless blocked.")
-                end }
-            rows[#rows + 1] = { label = "Remove " .. name .. " and prevent rejoining", button = "BLOCK",
-                child = true, press = function(done) guests.block(guest, done) end }
-        end
-    end
-end
-
-local function play_page(session, state, place)
-    state.mode = state.mode or maps.MODES[1]
-    local names = maps.with_mode(state.mode)
-    state.map = neighbour(names, state.map, 0)
-    local function mode(step)
-        return function(done)
-            state.mode = neighbour(maps.MODES, state.mode, step)
-            done("")
-        end
-    end
-    local function map(step)
-        return function(done)
-            state.map = neighbour(names, state.map, step)
-            done("")
-        end
-    end
-    local function connection(done)
-        session.with_steam = not session.with_steam
-        done("")
-    end
-    local rows = {}
-    if state.party then
-        rows = {
-            { heading = "Party" },
-            { label = "The party is open to others", button = "CLOSE", press = pages.actions.leave },
-            { text = "Select a match below. START moves the whole party to it.", dim = true },
-        }
-    elseif state.guest then
-        rows = {
-            { heading = "Connected to another player's game" },
-            { text = "The host selects the match. Hosting or joining another game disconnects you from this one.", dim = true },
-        }
-    elseif state.in_lobby then
-        rows = {
-            { heading = "Party" },
-            { label = "Gather players in this lobby", button = "OPEN PARTY", press = function(done)
-                local ok, password = password_for(session, state)
-                if not ok then return done(password) end
-                pages.actions.party(session.with_steam, done, password)
-            end },
-        }
-    end
-    if session.safe then
-        table.insert(rows, 1, { text = "Mods are disabled for this session. RESTART enables them again." })
-    end
-    if state.notice then table.insert(rows, 1, { text = state.notice }) end
-    local host_rows = {
-        { heading = state.party and "Start a match" or "Host a game" },
-        { label = "Mode", value = maps.mode_name(state.mode), less = mode(-1), more = mode(1) },
-        { label = "Map", value = state.map, less = map(-1), more = map(1) },
-    }
-    for _, row in ipairs(host_rows) do rows[#rows + 1] = row end
-    -- A party keeps its connection.
-    if not state.party then
-        rows[#rows + 1] = {
-            label = "Connection",
-            value = session.with_steam and "STEAM" or "DIRECT",
-            less = connection,
-            more = connection,
-        }
-    end
-    if session.with_steam then
-        rows[#rows + 1] = { label = "Mod sync: friends can download required mods", ticked = session.share_mods,
-            active = session.share_mods, press = function(done)
-                save(session, "share_mods", not session.share_mods,
-                    { action = "set-share-mods", enabled = not session.share_mods }, done)
-            end }
-    elseif not state.party then
-        rows[#rows + 1] = { text = "Players join with the console command bdsm join. bdsm port shows your address and port.",
-            dim = true }
-        if place == "screen" then
-            rows[#rows + 1] = { label = "Password (optional)", input = "host_password", hint = "no password" }
-        else
-            rows[#rows + 1] = { label = "Password", value = (state.host_password or "") == "" and "NONE" or "SET",
-                button = "TYPE PASSWORD", press = pages.actions.type_text }
-        end
-    end
-    local function opens(run)
-        return function(done)
-            local ok, password = password_for(session, state)
-            if not ok then return done(password) end
-            run(done, password)
-        end
-    end
-    rows[#rows + 1] = {
-        label = state.party and "Moves the whole party to the match"
-            or session.with_steam and "Steam friends can join" or "Anyone with your address can join",
-        button = state.party and "START" or "HOST",
-        press = opens(function(done, password)
-            pages.actions.host(maps.find(state.mode, state.map), session.with_steam, done, password)
-        end),
-    }
-    add_guests(rows)
-    if #(session.blocked or {}) > 0 then
-        rows[#rows + 1] = { heading = "Blocked players" }
-        rows[#rows + 1] = { text = "Blocked players can't join your games. A new BDSM installation counts as a new player.",
-            dim = true }
-    end
-    for _, one in ipairs(session.blocked or {}) do
-        rows[#rows + 1] = { label = one.name, button = "UNBLOCK", press = function(done) guests.unblock(one, done) end }
-    end
-    rows[#rows + 1] = { heading = "This game" }
-    if state.hosts then
-        rows[#rows + 1] = { label = "Return to the main lobby with all players", button = "LOBBY FOR ALL",
-            press = pages.actions.lobby_for_all }
-    end
-    if not state.in_lobby then
-        rows[#rows + 1] = { label = state.hosts and "Return to the main lobby and end the game for all players"
-            or "Return to the main lobby", button = "LEAVE", press = pages.actions.leave }
-    end
-    rows[#rows + 1] = { label = "Restart Bodycam", button = "RESTART", press = function(done)
-        pages.actions.restart(done)
-    end }
-    rows[#rows + 1] = { label = "Close Bodycam", button = "QUIT", press = pages.actions.quit }
-    return rows
-end
-
--- Whether joining this friend works, in a few words.
-local function mods_of(session, friend)
-    local problem, different = presence.problem(session, friend.game, friend.mods)
-    if not problem then return "Your mods match." end
-    if not different then return problem end
-    local names = {}
-    for index, item in ipairs(different) do names[index] = item.name end
-    return "Your mods don't match: " .. table.concat(names, ", ") .. ". Press JOIN for options."
-end
-
-local function friends_page(session, state)
-    if state.download then return downloads.rows(session, state) end
-    if state.different then return mismatch.rows(session, state, pages.actions.restart) end
-    local asked, available = pcall(pages.actions.steam_available)
-    if not asked or not available then
-        return { { text = "Steam is not signed in. Restart Steam and the game to use this page." } }
-    end
-    -- Asking Steam for every friend is slow, so not on every redraw.
-    if not state.friends or os.time() - state.friends_at >= FRIENDS_AGE then
-        local ok, friends = pcall(pages.actions.friends)
-        if not ok then
-            print("[BDSM] steam: " .. tostring(friends) .. "\n")
-            return { { text = "The Steam friends list is unavailable. Reopen this page to try again." } }
-        end
-        state.friends, state.friends_at = friends, os.time()
-    end
-    local hosting = state.published ~= nil
-    local rows = {
-        { label = "Friends online: " .. #state.friends, button = "REFRESH", press = function(done)
-            state.friends = nil
-            done("")
-        end },
-        { text = hosting and "Players must start Bodycam through BDSM before accepting an invite."
-            or "To invite players, open a party or host a game on the PLAY page with the STEAM connection.", dim = true },
-    }
-    if state.notice then rows[#rows + 1] = { text = state.notice } end
-    for _, friend in ipairs(state.friends) do
-        local map = friend.game and (friend.game.map or "")
-        local row = { label = friend.name, value = map and (map == "Lobby" and "IN A PARTY" or "HOSTING " .. map) or nil }
-        if friend.game then
-            row.button = "JOIN"
-            row.press = function(done)
-                state.notice = nil
-                pages.actions.join_friend(friend.id, done, done)
-            end
-        elseif hosting then
-            row.button = "INVITE"
-            row.press = function(done)
-                done(pages.actions.invite(friend.id) and "Invited " .. friend.name .. "."
-                    or "The invite to " .. friend.name .. " could not be sent. Try again.")
-            end
-        end
-        rows[#rows + 1] = row
-        if friend.game then rows[#rows + 1] = { text = mods_of(session, friend), dim = true, child = true } end
-    end
-    return rows
 end
 
 -- One line per preset. Those that the player saved can be renamed and deleted there.
@@ -390,7 +172,7 @@ end
 -- Adds a mod's settings: first those without a section, then the sections in
 -- the order in which the mod names them. Sections start closed.
 local function add_options(rows, mod, state, place)
-    if state.guest and menu_side.follows_host(mod.id) then
+    if options.follows_host(mod.id) and pages.actions.is_guest() then
         rows[#rows + 1] = { text = "The host's settings apply in this game, except personal ones such as keys.", dim = true, child = true }
     end
     local id = mod.id .. "/ presets"
@@ -436,13 +218,31 @@ local function add_options(rows, mod, state, place)
     end
 end
 
--- The settings page of a mod, while it is open.
-function pages.window(state, place)
+-- A text field for a page of a mod, whose text is kept in `state` under `name`. The tablet
+-- gets no typed text, so there it only shows what was typed.
+local function add_input(state, place, name, fields, row)
+    if place == "screen" then
+        row.input, row.hint = name, fields.hint
+        return
+    end
+    local text = state[name] or ""
+    row.value = fields.secret and (text == "" and "NONE" or "SET") or text
+    row.button, row.press = "TYPE", function()
+        if not state.window then state.open_page = state.mod_page.title end
+        pages.actions.type_text()
+    end
+end
+
+-- The page of a mod: its settings page while that is open, or else the one in the menu.
+function pages.of_mod(state, place)
     state.unfolded = state.unfolded or {}
-    local mod = state.window.mod
-    return window.rows(state, function(option) return option_row(mod, option, state) end,
-        function(rows) add_options(rows, mod, state, place) end,
-        function() return preset_rows(mod, state, place) end)
+    local mod = (state.window or state.mod_page).mod
+    return window.rows(state, {
+        option = function(option) return option_row(mod, option, state) end,
+        options = function(rows) add_options(rows, mod, state, place) end,
+        presets = function() return preset_rows(mod, state, place) end,
+        input = function(name, fields, row) add_input(state, place, name, fields, row) end,
+    })
 end
 
 local FILTERS = { "ALL", "ON", "OFF", "NEW", "PROBLEMS", "UPDATES" }
@@ -501,18 +301,38 @@ local function add_problems(rows, session, state, mod)
     end
     if mod.update and not mod.installed then
         rows[#rows + 1] = { label = "Version " .. mod.update.version .. " is available", button = "UPDATE...", child = true,
-            press = function(done) downloads.offer_update(state, mod, done) end }
+            press = function(done) downloads.offer_update(session, state, mod, done) end }
     end
 end
 
+local function add_modpack(rows, session, state, place)
+    rows[#rows + 1] = { heading = "Add mods" }
+    if place == "screen" then
+        rows[#rows + 1] = { label = "Modpack", input = "mod_address", hint = "https:// address", buttons = {
+            { text = "ADD...", press = function(done) downloads.add_mods(session, state, state.mod_address, done) end } } }
+    else
+        rows[#rows + 1] = { label = "Modpack from a website", button = "TYPE ADDRESS", press = pages.actions.type_text }
+    end
+    rows[#rows + 1] = { text = "Its mods and a warning are shown before the download. The website sees your IP address.",
+        dim = true }
+end
+
+local function restore_original(session, mod, done)
+    mods.restore_original(session, mod, function(ok, message)
+        if not ok then return done(message) end
+        mods.settle(session, mod.id, message, function(_, text) done(text) end)
+    end)
+end
+
 local function mods_page(session, state, place)
-    if state.download then return downloads.rows(session, state) end
     local rows = {}
     if session.safe then
-        rows[1] = { text = "Mods are disabled for this session. Ticked mods run from the next start." }
+        rows[1] = { text = "Mods are disabled for this session, except BDSM's own parts. Ticked mods run from the next start." }
     end
     if #session.mods == 0 and #session.broken == 0 then
-        return { { text = "No mods installed. Place mod folders in the mods folder next to BDSM.exe." } }
+        rows[#rows + 1] = { text = "No mods installed. Place mod folders in the mods folder next to BDSM.exe." }
+        add_modpack(rows, session, state, place)
+        return rows
     end
     state.unfolded = state.unfolded or {}
     local listed = {}
@@ -553,7 +373,7 @@ local function mods_page(session, state, place)
         local copy = mod.installed or mod
         if mod.original and mod.original ~= copy.hash then
             rows[#rows + 1] = { label = "Modified: differs from the version included with BDSM", button = "RESTORE", child = true,
-                press = function(done) mismatch.restore_original(session, mod, done) end }
+                press = function(done) restore_original(session, mod, done) end }
         end
     end
     if #session.mods > 0 then
@@ -570,13 +390,14 @@ local function mods_page(session, state, place)
             pages.actions.restart(done)
         end }
     end
+    add_modpack(rows, session, state, place)
     if #session.backups > 0 then
         rows[#rows + 1] = { heading = "Backups" }
         rows[#rows + 1] = { text = "RESTORE swaps the backup with the installed copy. Nothing is deleted.", dim = true }
     end
     for index, backup in ipairs(session.backups) do
         rows[#rows + 1] = { label = backup.name .. "  " .. backup.version, value = "BACKUP " .. backup.number,
-            button = "RESTORE", press = function(done) mismatch.restore_backup(session, index, done) end }
+            button = "RESTORE", press = function(done) mods.restore_backup(session, index, done) end }
     end
     if #session.broken > 0 then rows[#rows + 1] = { heading = "Invalid mods" } end
     for _, broken in ipairs(session.broken) do
@@ -663,13 +484,36 @@ local function about_page(session)
     return rows
 end
 
-pages.list = {
-    { title = "PLAY", rows = play_page },
-    { title = "FRIENDS", rows = friends_page },
-    { title = "MODS", rows = mods_page },
-    { title = "CONTROLS", rows = controls_page },
-    { title = "NETWORK", rows = network_page },
-    { title = "ABOUT", rows = about_page },
+-- Mods can put theirs in between; see BDSM/menu_page.lua.
+local OWN = {
+    { title = "MODS", order = 50, rows = mods_page },
+    { title = "CONTROLS", order = 60, rows = controls_page },
+    { title = "NETWORK", order = 70, rows = network_page },
+    { title = "ABOUT", order = 80, rows = about_page },
 }
+
+-- The pages of the menu, from top to bottom: BDSM's own with `rows(session, state, place)`,
+-- and those of mods with a `key`.
+function pages.list(session)
+    local list, taken = {}, {}
+    for _, page in ipairs(OWN) do list[#list + 1], taken[page.title] = page, true end
+    for _, page in ipairs(menu_side.pages()) do
+        page.mod = mods.find(session, page.id)
+        if page.mod then
+            -- Pages are told apart by their titles.
+            local title, number = page.title, 1
+            while taken[page.title] do
+                number = number + 1
+                page.title = title .. " " .. number
+            end
+            list[#list + 1], taken[page.title] = page, true
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.order ~= b.order then return a.order < b.order end
+        return a.title < b.title
+    end)
+    return list
+end
 
 return pages

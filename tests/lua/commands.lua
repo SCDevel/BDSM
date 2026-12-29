@@ -4,54 +4,91 @@ package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;" .. package.path
 local real_print = print
 function print() end
 
-local session = { version = "1", build = "1", host_port = 7777, running_port = 7777, mods = {}, console_key = "F10" }
-local function nothing() end
-local stubs = {
-    menu_side = { session = function() return session end, commands = function() return {} end,
-        call = function(name) return name == "greet" end },
-    menu = setmetatable({}, { __index = function() return nothing end }),
-    steam = { start = nothing }, guests = {}, net = { quit = nothing }, keys = {}, share = {}, presence = {},
-    pages = {},
+local shared, loops, later, answers = {}, {}, {}, {}
+ModRef = {
+    GetSharedVariable = function(_, name) return shared[name] end,
+    SetSharedVariable = function(_, name, value) shared[name] = value end,
 }
+function LoopInGameThreadWithDelay(_, run) loops[#loops + 1] = run end
+function ExecuteInGameThreadWithDelay(_, run) later[#later + 1] = run end
+function RegisterInitGameStatePostHook() end
+function RegisterHook() end
+function FName(text) return text end
+local written = {}
+local controller = { IsValid = function() return true end, GetFullName = function() return "PC /Lobby/Lobby.Lobby:x" end,
+    ClientMessage = function(_, text, kind)
+        assert(kind == "Event")
+        written[#written + 1] = text
+    end }
+local none = { IsValid = function() return false end }
+package.loaded.UEHelpers = { GetPlayerController = function() return controller end, GetWorld = function() return none end }
+
+local session = { version = "1", build = "1", host_port = 7777, blocked = {}, protocol = 3,
+    mods = { { id = "online_play", status = "on", modes = {}, options = {
+        { key = "join_messages", type = "toggle", value = true } } } }, console_key = "F10" }
+require("BDSM.core").session = function() return session end
+local function nothing() end
 local shown, reply = {}, nil
-stubs.messages = { add = function(text) shown[#shown + 1] = text end }
-stubs.launcher = { send = function(request, done) reply = { request = request, done = done } end }
-for name, stub in pairs(stubs) do package.loaded[name] = stub end
+package.loaded["BDSM.launcher"] = { send = function(request, done) reply = { request = request, done = done } end }
+package.loaded.menu = setmetatable({}, { __index = function() return nothing end })
+package.loaded.keys = {}
+package.loaded.pages = {}
+package.loaded.messages = { add = function(text) shown[#shown + 1] = text end }
 
 local handler
 function RegisterConsoleCommandHandler(_, run) handler = run end
 require("main")
 
--- Runs a command. Its output must not be used once it has returned.
+-- The mod Online Play, with its own modules.
+package.loaded.main, package.loaded.pages = nil, nil
+package.path = "mods/online_play/Scripts/?.lua;lua/shared/?/?.lua;" .. package.path
+package.loaded.steam = { start = nothing, available = function() return false end, listen = nothing }
+require("main")
+
+-- Runs a command, and what the mod does with it. The console's output must not be used once the
+-- command has returned.
 local function run(...)
     local lines, valid = {}, true
+    written = {}
     assert(handler(nil, { ... }, { Log = function(_, text)
         assert(valid, "the console's output was used too late")
         lines[#lines + 1] = text
     end }) == true)
     valid = false
+    for _, step in ipairs(loops) do step() end
+    table.move(written, 1, #written, #lines + 1, lines)
     return table.concat(lines, "\n")
 end
 local function has(text, part) assert(text:find(part, 1, true), text .. "\nwanted: " .. part) end
+local function on_screen(part)
+    has(shared["bdsm:messages"] or "", part)
+    shared["bdsm:messages"] = ""
+end
 
-has(run("help"), "bdsm port set <port>")
+local help = run("help")
+has(help, "bdsm port [check | set <port>]")
+has(help, "bdsm restart")
 has(run("port"), "UDP port: 7777")
 has(run("nope"), "Unknown command 'nope'")
-assert(run("greet") == "")
+has(run("maps"), "Asylum: zb")
+has(run("host"), "usage: bdsm host <mode> <map> [direct [password]]")
+has(run("host", "tdm", "nowhere"), "unknown map 'nowhere'; see: bdsm maps")
+has(run("host", "tdm", "airsoft"), "Can't host: Steam is not signed in.")
+has(run("join", "example"), "example")
+has(run("lobby"), "Only available to the host")
 
 has(run("port", "check"), "Checking UDP port 7777")
 assert(reply.request.action == "check-port")
 has(run("port", "check"), "already running")
 reply.done(true, "Port 7777 is open.")
-has(shown[#shown], "Port 7777 is open.")
+on_screen("Port 7777 is open.")
 has(run("port"), "Last check: Port 7777 is open.")
 
 run("port", "set", "7779")
 reply.done(false, "could not save")
-assert(session.host_port == 7777)
+has(run("port"), "UDP port: 7777")
 run("port", "set", "7779")
 reply.done(true, "saved")
-assert(session.host_port == 7779)
 has(run("port"), "From the next start: 7779")
 run("restart")
 reply.done(false, "no")

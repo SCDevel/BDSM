@@ -1,6 +1,6 @@
 -- The console command "bdsm port": the address and port of direct games.
 
-local launcher = require("launcher")
+local launcher = require("BDSM.launcher")
 
 local port = {}
 

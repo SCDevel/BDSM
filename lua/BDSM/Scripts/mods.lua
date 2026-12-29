@@ -1,15 +1,12 @@
 -- The installed mods, and changing them from the menu.
 
-local launcher = require("launcher")
+local installed = require("BDSM.installed")
+local launcher = require("BDSM.launcher")
 local menu_side = require("menu_side")
 
-local mods = {}
+local mods = { find = installed.find, unmet = installed.unmet }
 
-function mods.find(session, id)
-    for _, mod in ipairs(session.mods) do
-        if mod.id == id then return mod end
-    end
-end
+local INSTALL_ATTEMPTS = 6000
 
 local function is_on(mod) return mod ~= nil and mod.status == "on" end
 
@@ -35,28 +32,6 @@ function mods.replaced(session, id, answer, version, hash)
         required = true, modes = {}, options = {}, status = "new", running = false, needs = needs,
     }
     return name
-end
-
--- Returns what keeps a mod from running although it is turned on: "Lib isn't
--- installed", or nil. `path` has the mods that led here, because mods can need each other.
-function mods.unmet(session, mod, path)
-    path = path or {}
-    path[mod.id] = true
-    local list = {}
-    for _, id in ipairs(mod.needs or {}) do
-        local other = mods.find(session, id)
-        if not other then
-            list[#list + 1] = id .. " (not installed)"
-        elseif not is_on(other) then
-            list[#list + 1] = other.name .. " (turned off)"
-        elseif other.assets_ready == false then
-            list[#list + 1] = other.name .. " (files missing)"
-        elseif not path[id] and mods.unmet(session, other, path) then
-            list[#list + 1] = other.name .. " (can't run)"
-        end
-    end
-    path[mod.id] = nil
-    return #list > 0 and table.concat(list, ", and ") or nil
 end
 
 -- The mods that a mod needs and that are off, those that others need first.
@@ -123,6 +98,28 @@ function mods.settle(session, id, message, done)
         local unmet = mods.unmet(session, mod)
         done(true, unmet and message .. " Can't run. Requires " .. unmet .. "." or message)
     end)
+end
+
+-- Brings back a mod as it comes with BDSM. `done(ok, message)`.
+function mods.restore_original(session, mod, done)
+    launcher.send({ action = "restore-original", id = mod.id }, function(ok, message)
+        if not ok then return done(false, message) end
+        local name = mods.replaced(session, mod.id, message, mod.original_version or mod.version, mod.original)
+        done(true, name .. " is restored from the next start. Your copy is in mods-backup.")
+    end, INSTALL_ATTEMPTS)
+end
+
+-- Brings back a copy that was kept.
+function mods.restore_backup(session, index, done)
+    local backup = session.backups[index]
+    launcher.send({ action = "restore-backup", id = backup.id, number = backup.number }, function(ok, message)
+        if not ok then return done(message) end
+        table.remove(session.backups, index)
+        local name = mods.replaced(session, backup.id, message, backup.version, backup.hash)
+        mods.settle(session, backup.id,
+            name .. " " .. backup.version .. " is used from the next start. The other copy is in mods-backup.",
+            function(_, text) done(text) end)
+    end, INSTALL_ATTEMPTS)
 end
 
 local function change(mod, option, value)

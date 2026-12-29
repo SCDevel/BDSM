@@ -5,30 +5,30 @@ local view = require("view")
 
 local messages = {}
 
-local SHOWN_FOR, BRIEFLY = 16, 6 -- steps, see messages.step
-local MOST = 5
+local SHOWN_FOR = 8 -- seconds
+local STEPS = 2 -- per second, see messages.step
+local MOST, LONGEST = 5, 60
+local ATTEMPTS = 4 -- to show something: while a map is being loaded, it can fail
 
 local list = {}
 local widget -- what is on the screen now
+local failed = 0
 
 local function drop()
     if widget and widget:IsValid() then widget:RemoveFromParent() end
     widget = nil
 end
 
-local function add(text, steps)
-    list[#list + 1] = { text = text, left = steps }
+-- For what mods show.
+function messages.show(text, seconds)
+    list[#list + 1] = { text = text, left = math.floor(math.min(seconds or SHOWN_FOR, LONGEST) * STEPS) }
     if #list > MOST then table.remove(list, 1) end
     drop()
 end
 
--- For what mods show.
-function messages.add_brief(text) add(text, BRIEFLY) end
-
--- `logged` is written to the log instead, for texts with a player's name.
-function messages.add(text, logged)
-    print("[BDSM] message: " .. (logged or text) .. "\n")
-    add(text, SHOWN_FOR)
+function messages.add(text)
+    print("[BDSM] message: " .. text .. "\n")
+    messages.show(text)
 end
 
 -- Call every half second while there is a player to show messages to.
@@ -46,10 +46,12 @@ function messages.step(font_source)
     for index, item in ipairs(list) do lines[index] = item.text end
     local ok, made = pcall(view.toast, table.concat(lines, "\n"), font_source())
     if not ok then
-        list = {} -- or it would be tried again and again
+        failed = failed + 1
+        if failed < ATTEMPTS then return end
+        list, failed = {}, 0
         error(made, 0)
     end
-    widget = made
+    widget, failed = made, 0
 end
 
 return messages

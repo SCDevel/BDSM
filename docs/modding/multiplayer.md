@@ -14,15 +14,14 @@ Usually the host decides, so that everyone plays by the same rules. Use [`BDSM.h
 
 ## Who runs what
 
-Your mod runs on every computer that has it. In Unreal, most of the game's rules run only on the host's computer. To find out where you are, ask the game's state:
+Your mod runs on every computer that has it. In Unreal, most of the game's rules run only on the host's computer. To find out where you are, use [`BDSM.game`](../api/game.md):
 
 ```lua
-local world = UEHelpers.GetWorld()
-if world.GameState:IsValid() and world.GameState:HasAuthority() then
+if BDSM.game().role ~= "guest" then
     -- this player hosts, or plays alone
 end
 ```
 
 ## Telling other players something
 
-The host can show a text to any player with [`BDSM.message`](../api/messages.md).
+The host can show a text to any player with [`BDSM.message`](../api/messages.md). Copies of your mod can talk to each other with [`BDSM.send`](../api/player-messages.md).

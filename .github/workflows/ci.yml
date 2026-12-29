@@ -49,7 +49,7 @@ jobs:
       - run: cargo test --locked --test guarded_launch -- --ignored --exact steam_and_listed_hosts_are_reachable
       - run: cargo test --locked --lib -- --ignored --exact web::tests::github_answers
 
-  # The two files players download.
+  # The files players download.
   package:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -62,11 +62,11 @@ jobs:
       # Always built from scratch, because these files go to players.
       - run: scripts/dist.sh
         shell: bash
-      - run: dist/BDSM/BDSM.exe --version
+      - run: dist/release/BDSM.exe --version && dist/release/BDSM_PACKED.exe --version
         shell: bash
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: BDSM
-          path: dist/BDSM/
+          path: dist/release/
           if-no-files-found: error
           retention-days: 7

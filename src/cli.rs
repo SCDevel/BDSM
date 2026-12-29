@@ -16,7 +16,7 @@ pub struct Cli {
     #[arg(long)]
     pub check: bool,
 
-    /// Start without mods, only this time.
+    /// Start without mods, except BDSM's own parts, only this time.
     #[arg(long)]
     pub safe: bool,
 

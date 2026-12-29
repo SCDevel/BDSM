@@ -26,7 +26,7 @@ pub struct Extras {
     pub local_address: Option<Ipv4Addr>,
     /// Tells this player from others.
     pub player: PlayerId,
-    /// Whether no mods are started this time.
+    /// Whether only BDSM's own parts are started this time.
     pub safe: bool,
     /// The Steam friend to join once the lobby is there.
     pub join: Option<SteamId>,
@@ -149,7 +149,7 @@ fn add_mod(
     // Writing to a String can't fail.
     let _ = writeln!(
         text,
-        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
+        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
         quote(manifest.id.as_str()),
         quote(&manifest.name),
         quote(manifest.version.as_str()),
@@ -165,6 +165,7 @@ fn add_mod(
         list(&item.unmet),
         manifest.update.is_some(),
         item.assets_ready,
+        item.built_in,
         assets.join(", "),
     );
     for (key, option) in &manifest.options {
@@ -316,6 +317,7 @@ mod tests {
                 status: Status::On,
                 unmet: vec!["lib".parse().unwrap()],
                 assets_ready: false,
+                built_in: false,
             }],
             broken: vec![BrokenMod {
                 folder: "x".to_owned(),
@@ -367,7 +369,7 @@ mod tests {
             "safe = true",
             r#"join = "765""#,
             r#"{ id = "ffffffffffffffffffffffffffffffff", name = "Eve" }"#,
-            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, assets = { "a/b.wav" }"#,
+            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, assets = { "a/b.wav" }"#,
             r#"assets_dir = "assets""#,
             r#"{ file = nil, name = "Fast", values = { ["speed"] = 2.0 } }"#,
             r#"{ file = "gun.x.toml", name = "From a friend", values = { ["look"] = "b" } }"#,

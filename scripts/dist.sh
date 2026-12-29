@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Builds the release files into dist/BDSM/: BDSM.exe and run-proton.sh.
+# Builds the release files into dist/release/:
+#   BDSM_PACKED.exe   with all files inside
+#   BDSM.exe          downloads the two ZIP files below from its own release
+#   BDSM-files.zip    the guard, UE4SS, BDSM's scripts and the licences
+#   BDSM-mods.zip     the mods that come with BDSM, one folder each
+#   run-proton.sh
 #
-# Works on Linux (through cargo-xwin) and in Git Bash on Windows. Player files
-# in an existing dist/BDSM/ are kept.
+# Works on Linux (through cargo-xwin) and in Git Bash on Windows.
 set -euo pipefail
 # Shows on GitHub which command failed.
 trap '[[ -z ${GITHUB_ACTIONS:-} ]] || echo "::error::line $LINENO: $BASH_COMMAND"' ERR
@@ -13,7 +17,7 @@ readonly TARGET=x86_64-pc-windows-msvc
 
 cd "$(dirname "$0")/.."
 bundle=target/bundle
-out=dist/BDSM
+out=dist/release
 build=(cargo xwin build)
 [[ ${OS:-} == Windows_NT ]] && build=(cargo build)
 
@@ -47,7 +51,9 @@ cp -r lua/BDSM "$ue4ss_mods/BDSM"
 cp -r lua/shared/BDSM "$ue4ss_mods/shared/BDSM"
 # Mods that players get with BDSM. By name, because mods/ can also hold others.
 mkdir "$bundle/mods"
-cp -r mods/zombies_extended "$bundle/mods/zombies_extended"
+for name in bug_fixes online_play zombies_extended; do
+    cp -r "mods/$name" "$bundle/mods/$name"
+done
 
 cp LICENSE "$bundle/licences/BDSM.txt"
 mv "$bundle/ue4ss/LICENSE" "$bundle/licences/UE4SS.txt"
@@ -67,12 +73,19 @@ done >"$bundle/licences/Rust-crates.txt"
 "${build[@]}" --release --package bdsm-guard --locked --target "$TARGET"
 cp "target/$TARGET/release/bdsm_guard.dll" "$bundle/"
 scripts/check-files.sh "$bundle"
-BDSM_BUNDLE=$PWD/$bundle "${build[@]}" --release --package bdsm --locked --target "$TARGET"
 
+# Both exes know the same ZIP files.
+rm -rf "$out" target/bundle-mods
 mkdir -p "$out"
-# Replaced instead of overwritten, so a running copy keeps its own files.
-for file in "target/$TARGET/release/BDSM.exe" scripts/run-proton.sh; do
-    cp "$file" "$out/.new"
-    mv -f "$out/.new" "$out/$(basename "$file")"
-done
+mv "$bundle/mods" target/bundle-mods
+cargo run --quiet --release --package bdsm-pack --locked -- "$bundle" "$out/BDSM-files.zip"
+cargo run --quiet --release --package bdsm-pack --locked -- target/bundle-mods "$out/BDSM-mods.zip"
+folder=$PWD
+# Git Bash's own form of a path means nothing to Windows programs.
+[[ ${OS:-} == Windows_NT ]] && folder=$(cygpath --mixed "$PWD")
+export BDSM_FILES=$folder/$out/BDSM-files.zip BDSM_MODS=$folder/$out/BDSM-mods.zip
+BDSM_PACKED=1 "${build[@]}" --release --package bdsm --locked --target "$TARGET"
+cp "target/$TARGET/release/BDSM.exe" "$out/BDSM_PACKED.exe"
+"${build[@]}" --release --package bdsm --locked --target "$TARGET"
+cp "target/$TARGET/release/BDSM.exe" scripts/run-proton.sh "$out/"
 echo "ready: $out"

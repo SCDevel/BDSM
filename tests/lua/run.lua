@@ -1,7 +1,11 @@
 -- Tests the parts of the in-game mod that don't need the game.
 -- Run from the repository root: lua tests/lua/run.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;mods/zombies_extended/Scripts/?.lua;" .. package.path
-local address, maps = require("address"), require("maps")
+package.path = "lua/BDSM/Scripts/?.lua;mods/online_play/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;"
+    .. "mods/bug_fixes/Scripts/?.lua;mods/zombies_extended/Scripts/?.lua;" .. package.path
+-- The game: nothing is there.
+local nothing = { IsValid = function() return false end }
+package.loaded.UEHelpers = { GetWorld = function() return nothing end, GetPlayerController = function() return nothing end }
+local address, maps = require("address"), require("BDSM.maps")
 
 local function same(actual, expected)
     if actual ~= expected then
@@ -120,9 +124,10 @@ function ExecuteInGameThread(run) run() end
 local limits = {}
 function ExecuteInGameThreadWithDelay(_, run) limits[#limits + 1] = run end
 function LoopInGameThreadWithDelay(_, run) timers[#timers + 1] = run end
-local BDSM, launcher, mods = require("BDSM"), require("launcher"), require("mods")
-local core, menu_side = require("BDSM.core"), require("menu_side")
+local BDSM, launcher, mods = require("BDSM"), require("BDSM.launcher"), require("mods")
+local core, menu_side, host_options = require("BDSM.core"), require("menu_side"), require("BDSM.options")
 
+same(launcher.encode({ list = { "b", "a" } }), 'list = ["b", "a"]\n')
 same(launcher.encode({ action = "x", id = 'a"b\\\n', on = true, value = 1.5 }),
     'action = "x"\nid = "a\\u0022b\\u005C\\u000A"\non = true\nvalue = 1.5\n')
 
@@ -169,28 +174,28 @@ do
     local seen = {}
     local rules, arrived = BDSM.host_options("rules", function(key, value) seen[#seen + 1] = key .. "=" .. tostring(value) end)
     local step = table.remove(timers)
-    same(menu_side.follows_host("rules"), true)
-    same(menu_side.follows_host("rule"), false)
+    same(host_options.follows_host("rules"), true)
+    same(host_options.follows_host("rule"), false)
     step()
     same(arrived(), false)
     same(rules.speed, 1.0)
-    menu_side.tell_host_values("rules", "speed=2.0\nloud=true\ntone=every round + timer\nmine=true\nwave=F\n")
+    host_options.tell_host_values("rules", "speed=2.0\nloud=true\ntone=every round + timer\nmine=true\nwave=F\n")
     step()
     same(arrived(), true)
     same(table.concat(seen, ","), "speed=2.0,loud=true,tone=every round + timer")
     same(rules.mine, false)
     same(rules.wave, "G")
-    menu_side.tell_host_values("rules", "speed=3\nspeed=nan\nspeed=x\nspeed=inf\nloud=1\ntone=x\nnope=1\n")
+    host_options.tell_host_values("rules", "speed=3\nspeed=nan\nspeed=x\nspeed=inf\nloud=1\ntone=x\nnope=1\n")
     step()
     same(rules.speed, 1.0)
     same(rules.loud, false)
     same(rules.tone, "low")
     same(rules.nope, nil)
     menu_side.tell_option("rules", "speed", 0.5) -- the own value, changed meanwhile
-    menu_side.tell_host_values("rules", "speed=2\n")
+    host_options.tell_host_values("rules", "speed=2\n")
     step()
     same(rules.speed, 2.0)
-    menu_side.tell_host_values("rules", "")
+    host_options.tell_host_values("rules", "")
     step()
     same(arrived(), false)
     same(rules.speed, 0.5)
@@ -259,12 +264,17 @@ end
 
 -- A mod's console command: BDSM's console hands it over, the mod runs it once.
 local calls = {}
+same(core.pack({ b = { 1, 2.5, "x\n\"y" }, a = true }), core.pack({ a = true, b = { 1, 2.5, "x\n\"y" } }))
+same(core.unpack(core.pack({ b = { 1, 2.5, "x\n\"y" } })).b[3], "x\n\"y")
+same(core.unpack(""), nil)
+same(pcall(core.pack, print), false)
+local first_number = core.next_number()
+same(core.next_number(), first_number + 1)
 local function greet(...) calls[#calls + 1] = table.concat({ ... }, "+") end
 same(#menu_side.commands(), 0)
 same(menu_side.call("greet", {}), false)
 BDSM.command("greet", "bdsm greet <name>\tsay\nhello", greet)
 BDSM.command("greet", "again, after the mod was reloaded", greet)
-table.remove(timers) -- the reloaded mod's; only one runs
 same(#menu_side.commands(), 1)
 same(menu_side.commands()[1].usage, "bdsm greet <name> say hello")
 same(menu_side.call("greet", { "a", "b" }), true)
@@ -297,7 +307,7 @@ local session = {
     local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
 }
 local function page(title, state, place)
-    for _, item in ipairs(pages.list) do
+    for _, item in ipairs(pages.list(session)) do
         if item.title == title then return item.rows(session, state or {}, place) end
     end
 end
@@ -307,8 +317,8 @@ local function row(rows, label)
     end
     error("no row " .. label)
 end
-pages.actions.steam_available = function() return false end
-for _, item in ipairs(pages.list) do
+pages.actions.is_guest = function() return false end
+for _, item in ipairs(pages.list(session)) do
     for _, line in ipairs(item.rows(session, {})) do
         same(type(line.text or line.label or line.heading), "string")
     end
@@ -640,73 +650,130 @@ same(waved, 2)
 held_binds[Key.G .. "|17"]()
 same(waved, 3)
 
--- Hosting and joining from the menu.
-local went
-pages.actions.host = function(map, with_steam) went = map .. (with_steam and " steam" or "") end
-local play = { in_lobby = true, mode = "wm", map = "Asylum" }
-local function play_row(label, place)
-    return row(pages.list[1].rows(session, play, place or "screen"), label)
+-- The pages of Online Play. `draw` returns the rows as the menu gets them, and what they do.
+core.session = function() return session end
+local hosting, guests = require("hosting"), require("guests")
+local mine = require("session")
+local typed = {}
+local function drawn(module, actions, redraw)
+    local rows, runs = {}, {}
+    local answer
+    package.loaded["BDSM.page"], timers = nil, {}
+    require("BDSM.page").serve("test", { id = "online_play", options = {} }, function(page)
+        module.draw(page, actions, function(run) return function(value)
+            local text
+            run(function(message) text = message end, value)
+            return text
+        end end, redraw)
+    end)
+    local function ask(question)
+        question.number, question.inputs = core.next_number(), typed
+        shared[core.page_variable("test", "ask")] = core.pack(question)
+        timers[1]()
+        answer = core.unpack(shared[core.page_variable("test", "answer")])
+        return answer.message
+    end
+    ask({})
+    local list = {}
+    for index, one in ipairs(answer.rows) do
+        list[index] = setmetatable({}, { __index = function(_, name)
+            if name == "press" or name == "less" or name == "more" or name:find("^button%d") then
+                return function() return ask({ drawing = answer.drawing, row = index, action = name }) end
+            end
+            return one[name]
+        end })
+    end
+    return list
 end
+local went, given, actions
+actions = {
+    host = function(map, with_steam, _, password)
+        went, given = map .. (with_steam and " steam" or ""), password
+    end,
+    party = function(with_steam) went = "party" .. (with_steam and " steam" or "") end,
+    leave = function() went = "leave" end, lobby_for_all = function() went = "all" end,
+}
+local play = hosting.state
+play.in_lobby = true
+local play_page = require("play_page")
+local function play_rows() return drawn(play_page, actions) end
+local function play_row(label) return row(play_rows(), label) end
+mine.with_steam, mine.blocked = false, {}
+while play_row("Mode").value ~= "Wingman" do play_row("Mode").more() end
 same(play_row("Map").value, "Airsoft")
-play_row("Mode").more(function() end)
+play_row("Mode").more()
 same(play_row("Mode").value .. play_row("Map").value, "ZombieAsylum")
-play_row("Anyone").press(function() end)
+play_row("Anyone").press()
 same(went, "/Game/GM_Maps/Zombie/ZB_Asylum")
-play_row("Connection").more(function() end)
+play_row("Connection").more()
 same(play_row("Connection").value, "STEAM")
-play_row("Steam friends").press(function() end)
+play_row("Steam friends").press()
 same(went, "/Game/GM_Maps/Zombie/ZB_Asylum steam")
-same(play_row("Mod sync").ticked, session.share_mods)
 session.share_mods = true
-play_row("Mod sync").press(function() end)
-same(session.share_mods, false)
+same(play_row("Mod sync").ticked, true)
+play_row("Mod sync").press()
+same(mine.share_mods, false)
 same(saved[#saved].action, "set-share-mods")
-session.with_steam = false
+mine.with_steam = false
 same(pcall(play_row, "Mod sync"), false) -- only works through Steam
-session.with_steam = true
+mine.with_steam = true
 same(pcall(play_row, "main lobby"), false)
-pages.actions.party = function(with_steam) went = "party" .. (with_steam and " steam" or "") end
-session.with_steam = true
-play_row("Gather players").press(function() end)
+play_row("Gather players").press()
 same(went, "party steam")
 play.party = true
 same(play_row("The party is open").button, "CLOSE")
 same(play_row("Moves the whole party").button, "START")
-for _, one in ipairs(pages.list[1].rows(session, play, "screen")) do same(one.label ~= "Connection", true) end
+for _, one in ipairs(play_rows()) do same(one.label ~= "Connection", true) end
 play.party = nil
 play.in_lobby = false
 same(play_row("main lobby").button, "LEAVE")
 
 -- A password, only by address; and the way back to the lobby for the host.
-session.with_steam = false
-local given
-pages.actions.host = function(_, _, _, password) given = password end
-play.host_password = " secret "
-same(play_row("Password").input, "host_password")
-play_row("Anyone").press(function() end)
+mine.with_steam = false
+typed = { password = " secret " }
+same(play_row("Password").input, "password")
+same(play_row("Password").secret, true)
+play_row("Anyone").press()
 same(given, "secret")
-play.host_password = "two words"
+typed = { password = "two words" }
 given = nil
-play_row("Anyone").press(function(text) message = text end)
+same(play_row("Anyone").press():find("spaces", 1, true) ~= nil, true)
 same(given, nil)
-same(message:find("spaces", 1, true) ~= nil, true)
-same(play_row("Password", "tablet").value, "SET")
+-- Typed after the page was drawn, and at once HOST: the new text counts.
+do
+    typed, given = {}, "nothing yet"
+    local host = play_row("Anyone")
+    typed = { password = "later" }
+    host.press()
+    same(given, "later")
+end
 -- The field is hidden with Steam, so what is left in it doesn't matter.
-session.with_steam, given, message = true, "nothing yet", nil
-play_row("Steam friends").press(function(text) message = text end)
+mine.with_steam, given = true, "nothing yet"
+same(play_row("Steam friends").press(), nil)
 same(given, nil)
-same(message, nil)
-play.host_password = nil
+typed = {}
 same(pcall(play_row, "with all players"), false)
 play.hosts = true
 same(play_row("with all players").button, "LOBBY FOR ALL")
+-- A guest in the lobby of somebody else's party can leave.
+play.in_lobby, play.guest, play.hosts = true, true, nil
+same(play_row("Return to the main lobby").button, "LEAVE")
+play.in_lobby, play.guest = false, nil
 play.hosts = nil
-session.blocked = { { id = "x", name = "Eve" } }
+mine.blocked = { { id = "x", name = "Eve" } }
 same(play_row("Eve").button, "UNBLOCK")
+local all_guests = { { name = "Ann", ready = true }, { name = "Bo", leaving = 1 } }
+local real_list = guests.list
+guests.list = function() return all_guests end
+same(table.concat(play_row("Ann").buttons, ","), "KICK,BLOCK")
+same(play_row("Bo").value, "REMOVED")
+guests.kick = function(guest) guest.leaving = 2 end
+same(play_row("Ann").button1(), "Ann was removed. This player can join again unless blocked.")
+same(play_row("Ann").value, "REMOVED")
+guests.list = real_list
 
 -- What a host tells others, and who can join.
-local presence = require("presence")
-local maps = require("maps")
+local presence, matching = require("presence"), require("BDSM.matching")
 local function player(change)
     local result = { protocol = 1, build = "276", running_port = 7778, mods = {
         { id = "b", name = "Bees", version = "1.0", hash = "b2222222222", required = true, running = true, status = "on", modes = {} },
@@ -739,12 +806,12 @@ for _, bad in ipairs({ "1;x", "1;0;276;0;tdm;Map", "1;65536;276;0;tdm;Map", "1;7
 end
 
 -- The host's list of mods tells what to do about each difference.
-local listed = presence.encode_mods(player())
+local listed = matching.encode(player())
 same(listed, "b=1.0=b2222222,a=2.1=a1111111")
-local wanted = presence.decode_mods(listed)
+local wanted = matching.decode(listed)
 same(wanted.a.version, "2.1")
 for _, bad in ipairs({ "", "a", "a=1", "a=1=xyz", "a=1.0=ab;b", "a=1.0=ab,b", ("x"):rep(65) .. "=1=ab" }) do
-    same(presence.decode_mods(bad), nil)
+    same(matching.decode(bad), nil)
 end
 local function advice(change) return presence.problem(player(change), described, wanted) or "" end
 local function says(change, part)
@@ -764,7 +831,7 @@ same(advice(function(p) p.mods[4] = extra end):find("Bees", 1, true), nil)
 same(problem_with(function(p) p.mods[2].running = false end):find("Ants", 1, true), nil)
 local without = presence.decode(presence.encode(player(function(p) p.mods = {} end), "/Game/Map"))
 same(presence.problem(player(), without):find("Ants: not used by the host", 1, true) ~= nil, true)
-same(presence.encode_mods(player(function(p)
+same(matching.encode(player(function(p)
     for index = 1, 30 do p.mods[index] = { id = "mod" .. index, version = "1.0", hash = "12345678", required = true, running = true, modes = {} } end
 end)), "")
 
@@ -778,7 +845,7 @@ local function with_zombies(change)
 end
 local function join(host, guest, mode)
     local game = presence.decode(presence.encode(host, "/Game/Asylum", mode))
-    return presence.problem(guest, game, presence.decode_mods(presence.encode_mods(host, mode))) or ""
+    return presence.problem(guest, game, matching.decode(matching.encode(host, mode))) or ""
 end
 local function older(mod) mod.version, mod.hash = "0.9", "0" end
 for _, pair in ipairs({ { with_zombies(), player() }, { player(), with_zombies() }, { with_zombies(), with_zombies(older) } }) do
@@ -796,10 +863,10 @@ same(maps.mode_of_class("GM_Deathmatch_C"), "dm")
 same(maps.mode_of_class("GM_Lobby_C"), nil)
 
 -- Who joins and leaves.
-local players = require("players")
+local players = require("BDSM.players")
 local function changes(game, ...)
     local list = {}
-    for index, name in ipairs({ ... }) do list[index] = { id = index, name = name } end
+    for index, name in ipairs({ ... }) do list[index] = { id = index, name = players.shown_name(name) } end
     local texts = {}
     for index, change in ipairs(players.changes(game, list)) do
         texts[index] = change.text
@@ -821,26 +888,67 @@ same(changes(2, "Me", "Ann"), "")
 
 -- The friends page.
 local called = {}
-pages.actions.steam_available = function() return true end
-pages.actions.friends = function()
-    return { { id = "1", name = "Ann", game = described }, { id = "2", name = "Bo" } }
+local steam_stub = {
+    available = function() return true end,
+    friends = function() return { { id = "1", name = "Ann", game = described }, { id = "2", name = "Zoe" } } end,
+    invite = function(id)
+        called[#called + 1] = "invite " .. id
+        return true
+    end,
+}
+for name, run in pairs(steam_stub) do require("steam")[name] = run end
+local friends_page = require("friends_page")
+actions.join_friend = function(id) called[#called + 1] = "join " .. id end
+local function social(label)
+    local list = drawn(friends_page, actions, function() end)
+    return label and row(list, label) or list
 end
-pages.actions.join_friend = function(id) called[#called + 1] = "join " .. id end
-pages.actions.invite = function(id)
-    called[#called + 1] = "invite " .. id
-    return true
-end
-local social = {}
-same(row(page("FRIENDS", social), "Ann").button, "JOIN")
-same(row(page("FRIENDS", social), "Bo").button, nil)
-row(page("FRIENDS", social), "Ann").press(function() end)
-social.published = published
-row(page("FRIENDS", social), "Bo").press(function(text) message = text end)
-same(message, "Invited Bo.")
+play.published = nil
+same(social("Ann").button, "JOIN")
+same(social("Ann").value, "HOSTING TDM_Airsoft")
+same(social("Zoe").button, nil)
+social("Ann").press()
+play.published = { map = "x" }
+same(social("Zoe").press(), "Invited Zoe.")
 same(table.concat(called, ","), "join 1,invite 2")
-pages.actions.friends = function() error("no answer") end
-row(page("FRIENDS", social), "Friends online").press(function() end)
-same(page("FRIENDS", social)[1].text:find("unavailable", 1, true) ~= nil, true)
+require("steam").friends = function() error("no answer") end
+social("Friends online").press()
+same(social()[1].label:find("unavailable", 1, true) ~= nil, true)
+require("steam").available = function() return false end
+same(social()[1].label:find("not signed in", 1, true) ~= nil, true)
+play.published = nil
+
+-- What mods learn about the installed ones.
+do
+    shared[core.MODS] = nil
+    session.mods = { { id = "one", name = "One", version = "1.0", hash = "ab12cd34ef", status = "on", required = true, modes = {}, options = {} },
+        { id = "two", name = "Two", version = "1.0", hash = "ff", status = "on", unmet = { "x" }, required = true, modes = {}, options = {} } }
+    same(BDSM.mod("one").running, true)
+    same(BDSM.mod("two").running, false)
+    same(BDSM.mod("three"), nil)
+    same(BDSM.mods_text(), "one=1.0=ab12cd34")
+    same(#BDSM.compare_mods("one=1.0=ab12cd34"), 0)
+    same(BDSM.compare_mods("one=2.0=ab12cd34")[1].kind, "version")
+    same(BDSM.compare_mods("")[1].kind, "extra")
+    same(BDSM.compare_mods("nonsense"), nil)
+    do -- longer than Steam takes
+        local many, names = {}, session.mods
+        for index = 1, 20 do many[index] = { id = "mod" .. index, name = "M", version = "1.0", hash = "ab12cd34ef",
+            status = "on", required = true, modes = {}, options = {} } end
+        session.mods = many
+        same(#BDSM.compare_mods(BDSM.mods_text()), 0)
+        same(matching.encode(session), "")
+        session.mods = names
+    end
+    session.safe = true -- only BDSM's own parts run
+    same(BDSM.mod("one").running, false)
+    session.mods[1].built_in = true
+    same(BDSM.mod("one").running, true)
+    session.safe = nil
+    session.mods[1].running, session.mods[1].status = true, "off"
+    require("BDSM.installed").tell(session)
+    same(BDSM.mod("one").status .. tostring(BDSM.mod("one").running), "offtrue")
+end
 
 -- Steam IDs only exist inside hooks, like in UE4SS.
 local steam_hooks = {}
@@ -945,6 +1053,7 @@ function StaticFindObject(path)
         GetSteamUser = function() return { IsValid = function() return true end } end,
     }
 end
+package.loaded.steam = nil
 local steam = require("steam")
 local invited
 local contacted

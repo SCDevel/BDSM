@@ -12,7 +12,8 @@
 -- Parts go directly between files and Steam, because Lua is slow with that many
 -- bytes. BDSM.exe packs the host's files, and checks what arrived.
 
-local launcher = require("launcher")
+local core = require("BDSM.core")
+local launcher = require("BDSM.launcher")
 local steam = require("steam")
 
 local share = {}
@@ -34,7 +35,7 @@ local REASONS = {
 }
 local NO_ANSWER = "The host did not respond. Mod sync may be off, or the game closed."
 
--- Set by the menu: returns the mod that a friend may have, and gets told about it.
+-- Set by hosting.lua: returns the mod that a friend may have, and gets told about it.
 share.find = function() end
 share.sending = function() end
 -- Whether friends can ask at all right now.
@@ -242,9 +243,9 @@ function share.cancel(reason)
     if download then finish(false, reason or "Cancelled. Nothing was changed.") end
 end
 
-function share.start(run_dir, repeated)
+function share.start(run_dir)
     folder = run_dir
-    if repeated then LoopInGameThreadWithDelay(STEP, repeated("sharing mods", share.step)) end
+    LoopInGameThreadWithDelay(STEP, core.repeated("sharing mods", share.step))
 end
 
 return share

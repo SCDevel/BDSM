@@ -13,17 +13,19 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
+use crate::files::EXE;
+
 /// Where GitHub lists BDSM's releases, newest first.
 pub const RELEASES: &str = "https://api.github.com/repos/SCDevel/BDSM/releases?per_page=30";
 /// Lists the same releases without files or hashes. Unlike [`RELEASES`], GitHub
 /// doesn't limit this one to 60 requests an hour, so it can be asked every minute.
 pub const FEED: &str = "https://github.com/SCDevel/BDSM/releases.atom";
-const DOWNLOADS: &str = "https://github.com/SCDevel/BDSM/releases/download";
+/// Where the files of each release are, by its tag.
+pub const DOWNLOADS: &str = "https://github.com/SCDevel/BDSM/releases/download";
 
 /// Tells the new version that it was started by an update.
 pub const ENV_UPDATED: &str = "BDSM_UPDATED";
 
-const EXE: &str = "BDSM.exe";
 const SCRIPT: &str = "run-proton.sh";
 const MAX_LIST: usize = 4 << 20;
 const MAX_FILE: usize = 200 << 20;

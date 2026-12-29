@@ -1,0 +1,10 @@
+id = "online_play"
+name = "Online Play"
+version = "1.0.0"
+# Players with and without this mod can't meet, and it compares versions itself.
+side = "client"
+
+[options.join_messages]
+name = "Show who joins and leaves"
+type = "toggle"
+default = true

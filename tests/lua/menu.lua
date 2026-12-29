@@ -1,6 +1,7 @@
--- Plays through joining, hosting and leaving with stand-ins for the game, and
--- checks the messages. Run from the repository: lua tests/lua/menu.lua
-package.path = "lua/BDSM/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
+-- Plays through joining, hosting and leaving with stand-ins for the game, and checks the
+-- messages: BDSM's menu and the mod Online Play together, exchanging only what the game
+-- would pass on. Run from the repository: lua tests/lua/menu.lua
+package.path = "lua/BDSM/Scripts/?.lua;mods/online_play/Scripts/?.lua;lua/shared/?.lua;lua/shared/?/?.lua;" .. package.path
 
 local function same(got, wanted)
     if got ~= wanted then error(("got %s, wanted %s"):format(tostring(got), tostring(wanted)), 2) end
@@ -9,7 +10,7 @@ getmetatable("").__index.ToString = function(text) return text end
 
 local log = {}
 function print(text) log[#log + 1] = text end
-local loops, later, hooks, map_loaded = {}, {}, {}, nil
+local loops, later, hooks, map_loaded = {}, {}, {}, {}
 local minute
 function LoopInGameThreadWithDelay(delay, run)
     if delay == 60000 then minute = run else loops[#loops + 1] = run end
@@ -19,8 +20,15 @@ function ExecuteInGameThreadWithDelay(delay, run)
     local list = delay >= 10000 and slow or later
     list[#list + 1] = run
 end
-function RegisterHook(path, run) hooks[path] = run end
-function RegisterInitGameStatePostHook(run) map_loaded = run end
+-- Every mod can listen to the same function.
+function RegisterHook(path, run)
+    local before = hooks[path]
+    hooks[path] = before and function(...)
+        before(...)
+        run(...)
+    end or run
+end
+function RegisterInitGameStatePostHook(run) map_loaded[#map_loaded + 1] = run end
 function StaticFindObject() return nil end
 function FindFirstOf() return nil end
 function CreateInvalidObject() return { IsValid = function() return false end } end
@@ -39,13 +47,21 @@ end
 local none = object({ gone = true })
 local map, driver, game, world = "/LobbyHost.", none, nil, 1
 local mode_class = "GM_TeamDeathMatch_C"
-local controller = object({ GetFullName = function() return "PlayerController " .. map end })
+local visited = {}
+local sent_away = 0
+local controller = object({
+    GetFullName = function() return "PlayerController " .. map end,
+    ClientTravel = function() sent_away = sent_away + 1 end,
+})
 package.loaded.UEHelpers = {
     GetPlayerController = function() return controller end,
+    GetGameplayStatics = function()
+        return { OpenLevel = function(_, _, target) visited[#visited + 1] = target:match("[^/]+$"):lower() end }
+    end,
     GetWorld = function() 
         return object({ NetDriver = driver, GameState = game, GetAddress = function() return world end,
             AuthorityGameMode = object({ GetClass = function()
-                return { GetFName = function() return mode_class end }
+                return object({ GetFName = function() return mode_class end })
             end }) })
     end,
 }
@@ -53,7 +69,7 @@ local function player(name, bot)
     local owner = object({ IsA = function() return not bot end, IsLocalController = function() return name == "Me" end,
         GetFullName = function() return "Controller of " .. name end, GetAddress = function() return 7 end,
         got = {}, Pawn = object({ K2_DestroyActor = function(self) self.gone = true end }) })
-    function owner:ClientReturnToMainMenuWithTextReason(reason) self.left = reason end
+    function owner:ClientTravel(url) self.left = url end
     function owner:ClientMessage(text, kind) self.got[#self.got + 1] = kind .. "|" .. text end
     return object({
         bIsABot = bot, GetFullName = function() return name end, GetPlayerName = function() return name end,
@@ -63,13 +79,11 @@ end
 function FName(text) return text end
 function FText(text) return text end
 
-local sent, visited = {}, {}
+local sent = {}
 package.loaded.steam = { publish = function(text, mods) sent[#sent + 1] = text .. "/" .. mods end, listen = function() end }
-package.loaded.net = { lobby = function() visited[#visited + 1] = "lobby" end }
 package.loaded.keys = { assign = function() return true end, start = function() end }
-package.loaded.music = { update = function() end }
 local asked, answer = 0, nil
-package.loaded.launcher = { send = function(request, done)
+package.loaded["BDSM.launcher"] = { send = function(request, done)
     if request.action == "block-player" or request.action == "unblock-player" then return done(true, "") end
     same(request.action, "check-update")
     asked, answer = asked + 1, done
@@ -81,7 +95,11 @@ package.loaded.view = { toast = function(text)
         RemoveFromParent = function() shown = nil end }
 end }
 
-local menu = require("menu")
+local session = { menu_key = "F7", updates = "off", player_id = ("ab"):rep(16), protocol = 1, host_port = 7777, build = "1", blocked = {}, mods = {
+    { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true, modes = {}, options = {} },
+    { id = "z", version = "1.0", hash = "fedcba9876", running = true, required = true, modes = { "zb" }, options = {} } } }
+require("BDSM.core").session = function() return session end
+local menu, hosting = require("menu"), require("hosting")
 local function run_later()
     for _ = 1, 3 do
         local list = later
@@ -94,7 +112,8 @@ local function second()
 end
 local function arrive(where, connection)
     map, driver, world = where, connection, world + 1
-    map_loaded()
+    hooks["/Script/Engine.PlayerController:ClientRestart"]({ get = function() return none end })
+    for _, run in ipairs(map_loaded) do run() end
     run_later()
 end
 local function wait_until_gone()
@@ -110,9 +129,12 @@ local function to_lobby()
     arrive("/Lobby/Lobby.", none)
 end
 
-local session = { menu_key = "F7", updates = "off", player_id = ("ab"):rep(16), protocol = 1, running_port = 7777, build = "1", mods = {
-    { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true, modes = {} },
-    { id = "z", version = "1.0", hash = "fedcba9876", running = true, required = true, modes = { "zb" } } } }
+local join_messages = true
+local both = {}
+for index = 1, 2 do
+    require("BDSM.players").on_players(function(event, name) both[#both + 1] = index .. event .. tostring(name) end)
+end
+hosting.watch(function() return join_messages end)
 menu.start(session, function() end)
 to_lobby()
 second()
@@ -126,13 +148,13 @@ shows("+5 rounds\ntwo lines")
 wait_until_gone()
 
 -- Nobody answers.
-menu.travelling("Can't connect: nobody answered.")
+hosting.travelling("Can't connect: nobody answered.")
 to_lobby()
 shows("Can't connect: nobody answered.")
 wait_until_gone()
 
 -- Joins, sees others come and go, and then the host ends the game.
-menu.travelling("Can't connect: nobody answered.")
+hosting.travelling("Can't connect: nobody answered.")
 driver, world = object({ ServerConnection = object({}) }), world + 1
 map = "/TDM_Airsoft."
 game = object({ PlayerArray = { player("Host"), player("Me"), player("Bot 1", true) } })
@@ -141,6 +163,7 @@ wait_until_gone()
 game.PlayerArray[4] = player("Ann")
 game.PlayerArray[5] = player("Bot 2", true)
 shows("Ann joined the game.")
+same(table.concat(both, " "), "1joinedAnn 2joinedAnn")
 same(shown:find("Bot", 1, true), nil)
 game.PlayerArray[4] = none
 shows("Ann left the game.")
@@ -149,12 +172,35 @@ shows("Disconnected: the host ended the game")
 same(shown:find("Can't connect", 1, true), nil)
 wait_until_gone()
 
+-- The host is gone, but Bodycam stays on the map. When the host only loads the next
+-- map, that takes longer.
+for _, travels in ipairs({ false, true }) do
+    hosting.travelling("Can't connect.")
+    driver, world = object({ ServerConnection = object({}) }), world + 1
+    shows("Connected to the game.")
+    arrive("/TDM_Airsoft.", driver)
+    wait_until_gone()
+    if travels then hooks["/Script/Engine.PlayerController:ClientTravelInternal"]() end
+    driver, sent_away = none, 0
+    for _ = 1, 4 do second() end
+    same(sent_away, 0)
+    second()
+    same(sent_away, travels and 0 or 1)
+    for _ = 1, travels and 85 or 0 do second() end
+    same(sent_away, 1)
+    to_lobby()
+    shows("Disconnected: the host ended the game")
+    wait_until_gone()
+    for _ = 1, 100 do second() end
+    same(sent_away, 1)
+end
+
 -- Goes from one game to another that doesn't answer.
-menu.travelling("Can't connect.")
+hosting.travelling("Can't connect.")
 driver, world = object({ ServerConnection = object({}) }), world + 1
 shows("Connected to the game.")
 wait_until_gone()
-menu.travelling("Can't connect: the other host did not answer.")
+hosting.travelling("Can't connect: the other host did not answer.")
 second()
 same(shown, nil)
 to_lobby()
@@ -162,17 +208,17 @@ shows("Can't connect: the other host did not answer.")
 wait_until_gone()
 
 -- Leaves on their own: nothing to report.
-menu.travelling("Can't connect.")
+hosting.travelling("Can't connect.")
 driver, world = object({ ServerConnection = object({}) }), world + 1
 wait_until_gone()
-menu.go_to_lobby()
+hosting.go_to_lobby()
 arrive("/Lobby/Lobby.", none)
 second()
 same(shown, nil)
 
 -- Hosts.
-menu.travelling()
-menu.hosting("/Game/TDM_Airsoft", true)
+hosting.travelling()
+hosting.start("/Game/TDM_Airsoft", true)
 game = object({ PlayerArray = { player("Me"), player("Bot 1", true) } })
 arrive("/TDM_Airsoft.", object({ ServerConnection = none }))
 shows("The game is open. Players can join now.")
@@ -181,6 +227,14 @@ wait_until_gone()
 game.PlayerArray[3] = player("Ann")
 shows("Ann joined the game.")
 wait_until_gone()
+
+join_messages = false
+game.PlayerArray[4] = player("Cat")
+second()
+same(shown, nil)
+game.PlayerArray[4] = none
+second()
+join_messages = true
 
 -- The host's BDSM and the guest's: password, settings, texts, kick and block.
 local CLIENT, SERVER = "/Script/Engine.PlayerController:ClientMessage", "/Script/Engine.PlayerController:ServerExecRPC"
@@ -225,12 +279,27 @@ BDSM.message("+3\nrounds", ann)
 second()
 same(ann.got[#ann.got], "BDSM.message|+3 rounds")
 same(shown, nil)
+-- Texts between the copies of a mod. Only guests who were let in count.
+local received = {}
+BDSM.on_receive("a", function(text, from) received[#received + 1] = text .. (from and " from " .. from:GetFullName() or "") end)
+same(BDSM.send("a", "hi\nthere"), true)
+same(ann.got[#ann.got], "BDSM.mod|a\nhi\nthere")
+same(BDSM.send("a", "hi", player("Eve"):GetOwner()), false)
+same(pcall(BDSM.send, "a", ("x"):rep(5000)), false)
+same(pcall(BDSM.send, "nope", "x"), false)
+answer_as(game.PlayerArray[3], "bdsm-mod a yes")
+answer_as(player("Eve"), "bdsm-mod a from outside")
+answer_as(game.PlayerArray[3], "bdsm-mod z no")
+same(table.concat(received, ","), "yes from Controller of Ann")
+local people = BDSM.players()
+same(#people .. people[1].name .. tostring(people[1].own) .. people[2].name .. tostring(people[2].own), "2MetrueAnnfalse")
+same(BDSM.game().role .. BDSM.game().place .. BDSM.game().mode, "hostmatchtdm")
 guests.kick(guests.list()[1])
 same(ann.got[#ann.got], "BDSM.bye|kicked")
 second()
 same(ann.left, nil) -- the reason has to arrive first
 second()
-same(ann.left, "Disconnected: removed by the host.")
+same(ann.left, "?closed")
 for _ = 1, 4 do second() end
 same(ann.Pawn.gone, nil)
 second()
@@ -282,7 +351,7 @@ same(guests.has_password(), false)
 game.PlayerArray[3] = nil
 
 -- The same from the guest's side.
-menu.travelling("Can't connect.")
+hosting.travelling("Can't connect.")
 guests.join("secret")
 local me = object({ ServerExecRPC = function(self, text) self.said = text end })
 local function from_host(kind, text)
@@ -290,10 +359,10 @@ local function from_host(kind, text)
     run_later()
 end
 driver, world = object({ ServerConnection = object({}) }), world + 1
-map_loaded()
+for _, run in ipairs(map_loaded) do run() end
 run_later()
 shows("Connected to the game.")
-same(menu.in_party(), false)
+same(hosting.in_party(), false)
 from_host("BDSM.hello", "1 0f0f 1")
 same(me.said, "bdsm 1 0f0f " .. session.player_id .. " " .. sha256("0f0f:" .. session.player_id .. ":secret"))
 from_host("BDSM.hello", "1 0f0f 0")
@@ -305,6 +374,14 @@ same(shared["bdsm:host:nope"], nil)
 from_host("BDSM.message", "hello " .. ("x"):rep(1000))
 shows("hello")
 same(#shown < 400, true)
+received = {}
+from_host("BDSM.mod", "a\nhello\nguest")
+from_host("BDSM.mod", "a\n" .. ("x"):rep(5000))
+same(table.concat(received, ","), "hello\nguest")
+controller.ServerExecRPC = function(self, text) self.said = text end
+same(BDSM.send("a", "hi"), true)
+same(controller.said, "bdsm-mod a hi")
+same(BDSM.game().role, "guest")
 from_host("BDSM.bye", "you smell")
 from_host("BDSM.bye", "password")
 to_lobby()
@@ -312,8 +389,8 @@ shows("the password is missing or incorrect")
 same(shared["bdsm:host:a"], "")
 wait_until_gone()
 
-menu.travelling()
-menu.hosting("/Game/TDM_Airsoft", true)
+hosting.travelling()
+hosting.start("/Game/TDM_Airsoft", true)
 arrive("/TDM_Airsoft.", none)
 shows("This game is not open to others.")
 wait_until_gone()
@@ -322,39 +399,39 @@ wait_until_gone()
 local hosted = 0
 local function host_next() hosted = hosted + 1 end
 arrive("/TDM_Airsoft.", object({ ServerConnection = none }))
-same(menu.can_host(), false)
-menu.go_to_lobby(host_next)
+same(hosting.can_host(), false)
+hosting.go_to_lobby(host_next)
 same(visited[#visited], "lobby")
 arrive("/LobbyHost.", none) -- a detour
 same(hosted, 0)
 arrive("/Lobby/Lobby.", none)
 same(hosted, 1)
-same(menu.can_host(), true)
+same(hosting.can_host(), true)
 to_lobby()
 same(hosted, 1)
-menu.go_to_lobby(host_next)
-menu.travelling() -- the player chose something else
+hosting.go_to_lobby(host_next)
+hosting.travelling() -- the player chose something else
 to_lobby()
 same(hosted, 1)
 
 -- Opens the lobby as a party, takes everyone to a match, and on to the next map.
 local LOBBY = "/Game/Map/Lobby/Lobby.Lobby:PersistentLevel.Controller"
 local host = object({ ServerConnection = none })
-menu.travelling()
-menu.hosting("/Game/Map/Lobby/Lobby", true)
-same(menu.in_party(), false)
+hosting.travelling()
+hosting.start("/Game/Map/Lobby/Lobby", true)
+same(hosting.in_party(), false)
 arrive(LOBBY, host)
 shows("The party is open.")
-same(menu.in_party(), true)
-same(menu.can_host(), false)
+same(hosting.in_party(), true)
+same(hosting.can_host(), false)
 -- Any mode can follow, so all mods count.
 same(sent[#sent]:find(";any;Lobby/a=1.0=abcdef01,z=1.0=fedcba98", 1, true) ~= nil, true)
 wait_until_gone()
-same(menu.hosts_match(), false)
-menu.starting()
+same(hosting.hosts_match(), false)
+hosting.moving_on()
 mode_class = "GM_Zombie_C"
 arrive("/Game/GM_Maps/Zombie/ZB_Asylum.ZB_Asylum:PersistentLevel.Controller", host)
-same(menu.in_party(), false)
+same(hosting.in_party(), false)
 same(sent[#sent]:find(";zb;ZB_Asylum/", 1, true) ~= nil, true)
 second()
 same(shown, nil)
@@ -362,30 +439,30 @@ same(shown, nil)
 arrive("/Game/Asylum/Maps/Asylum.Asylum:PersistentLevel.Controller", host)
 same(sent[#sent]:find(";zb;Asylum/a=1.0=abcdef01,z=", 1, true) ~= nil, true)
 -- Everyone goes back to the lobby, and on again.
-same(menu.hosts_match(), true)
-menu.starting(true)
+same(hosting.hosts_match(), true)
+hosting.moving_on(true)
 arrive(LOBBY, host)
 shows("All players returned to the lobby.")
-same(menu.in_party(), true)
+same(hosting.in_party(), true)
 wait_until_gone()
 mode_class = "GM_New_C"
 arrive("/Game/Asylum/Maps/New.New:PersistentLevel.Controller", host)
 same(sent[#sent]:find(";any;New/a=1.0=abcdef01,z=", 1, true) ~= nil, true)
 arrive(LOBBY, none) -- the game's own way back
 same(sent[#sent], "/")
-same(menu.in_party(), false)
+same(hosting.in_party(), false)
 
 -- By address, Steam friends are not told. The match doesn't start.
-menu.travelling()
-menu.hosting("/Game/Map/Lobby/Lobby", false)
+hosting.travelling()
+hosting.start("/Game/Map/Lobby/Lobby", false)
 local before = #sent
 arrive(LOBBY, host)
-same(menu.in_party(), true)
+same(hosting.in_party(), true)
 wait_until_gone()
-menu.starting()
+hosting.moving_on()
 for _, run in ipairs(slow) do run() end -- also the one from the match that did start
 shows("The match did not start.")
-same(menu.in_party(), true)
+same(hosting.in_party(), true)
 same(#sent, before)
 wait_until_gone()
 
@@ -413,7 +490,7 @@ answer(true, "9.4.0-beta.99") -- told already
 second()
 same(shown, nil)
 minute()
-menu.travelling()
+hosting.travelling()
 answer(true, "9.4.0-beta.100") -- too late, a match is starting
 arrive("/TDM_Airsoft.", none)
 second()

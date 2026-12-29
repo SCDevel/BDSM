@@ -1,4 +1,5 @@
--- Names of the game modes and maps that ship with Bodycam (build 27627648).
+-- Names of the game modes and maps that ship with Bodycam (build 27627648). Not for
+-- mods: this can change in any version.
 
 local maps = {}
 

@@ -102,6 +102,30 @@ function options.host_options(id, changed)
     return values, function() return known ~= "" end
 end
 
+-- For BDSM and its own mods -----------------------------------------------------
+
+-- Whether a mod wants its options to follow the host's.
+function options.follows_host(id)
+    return ("\n" .. (core.get(core.FOLLOWERS) or "")):find("\n" .. id .. "\n", 1, true) ~= nil
+end
+
+-- What guests need to know about the options of a mod.
+function options.for_guests(id)
+    local lines = {}
+    for _, option in ipairs(core.find_mod(id).options) do
+        if option.type ~= "key" and not option.personal then
+            lines[#lines + 1] = option.key .. "=" .. tostring(own_value(id, option))
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
+-- Passes the host's values on to a mod: "key=value" per line, or "" outside of
+-- somebody else's game.
+function options.tell_host_values(id, text)
+    if (core.get(core.host_variable(id)) or "") ~= text then core.set(core.host_variable(id), text) end
+end
+
 ---Changes an option of your mod, as if this player did it in the menu: it is saved, and
 ---`changed` is called. Not for keys.
 ---@param id string the id of your mod

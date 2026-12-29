@@ -1,12 +1,12 @@
 -- Sends requests to BDSM.exe, which keeps running next to the game and saves
--- the settings.
+-- the settings. Not for mods: this can change in any version.
+
+local core = require("BDSM.core")
 
 local launcher = {}
 
 local INTERVAL = 100 -- milliseconds
 local ATTEMPTS = 50
-
-local count = 0
 
 local function quote(text)
     return '"' .. text:gsub('[%c"\\\127]', function(char) return ("\\u%04X"):format(char:byte()) end) .. '"'
@@ -16,6 +16,10 @@ local function encode_value(value)
     if type(value) == "string" then return quote(value) end
     if type(value) ~= "table" then return tostring(value) end
     local parts = {}
+    if #value > 0 then
+        for index, part in ipairs(value) do parts[index] = encode_value(part) end
+        return "[" .. table.concat(parts, ", ") .. "]"
+    end
     for key, part in pairs(value) do parts[#parts + 1] = quote(key) .. " = " .. encode_value(part) end
     table.sort(parts)
     return "{ " .. table.concat(parts, ", ") .. " }"
@@ -41,8 +45,7 @@ end
 -- Sends a request. `done(ok, message)` is called on the game thread. `limit` is
 -- how often to look for the reply before giving up.
 function launcher.send(request, done, limit)
-    count = count + 1
-    local path = os.getenv("BDSM_RUN_DIR") .. "\\requests\\" .. count
+    local path = os.getenv("BDSM_RUN_DIR") .. "\\requests\\" .. core.next_number()
     local file, problem = io.open(path .. ".part", "wb")
     if not file then return done(false, problem) end
     file:write(launcher.encode(request))
