@@ -17,10 +17,13 @@
 - [Options](api/options.md): `options`, `host_options`, `set_option`
 - [Settings page](api/settings-page.md): `settings_page`
 - [Menu page](api/menu-page.md): `menu_page`, `open_menu`
-- [Assets](api/assets.md): `asset`
+- [Files](api/assets.md): `asset`, `file`
+- [Models](api/models.md): `model`
+- [Sounds](api/sounds.md): `sound`
 - [Keys](api/keys.md): `on_key`
 - [Commands](api/commands.md): `command`, `reply`
 - [Messages](api/messages.md): `message`
+- [Notices](api/notices.md): `notice`
 - [Game](api/game.md): `game`, `on_arrive`
 - [Players](api/players.md): `players`, `on_players`
 - [Messages between players' mods](api/player-messages.md): `send`, `on_receive`

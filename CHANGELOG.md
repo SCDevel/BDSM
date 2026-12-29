@@ -14,6 +14,7 @@
 - The updated Zombies: Extended Edition requires a BDSM build with `live_start` support. Players with 9.4.1-beta.1 or older can't join Steam games that need it, and are told that the host uses a different version. Other games are not affected.
 - For authors: `bdsm` in `mod.toml` is the oldest version of BDSM that your mod runs with, and `builds` lists the builds of Bodycam you tested. See [mod.toml](docs/modding/mod-toml.md).
 - For authors: mods on the same computer can ask each other for something with [`BDSM.offer` and `BDSM.ask`](docs/api/calls.md), and [`BDSM.prompt`](docs/api/prompts.md) lets the player use things in the world with the game's interaction key.
+- For authors: mods can show [their own models](docs/api/models.md) from `.glb` files, play [their own sounds](docs/api/sounds.md) and show [texts in their own style](docs/api/notices.md). [`BDSM.file`](docs/api/assets.md) finds a file in the mod's folder.
 - Online Play and Bug Fixes hide their Presets controls. Mod authors can hide these controls with `presets_enabled = false` in `mod.toml`. Saved preset files stay in `presets/`.
 
 ## 9.4.1-beta.1

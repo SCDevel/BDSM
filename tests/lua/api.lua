@@ -212,4 +212,13 @@ missing = "/Script/Bodycam.BodycamInteractableComponent"
 fails("the game has no", prompt, actor(), options)
 same(spawned.bActorIsBeingDestroyed, true)
 
+-- Files ------------------------------------------------------------------------
+
+local assets = require("BDSM.assets")
+same(assets.file("helper", "files/a b.glb"), "M\\helper\\files\\a b.glb")
+for _, name in ipairs({ "", "../x", "a/../../x", "a\\..\\x", "/x", "\\x", "C:x", "a\nb" }) do
+    fails("is not a file in", assets.file, "helper", name)
+end
+fails("knows no mod", assets.file, "gone", "x")
+
 real_print("api: ok")

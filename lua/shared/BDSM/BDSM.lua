@@ -6,6 +6,7 @@
 -- Only what is listed here is for mods. The other files can change in any version. BDSM's
 -- menu and the mods that come with BDSM use the same functions.
 
+local assets = require("BDSM.assets")
 local calls = require("BDSM.calls")
 local channel = require("BDSM.channel")
 local commands = require("BDSM.commands")
@@ -29,7 +30,12 @@ return {
     menu_page = menu_page.menu_page,
     open_menu = menu_page.open_menu,
     -- docs/api/assets.md
-    asset = require("BDSM.assets").asset,
+    asset = assets.asset,
+    file = assets.file,
+    -- docs/api/models.md
+    model = require("BDSM.models").model,
+    -- docs/api/sounds.md
+    sound = require("BDSM.sounds").sound,
     -- docs/api/keys.md
     on_key = require("BDSM.keys").on_key,
     -- docs/api/commands.md
@@ -37,6 +43,8 @@ return {
     reply = commands.reply,
     -- docs/api/messages.md
     message = require("BDSM.messages").message,
+    -- docs/api/notices.md
+    notice = require("BDSM.notices").notice,
     -- docs/api/game.md
     game = game.now,
     on_arrive = game.on_arrive,

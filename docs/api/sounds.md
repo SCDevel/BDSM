@@ -1,0 +1,31 @@
+# Sounds
+
+## `BDSM.sound(path, options?)`
+
+Prepares a sound file for this player. `path` comes from [`BDSM.file`](assets.md) or [`BDSM.asset`](assets.md).
+
+| Option | | |
+|---|---|---|
+| `group` | which volume setting of the game counts: `"effects"`, `"interface"`, `"music"` or `"ambience"` | `"effects"` |
+| `volume` | 0 to 1, on top of the player's settings | `1` |
+| `once` | `true` if you play it only once. Otherwise the next playback is always prepared | `false` |
+
+Returns an object:
+
+| | |
+|---|---|
+| `sound:play()` | plays it from the start |
+| `sound:stop()` | stops it |
+| `sound:set_volume(volume)` | counts from the next `play` |
+| `sound:remove()` | stops it and closes the file |
+
+```lua
+local horn = BDSM.sound(BDSM.file("my-mod", "files/horn.wav"), { group = "interface" })
+BDSM.on_key("my-mod", "horn_key", function() horn:play() end)
+```
+
+Call it early, on the game thread. Opening the file takes a moment, and a sound that isn't ready plays as soon as it is. A sound that was prepared started within a tenth of a second in our test.
+
+Only this player hears it, and it has no direction. After the map changes, sounds prepare themselves again. A file that can't be played is reported in `UE4SS.log`.
+
+Tested with 16-bit WAV files under Proton. Other formats and Windows aren't tested. If the end of a sound is cut off, add silence to the end of the file.
