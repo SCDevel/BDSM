@@ -8,7 +8,8 @@
 
 **Making mods**
 - [Your first mod](modding/first-mod.md)
-- [mod.toml](modding/mod-toml.md): every field, options, presets, needed mods, assets, updates, modpacks
+- [mod.toml](modding/mod-toml.md): every field, options, presets, needed mods, assets, updates
+- [Modpacks](modding/modpacks.md): several mods with one switch and one update address, and how to publish them
 - [Mods in games with others](modding/multiplayer.md): who needs the mod, the host's settings, modes
 
 **API for mods**, `require("BDSM")`

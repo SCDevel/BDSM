@@ -125,14 +125,7 @@ impl Remote {
         if !self.size_fits(file.metadata()?.len()) {
             return Ok(false);
         }
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0; 256 * 1024];
-        loop {
-            match file.read(&mut buffer)? {
-                0 => return Ok(hex(hasher) == self.sha256.0),
-                count => hasher.update(&buffer[..count]),
-            }
-        }
+        Ok(hash_of(&mut file)? == self.sha256.0)
     }
 
     /// Downloads the file to `target`. What was there stays until the new one is complete
@@ -181,6 +174,22 @@ impl Remote {
             self.url.host()
         );
         Ok(())
+    }
+}
+
+/// Returns the SHA-256 hash of a file.
+///
+/// # Errors
+///
+/// Returns an error if the file can't be read.
+pub fn hash_of(file: &mut File) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => return Ok(hex(hasher)),
+            count => hasher.update(&buffer[..count]),
+        }
     }
 }
 

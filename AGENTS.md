@@ -8,7 +8,7 @@
 - no faking EAC, no official matchmaking
 - no game files, assets or keys in the repo or in releases (scripts/check-files.sh)
 - proton first, windows second
-- mods go in mods/, each with a mod.toml; new mods stay off; only online_play and bug_fixes start on
+- mods go in mods/, each with a mod.toml; a modpack is a single file, mods/<id>.toml; new mods stay off; only online_play and bug_fixes start on
 - ship only what scripts/dist.sh builds: BDSM.exe, BDSM_PACKED.exe, their two ZIP files, run-proton.sh
 - core = launcher, network block, menu, settings, downloads, updates; playing with others = mods/online_play; fixes of the game = mods/bug_fixes
 - mods use the same API as BDSM (lua/shared/BDSM); risky functions stay out of BDSM.lua

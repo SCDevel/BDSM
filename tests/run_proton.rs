@@ -84,6 +84,11 @@ fn collecting_logs_creates_a_missing_prefix() {
 }
 
 #[test]
+fn making_a_modpack_does_not_wait_for_the_game() {
+    check(&["--make-modpack", "night"], true, "run", "runinprefix");
+}
+
+#[test]
 fn every_other_start_waits() {
     let wait = "waitforexitandrun";
     for initialized in [false, true] {

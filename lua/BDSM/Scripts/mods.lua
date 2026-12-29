@@ -25,6 +25,19 @@ function mods.replaced(session, id, answer, version, hash)
     name = name or answer
     local needs = {}
     for needed in (list or ""):gmatch("%S+") do needs[#needs + 1] = needed end
+    for _, pack in ipairs(session.packs or {}) do
+        if pack.id == id then
+            pack.installed, pack.needs = { version = version }, needs
+            return name
+        end
+    end
+    -- Only the main file of a modpack has no hash.
+    if hash == "" then
+        session.packs = session.packs or {}
+        session.packs[#session.packs + 1] = { id = id, name = name, version = version, installed = { version = version },
+            needs = needs, status = "new", resume = {}, settings = {}, misfits = {} }
+        return name
+    end
     local mod = mods.find(session, id)
     if mod then
         mod.installed, mod.needs = { version = version, hash = hash }, needs
@@ -51,7 +64,8 @@ local function helpers_of(session, mod, list, seen)
     return list
 end
 
-local function switch(mod, enabled, done)
+-- Turns only this mod on or off.
+function mods.switch(mod, enabled, done)
     local function save()
         launcher.send({ action = "enable-mod", id = mod.id, enabled = enabled }, function(ok, message)
             if ok then
@@ -76,7 +90,7 @@ function mods.enable(session, mod, enabled, done)
     for index, other in ipairs(list) do names[index] = other.name end
     list[#list + 1] = mod
     local function next_one(index)
-        switch(list[index], enabled, function(ok, message)
+        mods.switch(list[index], enabled, function(ok, message)
             if not ok then return done(false, message) end
             if index < #list then return next_one(index + 1) end
             if #names > 0 then message = message .. ". Required mods also turned on: " .. table.concat(names, ", ") end
@@ -129,9 +143,15 @@ function mods.restore_backup(session, index, done)
     end, INSTALL_ATTEMPTS)
 end
 
-local function change(mod, option, value)
+-- Uses a value for now, without saving it as the player's choice.
+function mods.preview(mod, option, value)
     option.value = value
     menu_side.tell_option(mod.id, option.key, value)
+end
+
+local function change(mod, option, value)
+    option.chosen = true
+    mods.preview(mod, option, value)
 end
 
 -- Changes an option. A running mod sees the new value at once.
@@ -144,7 +164,7 @@ end
 function mods.uses(mod, preset)
     for _, option in ipairs(mod.options) do
         local value = preset.values[option.key]
-        if value ~= nil and value ~= option.value then return false end
+        if value ~= nil and option.type ~= "key" and value ~= option.value then return false end
     end
     return next(preset.values) ~= nil
 end

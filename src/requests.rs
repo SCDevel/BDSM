@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::config::HostPort;
-use crate::fetch::{FileHash, WebAddress};
+use crate::fetch::FileHash;
 use crate::keys::KeyName;
 use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
@@ -78,6 +78,16 @@ pub enum Request {
     SetShareMods {
         /// Whether they can.
         enabled: bool,
+    },
+    /// Save that a modpack is on or off. The menu does the same for each of its mods.
+    EnableModpack {
+        /// The modpack.
+        id: ModId,
+        /// Whether it is on.
+        enabled: bool,
+        /// The mods that are turned on together with it.
+        #[serde(default)]
+        resume: Vec<ModId>,
     },
     /// Write a running mod to a package, for a friend who joins.
     PackMod {
@@ -146,10 +156,10 @@ pub enum Request {
     },
     /// Look for newer versions of the installed mods.
     CheckModUpdates,
-    /// Read the listing of a modpack.
-    LookForMods {
-        /// Its address.
-        url: WebAddress,
+    /// Read what the website of a modpack has.
+    LookForModpack {
+        /// The modpack.
+        id: ModId,
     },
     /// Download mods that were found on a website, and install them at the next start.
     InstallMods {

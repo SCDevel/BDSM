@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
+use crate::mods::ModId;
+
 /// Starts Bodycam for modding, without anti-cheat and cut off from official servers.
 #[derive(Debug, Parser)]
 #[command(version)]
@@ -23,6 +25,10 @@ pub struct Cli {
     /// Save the logs as `logs.zip` in the BDSM folder, without starting anything.
     #[arg(long, exclusive = true)]
     pub collect_logs: bool,
+
+    /// Write the files for publishing a modpack to `modpacks`, without starting anything.
+    #[arg(long, value_name = "ID", exclusive = true)]
+    pub make_modpack: Option<ModId>,
 
     /// Extra options passed to the game, after `--`.
     #[arg(last = true)]

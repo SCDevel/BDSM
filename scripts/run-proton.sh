@@ -63,8 +63,8 @@ fi
 runtime_id=$(sed -nE 's/.*"require_tool_appid"[[:space:]]+"([0-9]+)".*/\1/p' "$(dirname "$proton")/toolmanifest.vdf")
 runtime_verb=waitforexitandrun
 proton_verb=waitforexitandrun
-# Collecting logs must not wait for a running game to exit.
-if [[ $# -eq 1 && $1 == --collect-logs ]]; then
+# These start no game, and must not wait for a running one to exit.
+if [[ ${1:-} == --collect-logs || ${1:-} == --make-modpack ]]; then
     runtime_verb=run
     # "runinprefix" returns while the game runs, but only "run" can create the prefix.
     proton_verb=run

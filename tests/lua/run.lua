@@ -444,6 +444,59 @@ do
     session.mods = { hud }
 end
 
+-- Modpacks come first, with their mods below them.
+do
+    local function describe(name, status)
+        return { id = name:lower(), name = name, version = "1", status = status, running = status == "on", options = {} }
+    end
+    local ants, bees, cats = describe("Ants", "on"), describe("Bees", "off"), describe("Cats", "on")
+    local kept = session.broken
+    session.mods, session.broken = { ants, bees, cats }, {}
+    local night = { id = "night", name = "Night", version = "2", needs = { "bees", "cats" }, status = "on", website = "example.com",
+        resume = {}, misfits = {}, settings = {} }
+    session.packs = { night, { id = "day", name = "Day", version = "1", needs = { "cats", "gone" }, status = "off", resume = {} } }
+    local look = {}
+    local function listed()
+        local list = {}
+        for _, item in ipairs(page("MODS", look, "screen")) do
+            if item.title then list[#list + 1] = (item.member and "+" or "") .. item.label:match("%a+") end
+        end
+        return table.concat(list, ",")
+    end
+    -- Cats is in both packs, and listed once.
+    same(listed(), "Night,+Bees,+Cats,Day,Ants")
+    same(box(page("MODS", look), "Night"), "1 OF 2 ON ticked green")
+    same(row(page("MODS", look), "Not installed: gone").button, nil)
+    row(page("MODS", look), "Night").unfold(function() end)
+    same(listed(), "Night,Day,Ants")
+    look.mod_search = "bee" -- also in a folded pack
+    same(listed(), "Night,+Bees")
+    look.mod_search = "night"
+    same(listed(), "Night,+Bees,+Cats")
+    look.mod_search, look.mod_filter = nil, "OFF"
+    same(listed(), "Night,+Bees,Day")
+    look.mod_filter = "NEW"
+    same(listed(), "")
+    look = {}
+    cats.problem = { text = "main.lua:3: oh no", count = 1 }
+    same(row(page("MODS", look), "Night").value, "ERROR   1 OF 2 ON")
+    cats.problem, night.update = nil, { version = "3" }
+    same(row(page("MODS", look), "Night").value, "UPDATE   1 OF 2 ON")
+    same(row(page("MODS", look), "Version 3 is available").button, "UPDATE...")
+    night.installed = { version = "3" }
+    same(row(page("MODS", look), "Night").value, "RESTART   1 OF 2 ON")
+    -- The first pack that is on brings the settings.
+    night.settings = { bees = { loud = true } }
+    bees.options = { { key = "loud", name = "Loud", type = "toggle", value = false } }
+    same(row(page("MODS", look), "Your settings differ").button, "USE PACK SETTINGS")
+    -- Typing an address to add mods is gone.
+    for _, item in ipairs(page("MODS", look, "screen")) do
+        same(item.input == nil or item.input == "mod_search", true)
+        same((item.heading or ""):find("Add mods"), nil)
+    end
+    session.mods, session.broken, session.packs = { hud }, kept, nil
+end
+
 -- Errors of mods in the log.
 do
     local errors = require("errors")

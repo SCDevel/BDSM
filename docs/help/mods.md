@@ -20,7 +20,7 @@ Changed files are found when you tick the mod, not while it is running.
 
 **Updates:** press CHECK on the MODS page to look for newer versions of your mods. If you turned on updates of BDSM under ABOUT, this also happens once per start. UPDATE shows what would be installed and asks you first. Not every mod supports this.
 
-**Modpacks:** to install several mods at once, enter the address of a modpack under "Add mods" on the MODS page. You see the mods, their size and a warning before anything is downloaded. Only use addresses from people you trust.
+**Modpacks:** a modpack is one file, such as `night-pack.toml`, that goes straight into `mods/`, without a folder. On the MODS page, the pack's mods appear below the pack name. The first time you turn the pack on, all its mods are turned on. Turning it off turns them off, and turning it on again brings back those that were on. You can also turn off single mods. If any mods are missing, select DOWNLOAD to review the list of missing mods, the download size and the warning before confirming. Updates come for the whole pack. Only use modpacks from people you trust.
 
 **Finding mods:** search by name, or use Show to list only mods that are on, off, new, have problems or have updates.
 
@@ -51,11 +51,11 @@ Mods are only sent between Steam friends, directly from the host, and only while
 
 ## Mods that come with BDSM
 
-BDSM keeps these up to date unless you change their files, and doesn't bring them back if you delete them.
+They are in the modpack **Built-in Mods**, which is on from the start. Turning off Built-in Mods also disables Online Play, so the PLAY and FRIENDS pages disappear the next time you start Bodycam. BDSM keeps these up to date unless you change their files, and doesn't bring them back if you delete them.
 
 ### Online Play
 
-Adds the PLAY and FRIENDS pages: hosting, joining, parties, invites, passwords and getting a host's mods. It is on until you turn it off. Without it, you can only play alone. Its setting "Show who joins and leaves" is about the messages for that.
+Adds the PLAY and FRIENDS pages: hosting, joining, parties, invites, passwords and getting a host's mods. It is on until you turn it off. Without it, you can only play alone. The "Show who joins and leaves" setting controls whether you see a message when a player joins or leaves.
 
 ### Bug Fixes
 
@@ -65,7 +65,7 @@ Repairs problems of Bodycam itself. It is on until you turn it off, and each fix
 
 This mod is off until you turn it on. To start the copy that was installed when Bodycam launched, tick it on the MODS page in the solo main lobby. Wait for its row to turn green before opening a party or starting a match.
 
-The updated mod requires a BDSM build that supports `live_start`. BDSM 9.4.1-beta.1 and older can't load it, and can't join a Steam game that needs it. When a Steam host uses this mod, joining a zombies match or a lobby party requires the same copy. For a match already running in another mode, the join check skips Zombies. The host's settings count, except for the health indicators.
+The updated mod requires a BDSM build that supports `live_start`. BDSM 9.4.1-beta.1 and older can't load it, and can't join a Steam game that needs it. To join a zombies match or lobby party on Steam, you need the same copy of the mod as the host if the host uses it. For a match already running in another mode, the join check skips Zombies. The host's settings count, except for the health indicators.
 
 - **Difficulty:** Easy, Normal and Hard change ammo, boxes and special ammo together.
 - **Ammo:** guns have a limited number of magazines. Hold R to see all rounds that are left. Walk over dead zombies to find ammo.

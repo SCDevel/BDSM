@@ -16,6 +16,7 @@ pub mod keys;
 pub mod launch;
 pub mod logs;
 pub mod mod_updates;
+pub mod modpacks;
 pub mod mods;
 pub mod options;
 pub mod players;
@@ -48,7 +49,8 @@ use crate::fetch::Progress;
 use crate::game::{APP_ID, Installation, KNOWN_BUILD, KNOWN_VERSION};
 use crate::launch::LaunchPlan;
 use crate::logs::Source;
-use crate::mod_updates::Package;
+use crate::mod_updates::{Package, Updatable};
+use crate::modpacks::{Choice, Modpack};
 use crate::mods::{InstalledMod, Manifest, ModId, ModVersion, Mods, Status};
 use crate::options::OptionKind;
 use crate::players::PlayerId;
@@ -57,7 +59,7 @@ use crate::presets::Preset;
 use crate::profile::Prepared;
 use crate::requests::{Answer, Folder, Request, Requests, SteamId};
 use crate::session::Extras;
-use crate::share::{Backup, Contents, Folders, Offer, OldCopy};
+use crate::share::{Backup, Contents, Folders, Offer, OldCopy, Replacement};
 use crate::update::Channel;
 
 /// Leaves out the game's two anti-cheat plugins. The game closes itself if they
@@ -173,6 +175,11 @@ impl Layout {
         self.root.join("mods-backup")
     }
 
+    /// What the player chose for modpacks.
+    fn modpack_choices(&self) -> PathBuf {
+        self.data().join("modpacks.toml")
+    }
+
     /// Packages for friends, by the ID of the mod.
     fn shared(&self) -> PathBuf {
         self.run().join("share")
@@ -267,6 +274,30 @@ pub fn save_logs() -> Result<String> {
     Ok(message)
 }
 
+/// Writes the files for publishing the modpack `mods/<id>.toml`, and returns what to tell
+/// its author.
+///
+/// # Errors
+///
+/// Returns an error if the location of `BDSM.exe` is unknown, if the modpack or one of
+/// its mods can't be used, or if a file can't be written.
+pub fn make_modpack(id: &ModId) -> Result<String> {
+    let layout = Layout::of_this_program()?;
+    let own: Vec<_> = original_mods(&layout)
+        .into_iter()
+        .map(|item| item.manifest.id)
+        .collect();
+    let target = layout.root.join("modpacks").join(id.as_str());
+    modpacks::make(&layout.mods(), id, &own, &target)
+}
+
+/// The mods that come with BDSM, as they were made.
+fn original_mods(layout: &Layout) -> Vec<InstalledMod> {
+    mods::load_all(&layout.original_mods(), &BTreeMap::new())
+        .map(|mods| mods.installed)
+        .unwrap_or_default()
+}
+
 /// Runs BDSM: checks everything, starts the game and waits until it closes. Does
 /// it all again if the player chose to restart the game.
 ///
@@ -345,11 +376,15 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
         config = Config::load(&layout.config())?;
     }
     let mut built_in = Vec::new();
+    let mut built_in_pack = None;
     if let Some(bundle) = &bundle {
         for (id, result) in bundle.ship_mods(&layout.data(), &layout.mods())? {
             tracing::info!(id, ?result, "mod that comes with BDSM");
             if result != bundle::Shipped::Deleted && mods::BUILT_IN.contains(&id.as_str()) {
                 built_in.push((id.parse::<ModId>()?, result));
+            }
+            if id.strip_suffix(".toml") == Some(modpacks::BUILT_IN) {
+                built_in_pack = Some(result);
             }
         }
     }
@@ -367,6 +402,12 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
         item.built_in = built_in
             .iter()
             .any(|(id, result)| *id == item.manifest.id && *result != bundle::Shipped::Edited);
+    }
+    let choices = modpacks::load_choices(&layout.modpack_choices());
+    modpacks::load_all(&layout.mods(), &choices, &mut mods)
+        .context("could not read the modpacks")?;
+    if let Some(result) = built_in_pack {
+        mark_built_in(&mut mods.packs, result);
     }
     mods::check_assets(&mut mods, &layout.assets());
     log_mods(&mods);
@@ -417,9 +458,7 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
         safe,
         join,
         presets: presets::load_all(&layout.presets()),
-        originals: mods::load_all(&layout.original_mods(), &BTreeMap::new())
-            .map(|mods| mods.installed)
-            .unwrap_or_default(),
+        originals: original_mods(&layout),
         backups: share::list_backups(&layout.mods_backup())
             .into_iter()
             .filter_map(|backup| {
@@ -474,6 +513,22 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     } else {
         Outcome::Done(ExitCode::FAILURE)
     })
+}
+
+/// The pack that comes with BDSM is on until the player decides otherwise.
+fn mark_built_in(packs: &mut [Modpack], shipped: bundle::Shipped) {
+    for pack in packs {
+        if pack.manifest.id.as_str() == modpacks::BUILT_IN {
+            pack.edited = shipped == bundle::Shipped::Edited;
+            pack.built_in = !pack.edited;
+            if pack.built_in {
+                pack.choice.get_or_insert(Choice {
+                    enabled: true,
+                    resume: Vec::new(),
+                });
+            }
+        }
+    }
 }
 
 /// After a crash, asks once whether to start without mods.
@@ -606,6 +661,18 @@ fn log_mods(mods: &Mods) {
             tracing::warn!(id = %manifest.id, missing = missing.join(", "), "not started, because it needs other mods");
         }
     }
+    for pack in &mods.packs {
+        tracing::info!(
+            id = %pack.manifest.id,
+            version = pack.manifest.version.as_str(),
+            on = pack.is_on(),
+            mods = pack.manifest.needs.len(),
+            "found modpack"
+        );
+    }
+    for (file, problem) in &mods.broken_packs {
+        tracing::warn!(file, problem, "this modpack can't be used");
+    }
     for item in &mods.broken {
         let problem: &dyn std::error::Error = &item.problem;
         tracing::warn!(folder = item.folder, problem, "this mod can't be used");
@@ -663,6 +730,10 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             .get(id)
             .with_context(|| format!("there is no mod `{id}`"))
     };
+    let find_pack = |id| {
+        let pack = running.mods.pack(id);
+        pack.with_context(|| format!("there is no modpack `{id}`"))
+    };
     let (change, message) = match request {
         Request::EnableMod { id, enabled } => {
             // Mods that wait for the next start count too.
@@ -677,6 +748,27 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             let state = if enabled { "on" } else { "off" };
             let message = format!("{name} is {state} from the next start");
             (Change::Enabled(id, enabled), message)
+        }
+        Request::EnableModpack {
+            id,
+            enabled,
+            resume,
+        } => {
+            // One that was just brought back waits for the next start.
+            let name = match find_pack(&id) {
+                Ok(pack) => pack.manifest.name.clone(),
+                Err(error) => {
+                    share::pending_pack(&id, &running.layout.share_folders())
+                        .ok_or(error)?
+                        .name
+                }
+            };
+            let state = if enabled { "on" } else { "off" };
+            tracing::info!(%id, state, "changed a modpack");
+            let message = format!("{name} is {state} from the next start");
+            let choice = Choice { enabled, resume };
+            modpacks::save_choice(&running.layout.modpack_choices(), id, choice)?;
+            return Ok(Answer::Now(message));
         }
         Request::CheckLiveStart { id } => {
             let hash = find(&id)?.hash.clone();
@@ -757,16 +849,17 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 if let Err(error) = empty_folder(&download) {
                     tracing::warn!("could not delete the download: {error:#}");
                 }
-                changed(&offer.id, "downloaded from a friend", result)
+                changed(
+                    &offer.id,
+                    "downloaded from a friend",
+                    result.map(Replacement::from),
+                )
             })));
         }
         Request::RestoreOriginal { id } => {
             let layout = running.layout;
-            let result = share::restore_original(
-                &layout.original_mods().join(id.as_str()),
-                &id,
-                &layout.share_folders(),
-            );
+            let result =
+                share::restore_original(&layout.original_mods(), &id, &layout.share_folders());
             return changed(&id, "restoring the original", result).map(Answer::Now);
         }
         Request::RestoreBackup { id, number } => {
@@ -781,7 +874,7 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 "{} doesn't support presets",
                 item.manifest.name
             );
-            let preset = current_settings(item, &Config::load(config)?, name);
+            let preset = current_settings(item, &running.mods.packs, &Config::load(config)?, name);
             // The menu needs the name of the file to delete it again.
             return presets::save(&running.layout.presets(), &preset).map(Answer::Now);
         }
@@ -812,29 +905,27 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
         }
         Request::CheckModUpdates => {
             // A mod that was never turned on doesn't get to contact its website.
-            let manifests: Vec<_> = running
-                .mods
-                .installed
-                .iter()
-                .filter(|item| item.status != Status::New)
-                .filter_map(|item| newest_manifest(&item.manifest.id, running).ok())
-                .filter(|manifest| manifest.update.is_some())
-                .collect();
+            let items = updatable(running);
             let known = Arc::clone(&running.downloads.packages);
             return Ok(Answer::Later(Box::new(move || {
-                Ok(find_mod_updates(&web::get, &manifests, &known))
+                Ok(find_mod_updates(&web::get, &items, &known))
             })));
         }
-        Request::LookForMods { url } => {
+        Request::LookForModpack { id } => {
+            let address = find_pack(&id)?.manifest.update.clone();
+            let address = address.context("the modpack has no address for downloads")?;
             let known = Arc::clone(&running.downloads.packages);
-            let installed: BTreeMap<_, _> = running
+            let mut installed: BTreeMap<_, _> = running
                 .mods
                 .installed
                 .iter()
                 .map(|item| (item.manifest.id.clone(), item.manifest.version.clone()))
                 .collect();
+            for pack in &running.mods.packs {
+                installed.insert(pack.manifest.id.clone(), pack.manifest.version.clone());
+            }
             return Ok(Answer::Later(Box::new(move || {
-                let package = mod_updates::look(&web::get, &url, None)?;
+                let package = mod_updates::look(&web::get, &address, &id)?;
                 let text = describe_package(&package, &installed);
                 remember(&known, package);
                 Ok(text)
@@ -862,8 +953,8 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                     tracing::warn!("could not delete the download: {error}");
                 }
                 let lines = result?.into_iter().map(|item| {
-                    let (id, hash) = (item.manifest.id.clone(), item.hash.clone());
-                    let version = item.manifest.version.as_str().to_owned();
+                    let (id, hash) = (item.id.clone(), item.hash.clone());
+                    let version = item.version.as_str().to_owned();
                     changed(&id, "downloaded from a website", Ok(item))
                         .map(|name| format!("{id}\t{version}\t{hash}\t{name}"))
                 });
@@ -953,7 +1044,7 @@ fn describe_assets(folder: &Path, manifest: &Manifest) -> String {
 /// run because of that old choice.
 fn stay_off_if_new(id: &ModId, running: &Running, config: &Path) -> Result<()> {
     let waits = share::load_pending(id, &running.layout.share_folders()).is_ok();
-    if running.mods.get(id).is_none() && !waits {
+    if running.mods.get(id).is_none() && running.mods.pack(id).is_none() && !waits {
         config::save(config, &Change::Enabled(id.clone(), false))?;
     }
     Ok(())
@@ -988,17 +1079,49 @@ fn describe_package(package: &Package, installed: &BTreeMap<ModId, ModVersion>) 
     lines.join("\n")
 }
 
+/// Lists what has a web address for updates. A pack also looks for its mods.
+fn updatable(running: &Running) -> Vec<Updatable> {
+    let choices = modpacks::load_choices(&running.layout.modpack_choices());
+    let packs = running.mods.packs.iter();
+    let packs = packs
+        // One that was never turned on doesn't get to contact its website.
+        .filter(|pack| choices.contains_key(&pack.manifest.id))
+        .filter_map(|pack| {
+            // The version that waits for the next start counts, as for mods.
+            let waiting = share::pending_pack(&pack.manifest.id, &running.layout.share_folders());
+            let manifest = waiting.unwrap_or_else(|| pack.manifest.clone());
+            Some(Updatable {
+                id: manifest.id,
+                version: manifest.version,
+                address: manifest.update?,
+            })
+        });
+    let mods = running.mods.installed.iter();
+    let mods = mods
+        .filter(|item| item.status != Status::New)
+        .filter(|item| !modpacks::updates(&running.mods.packs, &item.manifest.id))
+        .filter_map(|item| {
+            let manifest = newest_manifest(&item.manifest.id, running).ok()?;
+            Some(Updatable {
+                id: manifest.id,
+                version: manifest.version,
+                address: manifest.update?,
+            })
+        });
+    packs.chain(mods).collect()
+}
+
 /// Looks for newer versions and remembers them. Lists for each: ID, version and package,
 /// separated by tabs. For a mod whose website can't be used: `!`, ID and problem.
 fn find_mod_updates(
     fetch: update::Fetch,
-    manifests: &[Manifest],
+    items: &[Updatable],
     known: &Mutex<Vec<Package>>,
 ) -> String {
     let mut lines = Vec::new();
-    for manifest in manifests {
-        let id = &manifest.id;
-        match mod_updates::find(fetch, manifest) {
+    for item in items {
+        let id = &item.id;
+        match mod_updates::find(fetch, item) {
             Ok(None) => {}
             Ok(Some(package)) => {
                 let version = package.mods[id].as_str();
@@ -1026,15 +1149,25 @@ fn check_option(item: &InstalledMod, key: &str, value: &options::OptionValue) ->
 }
 
 /// All settings of a mod as a preset, except keys.
-fn current_settings(item: &InstalledMod, config: &Config, name: String) -> Preset {
+fn current_settings(
+    item: &InstalledMod,
+    packs: &[Modpack],
+    config: &Config,
+    name: String,
+) -> Preset {
     let manifest = &item.manifest;
+    let from_packs = modpacks::settings_for(packs, item);
     let saved = config.mods.get(&manifest.id);
     let options = manifest
         .options
         .iter()
         .filter(|(_, option)| option.kind != OptionKind::Key)
         .map(|(key, option)| {
-            let value = option.value(saved.and_then(|mods| mods.options.get(key)));
+            let value = option.value(
+                saved
+                    .and_then(|mods| mods.options.get(key))
+                    .or_else(|| from_packs.get(key)),
+            );
             (key.clone(), value.clone())
         })
         .collect();
@@ -1078,11 +1211,11 @@ fn empty_folder(path: &Path) -> Result<()> {
 
 /// Logs that a mod's files are replaced at the next start. Returns the mod's name and,
 /// after a tab, the mods that the new copy needs.
-fn changed(id: &ModId, what: &str, result: Result<InstalledMod>) -> Result<String> {
+fn changed(id: &ModId, what: &str, result: Result<Replacement>) -> Result<String> {
     let item = result.with_context(|| format!("could not change the mod `{id}`"))?;
-    tracing::info!(%id, version = item.manifest.version.as_str(), hash = item.hash, "{what}");
-    let needs: Vec<_> = item.manifest.needs.iter().map(ModId::as_str).collect();
-    Ok(format!("{}\t{}", item.manifest.name, needs.join(" ")))
+    tracing::info!(%id, version = item.version.as_str(), hash = item.hash, "{what}");
+    let needs: Vec<_> = item.needs.iter().map(ModId::as_str).collect();
+    Ok(format!("{}\t{}", item.name, needs.join(" ")))
 }
 
 /// Returns the number of a newer version, or nothing. The menu asks every minute,
@@ -1265,6 +1398,7 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::ModSettings;
 
     #[test]
     fn logs_of_the_last_start_are_kept() {
@@ -1542,13 +1676,12 @@ mod tests {
 
     #[test]
     fn updates_of_mods_are_listed_and_remembered() {
-        let manifests: Vec<Manifest> = ["a", "b", "c"]
+        let items: Vec<_> = ["a", "b", "c"]
             .iter()
-            .map(|id| {
-                toml::from_str(&format!(
-                    "id = \"{id}\"\nname = \"X\"\nversion = \"1.0.0\"\nupdate = \"https://example.com/{id}\""
-                ))
-                .unwrap()
+            .map(|id| Updatable {
+                id: id.parse().unwrap(),
+                version: "1.0.0".to_owned().try_into().unwrap(),
+                address: format!("https://example.com/{id}").try_into().unwrap(),
             })
             .collect();
         let fetch = |url: &str, _: usize| {
@@ -1563,7 +1696,7 @@ mod tests {
         }
         };
         let known = Mutex::default();
-        let text = find_mod_updates(&fetch, &manifests, &known);
+        let text = find_mod_updates(&fetch, &items, &known);
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(
             lines[0],
@@ -1573,6 +1706,109 @@ mod tests {
         assert!(lines[2].starts_with("!\tc\tcould not reach example.com"));
         assert_eq!(lines.len(), 3);
         assert_eq!(known.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn modpacks_are_turned_on_and_look_for_updates_for_their_mods() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = Layout {
+            root: root.path().to_owned(),
+        };
+        let update = "update = \"https://example.com/x.toml\"";
+        for id in ["hud", "horn"] {
+            let folder = layout.mods().join(id);
+            write_file(&folder.join("Scripts/main.lua"), "").unwrap();
+            let manifest = format!("id = \"{id}\"\nname = \"X\"\nversion = \"1\"\n{update}");
+            write_file(&folder.join("mod.toml"), &manifest).unwrap();
+        }
+        let add_pack = |id: &str, address: &str| {
+            let text = format!(
+                "modpack = true\nid = \"{id}\"\nname = \"Pack\"\nversion = \"1\"\nneeds = [\"hud\"]\n{address}"
+            );
+            write_file(&layout.mods().join(format!("{id}.toml")), &text).unwrap();
+        };
+        add_pack("night", update);
+        add_pack(modpacks::BUILT_IN, "");
+        std::fs::create_dir_all(layout.data()).unwrap();
+        let on = ModSettings {
+            enabled: Some(true),
+            options: BTreeMap::new(),
+        };
+        let settings = ["hud", "horn"].map(|id| (id.parse().unwrap(), on.clone()));
+        let load = || {
+            let mut mods =
+                mods::load_all(&layout.mods(), &BTreeMap::from(settings.clone())).unwrap();
+            let choices = modpacks::load_choices(&layout.modpack_choices());
+            modpacks::load_all(&layout.mods(), &choices, &mut mods).unwrap();
+            mark_built_in(&mut mods.packs, bundle::Shipped::Current);
+            mods
+        };
+        let ask = |mods: &Mods, text: &str| {
+            let running = Running {
+                layout: &layout,
+                game: Path::new("game"),
+                mods,
+                port: HostPort::default(),
+                restart: RefCell::new(None),
+                downloads: Downloads::default(),
+            };
+            let ids: Vec<_> = updatable(&running)
+                .iter()
+                .map(|item| item.id.to_string())
+                .collect();
+            (
+                carry_out(toml::from_str(text).unwrap(), &running).map(|_| ()),
+                ids.join(" "),
+            )
+        };
+
+        let mods = load();
+        let is_on = |mods: &Mods, id: &str| mods.pack(&id.parse().unwrap()).unwrap().is_on();
+        assert!(is_on(&mods, modpacks::BUILT_IN) && !is_on(&mods, "night"));
+        // Never turned on, so its website isn't asked. Nor is that of its mod.
+        let text = "action = \"enable-modpack\"\nid = \"night\"\nenabled = true";
+        let (result, ids) = ask(&mods, text);
+        result.unwrap();
+        assert_eq!(ids, "horn");
+        // From now on, also without a restart.
+        assert_eq!(ask(&mods, text).1, "night horn");
+        ask(&mods, "action = \"enable-modpack\"\nid = \"built_in_mods\"\nenabled = false\nresume = [\"hud\"]").0.unwrap();
+        let mods = load();
+        assert!(!is_on(&mods, modpacks::BUILT_IN) && is_on(&mods, "night"));
+        let (result, ids) = ask(&mods, &text.replace("night", "nope"));
+        assert!(result.is_err());
+        assert_eq!(ids, "night horn");
+        // An update that waits for the next start isn't offered again.
+        let waiting = layout.share_folders().pending.join("night.keep/night.toml");
+        let text = std::fs::read_to_string(layout.mods().join("night.toml")).unwrap();
+        write_file(
+            &waiting,
+            &text.replace("version = \"1\"", "version = \"2\""),
+        )
+        .unwrap();
+        let running = Running {
+            layout: &layout,
+            game: Path::new("game"),
+            mods: &mods,
+            port: HostPort::default(),
+            restart: RefCell::new(None),
+            downloads: Downloads::default(),
+        };
+        assert_eq!(updatable(&running)[0].version.as_str(), "2");
+        assert!(
+            ask(
+                &mods,
+                "action = \"look-for-modpack\"\nid = \"built_in_mods\""
+            )
+            .0
+            .is_err()
+        );
+        // One that the player changed is like any other.
+        std::fs::remove_file(layout.modpack_choices()).unwrap();
+        let mut mods = load();
+        mods.packs.iter_mut().for_each(|pack| pack.choice = None);
+        mark_built_in(&mut mods.packs, bundle::Shipped::Edited);
+        assert!(!is_on(&mods, modpacks::BUILT_IN));
     }
 
     #[test]

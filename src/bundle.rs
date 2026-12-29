@@ -144,22 +144,33 @@ fn ship_mod(new: &ModFiles, last: &Path, target: &Path) -> Result<Shipped, Bundl
     }
     let (last, current) = (read_folder(last)?, read_folder(target)?);
     // Files of either version are fine, in case an update was interrupted.
-    let is_ours = |(path, data)| new.get(path) == Some(data) || last.get(path) == Some(data);
+    let is_ours = |(path, data): (&PathBuf, &Vec<u8>)| {
+        new.get(path) == Some(data) || last.get(path) == Some(data)
+    };
     if !current.iter().all(is_ours) {
         return Ok(Shipped::Edited);
     }
     let mut result = Shipped::Current;
     for (path, data) in new {
-        if write_if_changed(&target.join(path), data)? {
+        if write_if_changed(&inside(target, path), data)? {
             result = Shipped::Written;
         }
     }
     for path in current.keys().filter(|path| !new.contains_key(*path)) {
-        let path = target.join(path);
+        let path = inside(target, path);
         std::fs::remove_file(&path).map_err(|source| BundleError::Write { path, source })?;
         result = Shipped::Written;
     }
     Ok(result)
+}
+
+/// The main file of a modpack is no folder, so the path inside of it is empty.
+fn inside(target: &Path, path: &Path) -> PathBuf {
+    if path.as_os_str().is_empty() {
+        target.to_owned()
+    } else {
+        target.join(path)
+    }
 }
 
 /// Returns whether two folders have the same files.
@@ -171,7 +182,7 @@ pub fn same_files(one: &Path, other: &Path) -> Result<bool, BundleError> {
     Ok(read_folder(one)? == read_folder(other)?)
 }
 
-/// Reads all files in a folder. A missing folder has none.
+/// Reads all files in a folder, or a single file. A missing folder has none.
 fn read_folder(folder: &Path) -> Result<ModFiles, BundleError> {
     fn add(folder: &Path, inside: &Path, files: &mut ModFiles) -> std::io::Result<()> {
         for entry in std::fs::read_dir(folder)? {
@@ -186,7 +197,13 @@ fn read_folder(folder: &Path) -> Result<ModFiles, BundleError> {
         Ok(())
     }
     let mut files = ModFiles::new();
-    if folder.exists() {
+    if folder.is_file() {
+        let data = std::fs::read(folder).map_err(|source| BundleError::Read {
+            path: folder.to_owned(),
+            source,
+        })?;
+        files.insert(PathBuf::new(), data);
+    } else if folder.exists() {
         add(folder, Path::new(""), &mut files).map_err(|source| BundleError::Read {
             path: folder.to_owned(),
             source,
@@ -339,6 +356,29 @@ mod tests {
         std::fs::remove_dir_all(mods.join("hud")).unwrap();
         assert_eq!(start(&first), Shipped::Deleted);
         assert!(!mods.join("hud").exists());
+    }
+
+    #[test]
+    fn modpacks_are_shipped_as_single_files() {
+        let root = tempfile::tempdir().unwrap();
+        let (last, mods) = (root.path().join("last"), root.path().join("mods"));
+        let start = |text: &str| {
+            let archive = pack(&[("own.toml", text)]);
+            let result = ship_mods_from(&archive, &last, &mods).unwrap();
+            unpack_archive(&archive, &last, "").unwrap();
+            assert_eq!(result[0].0, "own.toml");
+            result[0].1
+        };
+        let file = mods.join("own.toml");
+        assert_eq!(start("1"), Shipped::Written);
+        assert_eq!(start("1"), Shipped::Current);
+        assert_eq!(start("2"), Shipped::Written);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "2");
+        std::fs::write(&file, "mine").unwrap();
+        assert_eq!(start("3"), Shipped::Edited);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(start("3"), Shipped::Deleted);
+        assert!(!file.exists());
     }
 
     #[test]

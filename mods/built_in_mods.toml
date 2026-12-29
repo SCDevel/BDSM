@@ -1,0 +1,7 @@
+# The mods that come with BDSM. They are updated together with it, so there is no address
+# for updates.
+modpack = true
+id = "built_in_mods"
+name = "Built-in Mods"
+version = "1.0.0"
+needs = ["online_play", "bug_fixes", "zombies_extended"]

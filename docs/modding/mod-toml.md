@@ -118,34 +118,7 @@ The package is a ZIP file with `mod.toml` at the top, or in one folder named lik
 
 BDSM asks the website when the player presses CHECK on the MODS page. If updates of BDSM are turned on, it also asks once per start, in the lobby. Nothing is installed without the player's agreement. The old version goes to `mods-backup/`.
 
-## Modpacks
-
-A modpack is one ZIP file with several mods. Its update file lists them under `[mods]`, instead of having a `version`:
-
-```toml
-url = "https://example.com/pack/pack-3.zip"
-size = 900000
-sha256 = "..."
-changes = "Two new mods."
-
-[mods]
-my-mod = "1.1.0"
-other-mod = "2.0"
-```
-
-In the ZIP, each mod is in a folder named like its `id`:
-
-```
-my-mod/mod.toml
-my-mod/Scripts/main.lua
-other-mod/mod.toml
-other-mod/Scripts/main.lua
-```
-
-- Players enter the address of this file under "Add mods" on the MODS page. They see all mods and a warning first. New mods stay off until they are turned on.
-- The ZIP must have exactly the listed mods, in the listed versions. BDSM refuses anything else.
-- To have the mods updated, give each one `update` with the same address. Updating one of them updates all installed mods of the pack that have a newer version.
-- A pack can have up to 100 mods.
+If the mod belongs to a [modpack](modpacks.md) that has an address of its own, only the modpack looks for updates.
 
 ## Mods that need other mods
 

@@ -15,11 +15,12 @@ use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use crate::mod_updates::Package;
+use crate::modpacks::{self, PackManifest};
 use crate::mods::{self, InstalledMod, MANIFEST, ModId, ModVersion};
 
 /// Size of each part but the last. Steam takes up to 1 MB in one message. The
@@ -156,6 +157,64 @@ pub struct Offer {
     pub contents: Contents,
 }
 
+/// A mod, or the main file of a modpack, that takes the place of another copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replacement {
+    /// Its ID.
+    pub id: ModId,
+    /// Name shown to players.
+    pub name: String,
+    /// Its version.
+    pub version: ModVersion,
+    /// The hash of a mod. Empty for a modpack, which isn't compared.
+    pub hash: String,
+    /// The mods that it needs.
+    pub needs: Vec<ModId>,
+}
+
+impl From<InstalledMod> for Replacement {
+    fn from(item: InstalledMod) -> Self {
+        Self {
+            id: item.manifest.id,
+            name: item.manifest.name,
+            version: item.manifest.version,
+            hash: item.hash,
+            needs: item.manifest.needs,
+        }
+    }
+}
+
+impl From<PackManifest> for Replacement {
+    fn from(pack: PackManifest) -> Self {
+        Self {
+            id: pack.id,
+            name: pack.name,
+            version: pack.version,
+            hash: String::new(),
+            needs: pack.needs,
+        }
+    }
+}
+
+/// Reads the mod or modpack at a path.
+fn read_copy(path: &Path) -> Result<Replacement> {
+    if path.is_file() {
+        Ok(modpacks::load_one(path)?.into())
+    } else {
+        Ok(mods::load_one(path)?.into())
+    }
+}
+
+/// Finds the folder of a mod, or the file of a modpack, with this ID.
+fn find_copy(folder: &Path, id: &ModId) -> Option<PathBuf> {
+    [
+        folder.join(id.as_str()),
+        folder.join(modpacks::file_name(id)),
+    ]
+    .into_iter()
+    .find(|path| path.exists())
+}
+
 /// Where mods live, and where they are kept aside. All on the same drive.
 #[derive(Debug, Clone)]
 pub struct Folders {
@@ -231,7 +290,8 @@ pub fn install(
 
 /// Unpacks mods from a website, for the next start. The player's copies are kept as
 /// backups. `chosen` are those to install, of all in the package. In the ZIP, each mod is a
-/// folder named like its ID; a single one can also be the whole ZIP.
+/// folder named like its ID; a single one can also be the whole ZIP. The main file of a
+/// modpack is next to the folders.
 ///
 /// # Errors
 ///
@@ -242,7 +302,7 @@ pub fn install_package(
     package: &Package,
     chosen: &[ModId],
     folders: &Folders,
-) -> Result<Vec<InstalledMod>> {
+) -> Result<Vec<Replacement>> {
     let _work = work();
     for id in chosen {
         ensure!(
@@ -263,7 +323,7 @@ fn unpack_mods(
     package: &Package,
     chosen: &[ModId],
     folders: &Folders,
-) -> Result<Vec<InstalledMod>> {
+) -> Result<Vec<Replacement>> {
     let size = std::fs::metadata(zip)?.len();
     let mut archive = open_package(File::open(zip).context("could not read the download")?)?;
     let mut names = names_in(&mut archive, true)?;
@@ -279,7 +339,11 @@ fn unpack_mods(
     for (_, name) in &names {
         let (folder, inside) = name.split_once('/').unwrap_or((name, ""));
         ensure!(
-            package.mods.keys().any(|id| id.as_str() == folder),
+            package.mods.keys().any(|id| if inside.is_empty() {
+                modpacks::file_name(id) == folder
+            } else {
+                id.as_str() == folder
+            }),
             "{name:?} is not in the folder of a mod that was announced"
         );
         programs |= is_program(inside);
@@ -291,24 +355,28 @@ fn unpack_mods(
 
     let mut items = Vec::new();
     for (id, version) in &package.mods {
-        let item = mods::load_one(&folders.incoming.join(id.as_str()))
+        let item = find_copy(&folders.incoming, id)
+            .context("it is missing")
+            .and_then(|path| read_copy(&path))
             .with_context(|| format!("the mod `{id}` in the package can't be used"))?;
         ensure!(
-            item.manifest.version == *version,
+            item.version == *version,
             "the package has version {} of `{id}`, not {}",
-            item.manifest.version.as_str(),
+            item.version.as_str(),
             version.as_str()
         );
         items.push(item);
     }
-    items.retain(|item| chosen.contains(&item.manifest.id));
+    items.retain(|item| chosen.contains(&item.id));
     ensure!(
         items.len() == chosen.len(),
         "the package doesn't have all of these mods"
     );
     for (index, id) in chosen.iter().enumerate() {
-        let new = folders.incoming.join(id.as_str());
-        if let Err(error) = wait_for_start(&new, id, OldCopy::Keep, folders) {
+        let result = find_copy(&folders.incoming, id)
+            .context("it is there twice")
+            .and_then(|new| wait_for_start(&new, id, OldCopy::Keep, folders));
+        if let Err(error) = result {
             // All of them or none.
             for id in &chosen[..=index] {
                 if let Err(error) = remove(&pending_path(folders, id, OldCopy::Keep)) {
@@ -436,13 +504,22 @@ fn count_files(folder: &Path) -> Result<usize> {
 /// # Errors
 ///
 /// Returns an error if BDSM has no such mod or a file can't be written.
-pub fn restore_original(original: &Path, id: &ModId, folders: &Folders) -> Result<InstalledMod> {
+pub fn restore_original(originals: &Path, id: &ModId, folders: &Folders) -> Result<Replacement> {
     let _work = work();
-    ensure!(original.is_dir(), "`{id}` does not come with BDSM");
-    let item = mods::load_one(original)?;
+    let original =
+        find_copy(originals, id).with_context(|| format!("`{id}` does not come with BDSM"))?;
     remove(&folders.incoming)?;
+    if original.is_file() {
+        let pack = modpacks::load_one(&original)?;
+        let new = folders.incoming.join(modpacks::file_name(id));
+        std::fs::create_dir_all(&folders.incoming)?;
+        std::fs::copy(&original, &new).context("could not copy the file")?;
+        wait_for_start(&new, id, OldCopy::Keep, folders)?;
+        return Ok(pack.into());
+    }
+    let item = mods::load_one(&original)?;
     let new = folders.incoming.join(id.as_str());
-    for (name, path) in mods::files_of(original, &item.manifest)? {
+    for (name, path) in mods::files_of(&original, &item.manifest)? {
         let target = new.join(&name);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
@@ -450,7 +527,7 @@ pub fn restore_original(original: &Path, id: &ModId, folders: &Folders) -> Resul
         std::fs::copy(path, target).with_context(|| format!("could not write {name}"))?;
     }
     wait_for_start(&new, id, OldCopy::Keep, folders)?;
-    Ok(item)
+    Ok(item.into())
 }
 
 /// Brings back a copy that was kept aside, at the next start.
@@ -458,10 +535,10 @@ pub fn restore_original(original: &Path, id: &ModId, folders: &Folders) -> Resul
 /// # Errors
 ///
 /// Returns an error if there is no such copy or a folder can't be moved.
-pub fn restore(backup: &Backup, folders: &Folders) -> Result<InstalledMod> {
+pub fn restore(backup: &Backup, folders: &Folders) -> Result<Replacement> {
     let _work = work();
-    let item = load_backup(&folders.backups, backup)?;
-    let from = backup_path(&folders.backups, &backup.id, backup.number);
+    let from = backup_path(&folders.backups, backup)?;
+    let item = read_copy(&from)?;
     wait_for_start(&from, &backup.id, OldCopy::Swap, folders)?;
     if let Some(empty) = from.parent() {
         remove(empty)?;
@@ -472,6 +549,15 @@ pub fn restore(backup: &Backup, folders: &Folders) -> Result<InstalledMod> {
 fn pending_path(folders: &Folders, id: &ModId, old: OldCopy) -> PathBuf {
     // An ID has no dots, so the two parts stay apart.
     folders.pending.join(format!("{id}.{}", old.as_str()))
+}
+
+/// Returns the main file of a modpack that waits for the next start.
+#[must_use]
+pub fn pending_pack(id: &ModId, folders: &Folders) -> Option<PackManifest> {
+    OldCopy::ALL
+        .into_iter()
+        .map(|old| pending_path(folders, id, old).join(modpacks::file_name(id)))
+        .find_map(|path| modpacks::load_one(&path).ok())
 }
 
 /// Returns the mod's copy that waits for the next start.
@@ -492,15 +578,17 @@ pub fn load_pending(id: &ModId, folders: &Folders) -> Result<InstalledMod> {
 fn wait_for_start(new: &Path, id: &ModId, old: OldCopy, folders: &Folders) -> Result<()> {
     for earlier in OldCopy::ALL {
         let wrapper = pending_path(folders, id, earlier);
-        let copy = wrapper.join(id.as_str());
-        if earlier == OldCopy::Swap && copy.exists() {
+        if earlier == OldCopy::Swap
+            && let Some(copy) = find_copy(&wrapper, id)
+        {
             set_aside(&copy, id, folders)?;
         }
         remove(&wrapper)?;
     }
     let wrapper = pending_path(folders, id, old);
     std::fs::create_dir_all(&wrapper).context("could not create the folder for new mods")?;
-    std::fs::rename(new, wrapper.join(id.as_str())).context("could not move the new files")
+    let name = new.file_name().context("there is nothing to move")?;
+    std::fs::rename(new, wrapper.join(name)).context("could not move the new files")
 }
 
 /// Puts everything in place that was chosen while the game was running. Call
@@ -525,12 +613,10 @@ pub fn put_in_place(folders: &Folders) -> Result<Vec<(ModId, Result<()>)>> {
         let (Ok(id), Some(old)) = (id.parse::<ModId>(), old) else {
             continue;
         };
-        let (new, target) = (wrapper.join(id.as_str()), folders.mods.join(id.as_str()));
         // Without it, the last start was interrupted after the replacement.
-        let result = if new.exists() {
-            swap(&new, &target, &id, old, folders)
-        } else {
-            Ok(())
+        let result = match find_copy(&wrapper, &id) {
+            Some(new) => swap(&new, &id, old, folders),
+            None => Ok(()),
         }
         .and_then(|()| remove(&wrapper));
         results.push((id, result));
@@ -538,20 +624,19 @@ pub fn put_in_place(folders: &Folders) -> Result<Vec<(ModId, Result<()>)>> {
     Ok(results)
 }
 
-/// Puts `new` at `target`. If that fails, the old copy is back where it was.
-fn swap(new: &Path, target: &Path, id: &ModId, old: OldCopy, folders: &Folders) -> Result<()> {
-    let Some(parent) = target.parent() else {
-        bail!("there is no mods folder");
+/// Puts `new` into the mods folder. If that fails, the old copy is back where it was.
+fn swap(new: &Path, id: &ModId, old: OldCopy, folders: &Folders) -> Result<()> {
+    let name = new.file_name().context("there is nothing to move")?;
+    std::fs::create_dir_all(&folders.mods)?;
+    // A mod can become a modpack.
+    let current = find_copy(&folders.mods, id);
+    let backup = match &current {
+        Some(current) => Some(set_aside(current, id, folders)?),
+        None => None,
     };
-    std::fs::create_dir_all(parent)?;
-    let backup = if target.exists() {
-        Some(set_aside(target, id, folders)?)
-    } else {
-        None
-    };
-    if let Err(error) = std::fs::rename(new, target) {
-        if let Some(backup) = &backup {
-            std::fs::rename(backup, target).with_context(|| {
+    if let Err(error) = std::fs::rename(new, folders.mods.join(name)) {
+        if let (Some(backup), Some(current)) = (&backup, &current) {
+            std::fs::rename(backup, current).with_context(|| {
                 format!(
                     "could not put your copy back; it is in {}",
                     backup.display()
@@ -576,8 +661,9 @@ pub(crate) fn set_aside(target: &Path, id: &ModId, folders: &Folders) -> Result<
         .max()
         .unwrap_or(0)
         + 1;
-    let backup = backup_path(&folders.backups, id, number);
+    let name = target.file_name().context("there is nothing to move")?;
     let wrapper = folders.backups.join(format!("{id}.{number}"));
+    let backup = wrapper.join(name);
     std::fs::create_dir_all(&wrapper).context("could not create the backup folder")?;
     if let Err(error) = std::fs::rename(target, &backup) {
         remove(&wrapper)?;
@@ -587,9 +673,10 @@ pub(crate) fn set_aside(target: &Path, id: &ModId, folders: &Folders) -> Result<
     Ok(backup)
 }
 
-fn backup_path(backups: &Path, id: &ModId, number: u32) -> PathBuf {
+fn backup_path(backups: &Path, backup: &Backup) -> Result<PathBuf> {
     // An ID has no dots, so the two parts stay apart.
-    backups.join(format!("{id}.{number}")).join(id.as_str())
+    let wrapper = backups.join(format!("{}.{}", backup.id, backup.number));
+    find_copy(&wrapper, &backup.id).context("this backup is no longer there")
 }
 
 /// A mod's copy that was kept aside.
@@ -624,13 +711,9 @@ pub fn list_backups(backups: &Path) -> Vec<Backup> {
 ///
 /// # Errors
 ///
-/// Returns an error if it isn't a usable mod.
-pub fn load_backup(backups: &Path, backup: &Backup) -> Result<InstalledMod> {
-    Ok(mods::load_one(&backup_path(
-        backups,
-        &backup.id,
-        backup.number,
-    ))?)
+/// Returns an error if it isn't a usable mod or modpack.
+pub fn load_backup(backups: &Path, backup: &Backup) -> Result<Replacement> {
+    read_copy(&backup_path(backups, backup)?)
 }
 
 fn remove(path: &Path) -> Result<()> {
@@ -660,7 +743,7 @@ fn is_reserved(id: &ModId, reserved: &Path) -> Result<bool> {
 }
 
 /// Checks names from another computer, or for one.
-fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
+pub(crate) fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<()> {
     let mut seen = BTreeSet::new();
     for name in names {
         ensure!(is_plain(name), "{name:?} is not a name that can be shared");
@@ -678,7 +761,7 @@ pub(crate) fn is_device(name: &str) -> bool {
 }
 
 /// Whether this is a path below the mod's folder that Windows takes as it is.
-fn is_plain(name: &str) -> bool {
+pub(crate) fn is_plain(name: &str) -> bool {
     let fine = |part: &str| {
         !part.is_empty()
             && !part.ends_with(['.', ' '])
@@ -986,13 +1069,12 @@ mod tests {
         bdsm.add("1", "original");
         player.add("1", "changed");
         let id = "hud".parse().unwrap();
-        let original = bdsm.folders.mods.join("hud");
-        restore_original(&original, &id, &player.folders).unwrap();
+        restore_original(&bdsm.folders.mods, &id, &player.folders).unwrap();
         player.restart();
         assert_eq!(player.main(), "original");
         assert_eq!(player.backups().len(), 1);
-        let none = bdsm.folders.mods.join("none");
-        assert!(restore_original(&none, &id, &player.folders).is_err());
+        let none = "none".parse().unwrap();
+        assert!(restore_original(&bdsm.folders.mods, &none, &player.folders).is_err());
     }
 
     fn package(files: &[(&str, &str)]) -> Vec<u8> {
@@ -1174,5 +1256,73 @@ mod tests {
             install(&hidden, &["hud", "horn"], &["hud"]),
             (None, false, false)
         );
+    }
+
+    #[test]
+    fn a_published_modpack_can_be_installed_and_brought_back() {
+        let author = Player::new();
+        let write = |player: &Player, name: &str, text: &str| {
+            let path = player.folders.mods.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let main = |version: &str| {
+            format!(
+                "modpack = true\nid = \"night\"\nname = \"Night\"\nversion = \"{version}\"\nneeds = [\"hud\"]\nupdate = \"https://example.com/night-update.toml\""
+            )
+        };
+        author.add("2.0", "new");
+        write(&author, "night.toml", &main("2.0"));
+        let (night, hud): (ModId, ModId) = ("night".parse().unwrap(), "hud".parse().unwrap());
+        let made = author.root.path().join("made");
+        modpacks::make(&author.folders.mods, &night, &[], &made).unwrap();
+        let fetch = |_: &str, _: usize| std::fs::read(made.join("night-update.toml"));
+        let address = "https://example.com/night-update.toml".to_owned();
+        let package =
+            crate::mod_updates::look(&fetch, &address.try_into().unwrap(), &night).unwrap();
+        assert!(package.programs);
+        let zip = made.join("night-2.0.zip");
+        assert!(package.file.matches(&zip).unwrap());
+
+        let player = Player::new();
+        write(&player, "night.toml", &main("1.0"));
+        let chosen = [night.clone(), hud];
+        let items = install_package(&zip, &package, &chosen, &player.folders).unwrap();
+        assert_eq!((&*items[0].name, &*items[1].name), ("HUD", "Night"));
+        let version = || {
+            let pack = modpacks::load_one(&player.folders.mods.join("night.toml")).unwrap();
+            pack.version.as_str().to_owned()
+        };
+        assert_eq!(version(), "1.0");
+        player.restart();
+        assert_eq!(version(), "2.0");
+        assert_eq!(player.main(), "new");
+        assert!(!player.folders.mods.join("night").exists());
+
+        // The old main file is a backup, and both can be swapped.
+        let backups = player.backups();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(
+            load_backup(&player.folders.backups, &backups[0])
+                .unwrap()
+                .version
+                .as_str(),
+            "1.0"
+        );
+        restore(&backups[0], &player.folders).unwrap();
+        player.restart();
+        assert_eq!(version(), "1.0");
+        assert_eq!(player.backups().len(), 1);
+
+        // Its own file can be restored too, if it comes with BDSM.
+        let original = restore_original(&author.folders.mods, &night, &player.folders).unwrap();
+        assert_eq!(original.version.as_str(), "2.0");
+        player.restart();
+        assert_eq!(version(), "2.0");
+
+        // A loose file that nobody announced.
+        let extra = self::package(&[("hud.toml", "x"), ("other.toml", "x")]);
+        std::fs::write(&zip, extra).unwrap();
+        assert!(install_package(&zip, &package, &chosen, &player.folders).is_err());
     }
 }

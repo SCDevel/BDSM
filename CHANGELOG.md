@@ -2,6 +2,10 @@
 
 ## Put new changes below this line (for next release).
 
+- Modpacks now have a main mod: a single file in `mods/` with one switch, its mods listed below it, and one address for updates. BDSM can download mods that are missing, and a pack can bring settings for its mods. See [Modpacks](docs/modding/modpacks.md).
+- The mods that come with BDSM are in a modpack, **Built-in Mods**. Zombies: Extended Edition still starts off.
+- "Add mods" on the MODS page is removed. To add a modpack, put its file into `mods/`.
+- For authors: `BDSM.exe --make-modpack <id>` writes the ZIP and the update file of a modpack.
 - `./run-proton.sh --collect-logs` on Linux and `BDSM.exe --collect-logs` on Windows save the same redacted `logs.zip` as ABOUT beside the executable, without starting the game or rotating logs. You can collect while Bodycam is running. Review the archive before sharing it. The Linux wrapper requires Steam and Proton.
 - Development only: added an unshipped proof of concept for manually reloading one Lua mod’s payload.
 - Ticking Zombies: Extended Edition or another supported Lua mod on the MODS page can start it without a restart in the solo main lobby. Mod authors can opt in with [`live_start` and `BDSM.start`](docs/api/start.md). Verified under Proton by starting Zombies from the solo lobby after launching with the mod disabled.

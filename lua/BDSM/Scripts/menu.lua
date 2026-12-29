@@ -326,6 +326,7 @@ local function look_for_mod_updates()
     state.mods_checked = true
     local any = false
     for _, mod in ipairs(session.mods) do any = any or mod.updatable and mod.status ~= "new" end
+    for _, pack in ipairs(session.packs or {}) do any = any or pack.website ~= nil and pack.status ~= "new" end
     if not any then return end
     downloads.check_updates(session, function(_, found)
         if #found == 0 then return end

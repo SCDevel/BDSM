@@ -58,8 +58,8 @@ end
 -- Keeps a mod and its settings together, and mods apart.
 local function row_margin(row, first)
     return {
-        Left = row.nested and NESTED_INDENT or row.child and INDENT or 0,
-        Top = first and 4 or row.title and 30 or row.section and 8 or row.child and 2 or 4,
+        Left = (row.nested and NESTED_INDENT or row.child and INDENT or 0) + (row.member and INDENT or 0),
+        Top = first and 4 or row.title and (row.member and 8 or 30) or row.section and 8 or row.child and 2 or 4,
         Right = 0,
         Bottom = row.child and 2 or 4,
     }
@@ -271,7 +271,7 @@ function View:row(row, first)
     add(self:text(row.label, size)):SetSize(FILL)
     if row.unfold then
         add_pressable(self:button(
-            self:arrow_label("SETTINGS", CHILD_SIZE, row.open), BUTTON, self:action(row.unfold), nil, true))
+            self:arrow_label(row.unfold_label or "SETTINGS", CHILD_SIZE, row.open), BUTTON, self:action(row.unfold), nil, true))
     end
     if row.input then add(self:input(row)) end
     if row.less then add_button("-", row.less) end

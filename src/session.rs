@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ModSettings};
 use crate::game::KNOWN_VERSION;
+use crate::modpacks::{self, Modpack};
 use crate::mods::{InstalledMod, ModId, Mods, Side, Status};
 use crate::options::{ModOption, OptionKind, OptionValue};
 use crate::players::PlayerId;
 use crate::presets::{self, Preset, Values};
 use crate::requests::SteamId;
-use crate::share::Backup;
+use crate::share::{Backup, Replacement};
 
 /// Version of the comparison between players. Raise it when its meaning changes.
 pub const PROTOCOL: u32 = 3;
@@ -40,7 +41,7 @@ pub struct Extras {
     /// The mods that come with BDSM, as they were made.
     pub originals: Vec<InstalledMod>,
     /// Copies that were kept when a mod was replaced.
-    pub backups: Vec<(Backup, InstalledMod)>,
+    pub backups: Vec<(Backup, Replacement)>,
 }
 
 /// Builds the Lua file describing this run.
@@ -92,8 +93,13 @@ pub fn to_lua(
             item,
             original,
             &settings.options,
+            &modpacks::settings_for(&mods.packs, item),
             &extras.presets,
         );
+    }
+    text.push_str("  },\n  packs = {\n");
+    for pack in &mods.packs {
+        add_pack(&mut text, pack, mods);
     }
     text.push_str("  },\n  backups = {\n");
     for (backup, item) in &extras.backups {
@@ -103,8 +109,8 @@ pub fn to_lua(
             "    {{ id = {}, number = {}, name = {}, version = {}, hash = {} }},",
             quote(backup.id.as_str()),
             backup.number,
-            quote(&item.manifest.name),
-            quote(item.manifest.version.as_str()),
+            quote(&item.name),
+            quote(item.version.as_str()),
             quote(&item.hash)
         );
     }
@@ -128,8 +134,56 @@ pub fn to_lua(
             quote(&problem)
         );
     }
+    for (file, problem) in &mods.broken_packs {
+        let _ = writeln!(
+            text,
+            "    {{ folder = {}, problem = {} }},",
+            quote(file),
+            quote(problem)
+        );
+    }
     text.push_str("  },\n}\n");
     text
+}
+
+fn add_pack(text: &mut String, pack: &Modpack, mods: &Mods) {
+    let manifest = &pack.manifest;
+    let (status, resume) = match &pack.choice {
+        None => ("new", Vec::new()),
+        Some(choice) if choice.enabled => ("on", choice.resume.clone()),
+        Some(choice) => ("off", choice.resume.clone()),
+    };
+    let misfits: Vec<_> = pack.misfits(mods).iter().map(|one| quote(one)).collect();
+    // Writing to a String can't fail.
+    let _ = writeln!(
+        text,
+        "    {{ id = {}, name = {}, version = {}, needs = {{ {} }}, website = {}, built_in = {}, edited = {}, status = \"{status}\", resume = {{ {} }}, misfits = {{ {} }}, settings = {{",
+        quote(manifest.id.as_str()),
+        quote(&manifest.name),
+        quote(manifest.version.as_str()),
+        list(&manifest.needs),
+        manifest
+            .update
+            .as_ref()
+            .map_or("nil".to_owned(), |address| quote(address.host())),
+        pack.built_in,
+        pack.edited,
+        list(&resume),
+        misfits.join(", "),
+    );
+    for (id, values) in &manifest.settings {
+        // Those of a mod that isn't there yet count from the next start.
+        if let Some(item) = mods.get(id) {
+            let values = presets::usable(values, &item.manifest);
+            let _ = writeln!(
+                text,
+                "      [{}] = {{ {} }},",
+                quote(id.as_str()),
+                values_to_lua(&values)
+            );
+        }
+    }
+    text.push_str("    } },\n");
 }
 
 fn add_mod(
@@ -137,6 +191,7 @@ fn add_mod(
     item: &InstalledMod,
     original: Option<&InstalledMod>,
     saved: &BTreeMap<String, OptionValue>,
+    from_packs: &Values,
     presets: &BTreeMap<String, Preset>,
 ) {
     let manifest = &item.manifest;
@@ -179,9 +234,18 @@ fn add_mod(
     for (key, option) in &manifest.options {
         let _ = writeln!(
             text,
-            "      {{ key = {}, {} }},",
+            "      {{ key = {}, {}{} }},",
             quote(key),
-            option_to_lua(option, option.value(saved.get(key)))
+            // Those that the player didn't choose follow the modpack.
+            if saved.contains_key(key) {
+                "chosen = true, "
+            } else {
+                ""
+            },
+            option_to_lua(
+                option,
+                option.value(saved.get(key).or_else(|| from_packs.get(key)))
+            )
         );
     }
     text.push_str("    }, presets = {\n");
@@ -204,17 +268,21 @@ fn list(ids: &[ModId]) -> String {
 }
 
 fn add_preset(text: &mut String, file: &str, name: &str, values: &Values) {
-    let values: Vec<_> = values
-        .iter()
-        .map(|(key, value)| format!("[{}] = {}", quote(key), value_to_lua(value)))
-        .collect();
     // Writing to a String can't fail.
     let _ = writeln!(
         text,
         "      {{ file = {file}, name = {}, values = {{ {} }} }},",
         quote(name),
-        values.join(", ")
+        values_to_lua(values)
     );
+}
+
+fn values_to_lua(values: &Values) -> String {
+    let values: Vec<_> = values
+        .iter()
+        .map(|(key, value)| format!("[{}] = {}", quote(key), value_to_lua(value)))
+        .collect();
+    values.join(", ")
 }
 
 fn value_to_lua(value: &OptionValue) -> String {
@@ -335,6 +403,8 @@ mod tests {
                 folder: "x".to_owned(),
                 problem: ModError::NoCode("x".parse().unwrap()),
             }],
+            packs: Vec::new(),
+            broken_packs: vec![("y.toml".to_owned(), "bad".to_owned())],
         };
         let copy = mods.installed[0].clone();
         let friends = Preset {
@@ -362,7 +432,7 @@ mod tests {
                     id: "gun".parse().unwrap(),
                     number: 2,
                 },
-                copy,
+                copy.into(),
             )],
         };
         let config = toml::from_str(
@@ -388,8 +458,9 @@ mod tests {
             r#"{ file = "gun.x.toml", name = "From a friend", values = { ["look"] = "b" } }"#,
             r#"{ id = "gun", number = 2, name = "#,
             r#"required = true, modes = { "zb", "tdm" }, settings_page = true"#,
-            r#"{ key = "speed", name = "Speed", personal = true, type = "number", min = 0.0, max = 2.0, step = 0.1, value = 1.5 }"#,
-            r#"{ key = "look", name = "Look", section = "Looks", type = "choice", choices = { "a", "b" }, value = "a" }"#,
+            r#"{ key = "speed", chosen = true, name = "Speed", personal = true, type = "number", min = 0.0, max = 2.0, step = 0.1, value = 1.5 }"#,
+            r#"{ key = "look", chosen = true, name = "Look", section = "Looks", type = "choice", choices = { "a", "b" }, value = "a" }"#,
+            r#"{ folder = "y.toml", problem = "bad" }"#,
             r#"{ folder = "x", problem = "mod `x` has neither a Scripts nor a dlls folder" }"#,
         ] {
             assert!(lua.contains(part), "{part} is missing in:\n{lua}");
@@ -402,6 +473,52 @@ mod tests {
         let lua = to_lua("27627648", &config, &mods, &extras, Path::new("run"));
         assert!(lua.contains("presets_enabled = false"), "{lua}");
         assert!(lua.contains("presets = {\n    } },"), "{lua}");
-        assert!(lua.contains(r#"{ key = "speed", name = "Speed""#), "{lua}");
+        assert!(
+            lua.contains(r#"{ key = "speed", chosen = true, name = "Speed""#),
+            "{lua}"
+        );
+    }
+
+    #[test]
+    fn modpacks_bring_settings_until_the_player_chooses() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("hud/Scripts")).unwrap();
+        std::fs::write(
+            root.path().join("hud/mod.toml"),
+            "id = \"hud\"\nname = \"HUD\"\nversion = \"1\"\n[options.a]\nname = \"A\"\ntype = \"toggle\"\ndefault = false\n[options.b]\nname = \"B\"\ntype = \"toggle\"\ndefault = false",
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("night.toml"),
+            "modpack = true\nid = \"night\"\nname = \"Night\"\nversion = \"1\"\nneeds = [\"hud\", \"gone\"]\nupdate = \"https://example.com/n.toml\"\n[settings.hud]\na = true\nb = true\nc = 1",
+        )
+        .unwrap();
+        let mut mods = crate::mods::load_all(root.path(), &BTreeMap::new()).unwrap();
+        let choice = modpacks::Choice {
+            enabled: true,
+            resume: vec!["hud".parse().unwrap()],
+        };
+        let choices = BTreeMap::from([("night".parse().unwrap(), choice)]);
+        modpacks::load_all(root.path(), &choices, &mut mods).unwrap();
+        let config = toml::from_str("[mods.hud.options]\nb = false").unwrap();
+        let extras = Extras {
+            assets_dir: PathBuf::new(),
+            local_address: None,
+            player: "0".repeat(32).try_into().unwrap(),
+            safe: false,
+            join: None,
+            presets: BTreeMap::new(),
+            originals: Vec::new(),
+            backups: Vec::new(),
+        };
+        let lua = to_lua("1", &config, &mods, &extras, Path::new("run"));
+        for part in [
+            r#"{ key = "a", name = "A", type = "toggle", value = true }"#,
+            r#"{ key = "b", chosen = true, name = "B", type = "toggle", value = false }"#,
+            r#"{ id = "night", name = "Night", version = "1", needs = { "hud", "gone" }, website = "example.com", built_in = false, edited = false, status = "on", resume = { "hud" }, misfits = { "c of HUD" }, settings = {"#,
+            r#"["hud"] = { ["a"] = true, ["b"] = true },"#,
+        ] {
+            assert!(lua.contains(part), "{part} is missing in:\n{lua}");
+        }
     }
 }

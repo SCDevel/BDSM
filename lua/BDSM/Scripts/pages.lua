@@ -15,9 +15,11 @@
 --   buttons   more buttons after that, each with its `text` and `press`
 --   progress  draws a bar; returns how much is done, 0 to 1, and a text
 --   cancel    true if the button stops waiting for a key
---   unfold    shows or hides the settings below; `open` while they are shown
+--   unfold    shows or hides what is below; `open` while it is shown. The button has the
+--             text `unfold_label`, or else SETTINGS
 --   title     true for the first row of a mod
 --   child     true for rows that belong to the mod above
+--   member    true for rows of a mod in a modpack
 --   nested    true for rows that belong to the section above
 -- Actions get `done(message)`, which shows the message and redraws.
 
@@ -28,6 +30,7 @@ local live = require("live")
 local menu_side = require("menu_side")
 local mods = require("mods")
 local options = require("BDSM.options")
+local packs = require("packs")
 local window = require("window")
 
 local pages = {}
@@ -257,10 +260,15 @@ local function has_problem(session, mod)
     return mod.problem ~= nil or live.failed(mod) or mod.status == "on" and (mod.assets_ready == false or mods.unmet(session, mod) ~= nil)
 end
 
+-- Whether a mod or modpack has the name that the player searches for.
+local function is_named(state, item)
+    local search = (state.mod_search or ""):lower():match("^%s*(.-)%s*$")
+    return (item.name .. "\n" .. item.id):lower():find(search, 1, true) ~= nil
+end
+
 -- Whether the player wants to see this mod now.
 local function is_wanted(session, state, mod)
-    local search = (state.mod_search or ""):lower():match("^%s*(.-)%s*$")
-    if not (mod.name .. "\n" .. mod.id):lower():find(search, 1, true) then return false end
+    if not is_named(state, mod) then return false end
     local filter = state.mod_filter or "ALL"
     if filter == "PROBLEMS" then return has_problem(session, mod) end
     if filter == "UPDATES" then return mod.update ~= nil end
@@ -313,18 +321,6 @@ local function add_problems(rows, session, state, mod)
     end
 end
 
-local function add_modpack(rows, session, state, place)
-    rows[#rows + 1] = { heading = "Add mods" }
-    if place == "screen" then
-        rows[#rows + 1] = { label = "Modpack", input = "mod_address", hint = "https:// address", buttons = {
-            { text = "ADD...", press = function(done) downloads.add_mods(session, state, state.mod_address, done) end } } }
-    else
-        rows[#rows + 1] = { label = "Modpack from a website", button = "TYPE ADDRESS", press = pages.actions.type_text }
-    end
-    rows[#rows + 1] = { text = "Its mods and a warning are shown before the download. The website sees your IP address.",
-        dim = true }
-end
-
 local function restore_original(session, mod, done)
     mods.restore_original(session, mod, function(ok, message)
         if not ok then return done(message) end
@@ -332,66 +328,178 @@ local function restore_original(session, mod, done)
     end)
 end
 
+local function mod_rows(rows, session, state, place, mod)
+    local open = state.unfolded[mod.id] == true
+    rows[#rows + 1] = {
+        title = true,
+        open = open and not (mod.settings_page and mod.running),
+        unfold = mod.settings_page and mod.running and function(done)
+            window.open(state, mod)
+            done("")
+        end or (#mod.options > 0 or mod.settings_page) and function(done)
+            state.unfolded[mod.id] = not open
+            done("")
+        end or nil,
+        label = mod.name .. "  " .. mod.version,
+        value = has_problem(session, mod) and "ERROR" or mod.installed and "RESTART" or mod.update and "UPDATE"
+            or mod.status == "new" and "NEW" or nil,
+        ticked = mod.status == "on",
+        active = mod.running,
+        press = function(done)
+            local enabled = mod.status ~= "on"
+            mods.enable(session, mod, enabled, function(ok, message)
+                if not ok or not enabled then return done(message) end
+                live.start(session, mod, message, done)
+            end)
+        end,
+    }
+    add_problems(rows, session, state, mod)
+    if open and not (mod.settings_page and mod.running) then
+        add_options(rows, mod, state, place)
+        if mod.settings_page then
+            rows[#rows + 1] = { text = "This mod's settings page is available while the mod is running.",
+                dim = true, child = true }
+        end
+    end
+    local copy = mod.installed or mod
+    if mod.original and mod.original ~= copy.hash then
+        rows[#rows + 1] = { label = "Modified: differs from the version included with BDSM", button = "RESTORE", child = true,
+            press = function(done) restore_original(session, mod, done) end }
+    end
+end
+
+local function pack_has_problem(session, pack)
+    local members, missing = packs.members(session, pack)
+    if #(pack.misfits or {}) > 0 or pack.status == "on" and #missing > 0 then return true end
+    for _, mod in ipairs(members) do
+        if has_problem(session, mod) then return true end
+    end
+    return false
+end
+
+-- Turns a pack on or off. Missing mods are offered first.
+local function switch_pack(session, state, pack, done)
+    local enabled = pack.status ~= "on"
+    local function change()
+        packs.enable(session, pack, enabled, function(_, message, started)
+            done(message)
+            for _, mod in ipairs(started) do
+                live.start(session, mod, message, done)
+            end
+        end)
+    end
+    local _, missing = packs.members(session, pack)
+    if not enabled or #missing == 0 or not pack.website then return change() end
+    downloads.offer_pack(session, state, pack, true, done, function(ok, message)
+        if not ok then return done(message:gsub("%.$", "") .. ". " .. pack.name .. " stays off.") end
+        change()
+    end)
+end
+
+-- The row of a pack, and what can be done about it. `shown` tells whether its mods follow.
+local function pack_rows(rows, session, state, pack, shown)
+    local members, missing = packs.members(session, pack)
+    local on, running, replaced = 0, false, pack.installed ~= nil
+    for _, mod in ipairs(members) do
+        if mod.status == "on" then on = on + 1 end
+        running, replaced = running or mod.running == true, replaced or mod.installed ~= nil
+    end
+    local note = pack_has_problem(session, pack) and "ERROR" or replaced and "RESTART" or pack.update and "UPDATE"
+        or pack.status == "new" and "NEW" or nil
+    rows[#rows + 1] = {
+        title = true, open = shown, unfold_label = "MODS",
+        unfold = function(done)
+            state.folded[pack.id] = shown
+            done("")
+        end,
+        label = pack.name .. "  " .. pack.version,
+        value = (note and note .. "   " or "") .. on .. " OF " .. #pack.needs .. " ON",
+        ticked = pack.status == "on",
+        active = pack.status == "on" and running,
+        press = function(done) switch_pack(session, state, pack, done) end,
+    }
+    local function offer(done)
+        downloads.offer_pack(session, state, pack, false, done, function(_, message) done(message) end)
+    end
+    if #missing > 0 then
+        rows[#rows + 1] = { child = true, label = "Not installed: " .. table.concat(missing, ", "),
+            button = pack.website and "DOWNLOAD..." or nil, press = pack.website and offer or nil }
+        if pack.website then
+            rows[#rows + 1] = { text = "DOWNLOAD asks " .. pack.website .. ", which sees your IP address.", dim = true, child = true }
+        end
+    end
+    if pack.installed then
+        rows[#rows + 1] = { text = "Version " .. pack.installed.version .. " is used from the next start.", dim = true, child = true }
+    elseif pack.update then
+        rows[#rows + 1] = { label = "Version " .. pack.update.version .. " is available", button = "UPDATE...", child = true,
+            press = offer }
+    end
+    if #(pack.misfits or {}) > 0 then
+        rows[#rows + 1] = { text = "Settings of this modpack that its mods don't accept: " .. table.concat(pack.misfits, ", ") .. ".",
+            child = true }
+    end
+    if pack.status == "on" and packs.has_other_settings(session, pack) then
+        rows[#rows + 1] = { label = "Your settings differ from those of the modpack", button = "USE PACK SETTINGS", child = true,
+            press = function(done) packs.use_settings(session, pack, done) end }
+    end
+    if pack.edited and not pack.installed then
+        rows[#rows + 1] = { label = "Modified: differs from the version included with BDSM", button = "RESTORE", child = true,
+            press = function(done) mods.restore_original(session, pack, function(_, message) done(message) end) end }
+    end
+end
+
+-- Lists a pack with its mods. With a search or a filter, only if something of it is wanted.
+local function add_pack(rows, session, state, place, pack)
+    local wanted, all = {}, {}
+    for _, mod in ipairs((packs.members(session, pack))) do
+        if packs.of(session, mod) == pack then
+            all[#all + 1] = mod
+            if is_wanted(session, state, mod) then wanted[#wanted + 1] = mod end
+        end
+    end
+    local filter = state.mod_filter or "ALL"
+    local searched = (state.mod_search or ""):match("%S") ~= nil
+    local own = is_named(state, pack) and (filter == "ALL" or filter == "PROBLEMS" and pack_has_problem(session, pack)
+        or filter == "UPDATES" and pack.update ~= nil or filter == pack.status:upper())
+    if not own and #wanted == 0 then return false end
+    -- Found by its own name: all of its mods belong to the answer.
+    if own and #wanted == 0 and filter == "ALL" then wanted = all end
+    local shown = not state.folded[pack.id] or searched or filter ~= "ALL"
+    pack_rows(rows, session, state, pack, shown)
+    if shown then
+        local first = #rows + 1
+        for _, mod in ipairs(wanted) do mod_rows(rows, session, state, place, mod) end
+        for index = first, #rows do rows[index].member = true end
+    end
+    return true
+end
+
 local function mods_page(session, state, place)
     local rows = {}
     if session.safe then
         rows[1] = { text = "Mods are disabled for this session, except BDSM's own parts. Ticked mods run from the next start." }
     end
-    if #session.mods == 0 and #session.broken == 0 then
-        rows[#rows + 1] = { text = "No mods installed. Place mod folders in the mods folder next to BDSM.exe." }
-        add_modpack(rows, session, state, place)
+    local list = packs.list(session)
+    if #session.mods == 0 and #session.broken == 0 and #list == 0 then
+        rows[#rows + 1] = { text = "No mods installed. Place mod folders and modpack files in the mods folder next to BDSM.exe." }
         return rows
     end
-    state.unfolded = state.unfolded or {}
-    local listed = {}
-    if #session.mods > 1 then add_search(rows, state, place) end
+    state.unfolded, state.folded = state.unfolded or {}, state.folded or {}
+    if #session.mods + #list > 1 then add_search(rows, state, place) end
+    local any = false
+    for _, pack in ipairs(list) do any = add_pack(rows, session, state, place, pack) or any end
     for _, mod in ipairs(session.mods) do
-        if #session.mods == 1 or is_wanted(session, state, mod) then listed[#listed + 1] = mod end
-    end
-    if #listed == 0 and #session.mods > 0 then rows[#rows + 1] = { text = "No mods match the search and filter." } end
-    for _, mod in ipairs(listed) do
-        local open = state.unfolded[mod.id] == true
-        rows[#rows + 1] = {
-            title = true,
-            open = open and not (mod.settings_page and mod.running),
-            unfold = mod.settings_page and mod.running and function(done)
-                window.open(state, mod)
-                done("")
-            end or (#mod.options > 0 or mod.settings_page) and function(done)
-                state.unfolded[mod.id] = not open
-                done("")
-            end or nil,
-            label = mod.name .. "  " .. mod.version,
-            value = has_problem(session, mod) and "ERROR" or mod.installed and "RESTART" or mod.update and "UPDATE"
-                or mod.status == "new" and "NEW" or nil,
-            ticked = mod.status == "on",
-            active = mod.running,
-            press = function(done)
-                local enabled = mod.status ~= "on"
-                mods.enable(session, mod, enabled, function(ok, message)
-                    if not ok or not enabled then return done(message) end
-                    live.start(session, mod, message, done)
-                end)
-            end,
-        }
-        add_problems(rows, session, state, mod)
-        if open and not (mod.settings_page and mod.running) then
-            add_options(rows, mod, state, place)
-            if mod.settings_page then
-                rows[#rows + 1] = { text = "This mod's settings page is available while the mod is running.",
-                    dim = true, child = true }
-            end
-        end
-        local copy = mod.installed or mod
-        if mod.original and mod.original ~= copy.hash then
-            rows[#rows + 1] = { label = "Modified: differs from the version included with BDSM", button = "RESTORE", child = true,
-                press = function(done) restore_original(session, mod, done) end }
+        if not packs.of(session, mod) and (#session.mods + #list == 1 or is_wanted(session, state, mod)) then
+            any = true
+            mod_rows(rows, session, state, place, mod)
         end
     end
-    if #session.mods > 0 then
+    if not any and #session.mods + #list > 0 then rows[#rows + 1] = { text = "No mods match the search and filter." } end
+    if #session.mods + #list > 0 then
         rows[#rows + 1] = { text = "Green: running now. Ticked: runs from the next start.", dim = true }
         local updatable = false
         for _, mod in ipairs(session.mods) do updatable = updatable or mod.updatable end
+        for _, pack in ipairs(list) do updatable = updatable or pack.website ~= nil end
         if updatable then
             rows[#rows + 1] = { label = "Mod updates (websites see your IP address)", button = "CHECK",
                 press = function(done)
@@ -402,7 +510,6 @@ local function mods_page(session, state, place)
             pages.actions.restart(done)
         end }
     end
-    add_modpack(rows, session, state, place)
     if #session.backups > 0 then
         rows[#rows + 1] = { heading = "Backups" }
         rows[#rows + 1] = { text = "RESTORE swaps the backup with the installed copy. Nothing is deleted.", dim = true }

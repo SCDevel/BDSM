@@ -15,6 +15,7 @@ use thiserror::Error;
 use crate::assets::{self, Assets};
 use crate::config::ModSettings;
 use crate::fetch::WebAddress;
+use crate::modpacks::Modpack;
 use crate::options::{ModOption, OptionError, OptionValue, check_key};
 use crate::presets;
 use crate::session::{NEWEST_PROTOCOL, PROTOCOL};
@@ -65,6 +66,9 @@ pub enum ModError {
         /// The underlying error.
         source: Box<toml::de::Error>,
     },
+    /// A modpack has no folder.
+    #[error("the main file of a modpack has no folder. Move it to mods/{0}.toml")]
+    ModpackInFolder(String),
     /// The folder is named differently from the mod.
     #[error("the folder {folder} must be named `{id}`, like the id in its mod.toml")]
     WrongFolderName {
@@ -406,6 +410,10 @@ pub struct Mods {
     pub installed: Vec<InstalledMod>,
     /// Folders that never run, sorted by name.
     pub broken: Vec<BrokenMod>,
+    /// Usable modpacks, sorted by ID. See [`crate::modpacks::load_all`].
+    pub packs: Vec<Modpack>,
+    /// Loose files that aren't usable modpacks, and what is wrong with them.
+    pub broken_packs: Vec<(String, String)>,
 }
 
 impl Mods {
@@ -413,6 +421,12 @@ impl Mods {
     #[must_use]
     pub fn get(&self, id: &ModId) -> Option<&InstalledMod> {
         self.installed.iter().find(|item| item.manifest.id == *id)
+    }
+
+    /// Returns the usable modpack with this ID.
+    #[must_use]
+    pub fn pack(&self, id: &ModId) -> Option<&Modpack> {
+        self.packs.iter().find(|pack| pack.manifest.id == *id)
     }
 }
 
@@ -544,6 +558,13 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         path: path.clone(),
         source,
     })?;
+    let table = toml::from_str::<toml::Table>(&text).unwrap_or_default();
+    if table.get("modpack") == Some(&toml::Value::Boolean(true)) {
+        let id = table.get("id").and_then(toml::Value::as_str);
+        return Err(ModError::ModpackInFolder(
+            id.unwrap_or("<its id>").to_owned(),
+        ));
+    }
     let manifest: Manifest = toml::from_str(&text).map_err(|source| ModError::InvalidManifest {
         path,
         source: Box::new(source),
@@ -582,15 +603,17 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         assets_ready: true,
         built_in: false,
         live_start,
-        protocol: protocol_of(&text),
+        protocol: protocol_of(&table),
     })
 }
 
 /// Returns the lowest protocol of a BDSM that can read this manifest.
-fn protocol_of(manifest: &str) -> u32 {
-    let newer = toml::from_str::<toml::Table>(manifest)
-        .is_ok_and(|table| NEWER_KEYS.iter().any(|key| table.contains_key(*key)));
-    if newer { NEWEST_PROTOCOL } else { PROTOCOL }
+fn protocol_of(manifest: &toml::Table) -> u32 {
+    if NEWER_KEYS.iter().any(|key| manifest.contains_key(*key)) {
+        NEWEST_PROTOCOL
+    } else {
+        PROTOCOL
+    }
 }
 
 /// Whether UE4SS runs nothing but Lua for the mod. Its `RestartMod` also starts C++ code of

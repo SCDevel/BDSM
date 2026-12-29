@@ -10,12 +10,12 @@ use semver::Version;
 use serde::Deserialize;
 
 use crate::fetch::{FileHash, Remote, WebAddress};
-use crate::mods::{Manifest, ModId, ModVersion};
+use crate::modpacks::MAX_MODS;
+use crate::mods::{ModId, ModVersion};
 use crate::update::Fetch;
 
 const MAX_LISTING: usize = 64 * 1024;
 const MAX_CHANGES: usize = 500;
-const MAX_MODS: usize = 100;
 
 /// The file that an address leads to.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -48,48 +48,51 @@ pub struct Package {
     pub changes: String,
 }
 
-/// Looks for a newer version of a mod. Returns nothing if there is none, or if the mod
-/// has no `update` address.
-///
-/// # Errors
-///
-/// Returns an error if the website can't be reached or the file can't be used.
-pub fn find(fetch: Fetch, manifest: &Manifest) -> Result<Option<Package>> {
-    let Some(address) = &manifest.update else {
-        return Ok(None);
-    };
-    let package = look(fetch, address, Some(&manifest.id))?;
-    let version = package
-        .mods
-        .get(&manifest.id)
-        .context("the modpack no longer has this mod")?;
-    Ok(is_newer(version, &manifest.version).then_some(package))
+/// An installed mod or modpack that names a web address for updates.
+#[derive(Debug, Clone)]
+pub struct Updatable {
+    /// Its ID.
+    pub id: ModId,
+    /// The installed version.
+    pub version: ModVersion,
+    /// Where a file tells the newest version.
+    pub address: WebAddress,
 }
 
-/// Reads the listing at an address. Without `id`, it has to be one of a modpack, because
-/// the other kind doesn't name its mod.
+/// Looks for a newer version. Returns nothing if there is none.
 ///
 /// # Errors
 ///
 /// Returns an error if the website can't be reached or the file can't be used.
-pub fn look(fetch: Fetch, address: &WebAddress, id: Option<&ModId>) -> Result<Package> {
+pub fn find(fetch: Fetch, item: &Updatable) -> Result<Option<Package>> {
+    let package = look(fetch, &item.address, &item.id)?;
+    let version = &package.mods[&item.id];
+    Ok(is_newer(version, &item.version).then_some(package))
+}
+
+/// Reads the listing at the address of a mod or modpack, which it has to name.
+///
+/// # Errors
+///
+/// Returns an error if the website can't be reached or the file can't be used.
+pub fn look(fetch: Fetch, address: &WebAddress, id: &ModId) -> Result<Package> {
     let data = fetch(address.as_str(), MAX_LISTING)
         .with_context(|| format!("could not reach {}", address.host()))?;
     let text = String::from_utf8(data).context("the update file is not text")?;
     let listing: Listing = toml::from_str(&text)
         .map_err(|error| anyhow!("the update file is not valid: {}", error.message()))?;
-    let mods = match (listing.version, id) {
-        (None, _) if !listing.mods.is_empty() => listing.mods,
-        (Some(version), Some(id)) if listing.mods.is_empty() => {
-            BTreeMap::from([(id.clone(), version)])
-        }
-        (Some(_), None) if listing.mods.is_empty() => {
-            bail!("the file doesn't name its mods with [mods], so it only works for updates")
-        }
+    let mods = match listing.version {
+        None if !listing.mods.is_empty() => listing.mods,
+        Some(version) if listing.mods.is_empty() => BTreeMap::from([(id.clone(), version)]),
         _ => bail!("the update file needs either `version` or [mods]"),
     };
     ensure!(
-        mods.len() <= MAX_MODS,
+        mods.contains_key(id),
+        "the update file no longer has `{id}`"
+    );
+    ensure!(
+        // And the pack itself.
+        mods.len() <= MAX_MODS + 1,
         "the modpack has more than {MAX_MODS} mods"
     );
     let words: Vec<_> = listing.changes.split_whitespace().collect();
@@ -115,20 +118,22 @@ fn is_newer(new: &ModVersion, old: &ModVersion) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::io;
-
     use super::*;
 
     fn look(installed: &str, listing: &str) -> Result<Option<Package>> {
-        let manifest: Manifest = toml::from_str(&format!(
-            "id = \"hud\"\nname = \"HUD\"\nversion = \"{installed}\"\nupdate = \"https://example.com/hud.toml\""
-        ))
-        .unwrap();
+        let item = Updatable {
+            id: "hud".parse().unwrap(),
+            version: installed.to_owned().try_into().unwrap(),
+            address: "https://example.com/hud.toml"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+        };
         let fetch = |url: &str, _: usize| {
             assert_eq!(url, "https://example.com/hud.toml");
             Ok(listing.as_bytes().to_vec())
         };
-        find(&fetch, &manifest)
+        find(&fetch, &item)
     }
 
     fn listing(version: &str) -> String {
@@ -167,29 +172,12 @@ mod tests {
         assert!(look("1.0.0", &pack.replace("hud =", "other =")).is_err());
         assert!(look("1.0.0", &pack.replace("hud =", "Hud =")).is_err());
         assert!(look("1.0.0", &format!("version = \"1\"\n{pack}")).is_err());
-
-        let address: WebAddress = "https://example.com/pack.toml"
-            .to_owned()
-            .try_into()
-            .unwrap();
-        let read = |text: &str| {
-            let fetch = |_: &str, _: usize| Ok(text.as_bytes().to_vec());
-            super::look(&fetch, &address, None)
-        };
-        assert_eq!(read(&pack).unwrap().mods.len(), 2);
-        // Which mod would this be?
-        assert!(read(&listing("1.0.0")).is_err());
-        assert!(read(&pack[..pack.find("[mods]").unwrap()]).is_err());
+        assert!(look("1.0.0", &pack[..pack.find("[mods]").unwrap()]).is_err());
     }
 
     #[test]
     fn bad_answers_are_errors() {
         assert!(look("1.0.0", "<html>").is_err());
         assert!(look("1.0.0", &(listing("2.0.0") + "\nnew = 1")).is_err());
-        let manifest: Manifest =
-            toml::from_str("id = \"hud\"\nname = \"HUD\"\nversion = \"1\"").unwrap();
-        let fail = |_: &str, _: usize| Err(io::ErrorKind::NotFound.into());
-        // Without an address, nobody is asked.
-        assert!(find(&fail, &manifest).unwrap().is_none());
     }
 }

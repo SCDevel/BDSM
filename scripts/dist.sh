@@ -3,7 +3,7 @@
 #   BDSM_PACKED.exe   with all files inside
 #   BDSM.exe          downloads the two ZIP files below from its own release
 #   BDSM-files.zip    the guard, UE4SS, BDSM's scripts and the licences
-#   BDSM-mods.zip     the mods that come with BDSM, one folder each
+#   BDSM-mods.zip     the mods that come with BDSM, one folder each, and the modpack they belong to
 #   run-proton.sh
 #
 # Works on Linux (through cargo-xwin) and in Git Bash on Windows.
@@ -54,6 +54,7 @@ mkdir "$bundle/mods"
 for name in bug_fixes online_play zombies_extended; do
     cp -r "mods/$name" "$bundle/mods/$name"
 done
+cp mods/built_in_mods.toml "$bundle/mods/"
 
 cp LICENSE "$bundle/licences/BDSM.txt"
 mv "$bundle/ue4ss/LICENSE" "$bundle/licences/UE4SS.txt"

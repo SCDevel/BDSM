@@ -12,16 +12,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // Before a new log replaces the ones to collect.
     if cli.collect_logs {
-        return match bdsm::save_logs() {
-            Ok(message) => {
-                println!("{message}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("Could not collect the logs: {error:#}");
-                ExitCode::FAILURE
-            }
-        };
+        return show(bdsm::save_logs(), "Could not collect the logs");
+    }
+    if let Some(id) = &cli.make_modpack {
+        return show(bdsm::make_modpack(id), "Could not make the modpack");
     }
     start_logging();
     match bdsm::run(&cli) {
@@ -29,6 +23,20 @@ fn main() -> ExitCode {
         Err(error) => {
             tracing::error!("{error:#}");
             bdsm::dialog::error(&format!("{error:#}"));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Prints what a command says that doesn't start the game.
+fn show(result: anyhow::Result<String>, failed: &str) -> ExitCode {
+    match result {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{failed}: {error:#}");
             ExitCode::FAILURE
         }
     }
