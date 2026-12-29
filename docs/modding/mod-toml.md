@@ -46,7 +46,7 @@ BDSM refuses a mod with an unknown field, so typing mistakes show up under MODS.
 | `presets_enabled` | optional top-level setting. Defaults to `true`. Set `false` to hide preset controls in the mod's settings. |
 | `live_start` | `true` to let players start a Lua mod from its MODS checkbox in the main lobby. Requires [`BDSM.start`](../api/start.md), `Scripts/main.lua` and the absence of `dlls`. Defaults to `false`. |
 
-Older versions of BDSM that predate these settings reject `live_start` and `presets_enabled` as unknown fields, even when set to `false`. See [`BDSM.start`](../api/start.md) for Lua compatibility.
+Older versions of BDSM that predate these settings reject `live_start` and `presets_enabled` as unknown fields, even when set to `false`. If your mod is required for everyone, players with those versions can't join a Steam game that uses it; they are stopped before anything is downloaded. See [`BDSM.start`](../api/start.md) for Lua compatibility.
 
 BDSM compares and sends `mod.toml`, `Scripts/`, `dlls/` and what `files` names. Anything else in the folder, such as logs, stays on the player's computer.
 

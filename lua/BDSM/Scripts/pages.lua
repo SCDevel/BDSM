@@ -254,7 +254,7 @@ end
 local FILTERS = { "ALL", "ON", "OFF", "NEW", "PROBLEMS", "UPDATES" }
 
 local function has_problem(session, mod)
-    return mod.problem ~= nil or mod.status == "on" and (mod.assets_ready == false or mods.unmet(session, mod) ~= nil)
+    return mod.problem ~= nil or live.failed(mod) or mod.status == "on" and (mod.assets_ready == false or mods.unmet(session, mod) ~= nil)
 end
 
 -- Whether the player wants to see this mod now.
@@ -288,8 +288,10 @@ local function add_search(rows, state, place)
     rows[#rows + 1] = { label = "Show", value = state.mod_filter or "ALL", less = filter(-1), more = filter(1) }
 end
 
--- What is wrong with a mod, and what can be done about it.
+-- Whether a mod runs, what is wrong with it, and what can be done about it.
 local function add_problems(rows, session, state, mod)
+    local status = live.status(session, mod)
+    if status then rows[#rows + 1] = { text = status, dim = not live.failed(mod), child = true } end
     if mod.problem then
         local count = mod.problem.count > 1 and " (" .. mod.problem.count .. " errors)" or ""
         rows[#rows + 1] = { text = "Error in " .. mod.problem.text .. count, child = true }

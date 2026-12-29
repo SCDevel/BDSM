@@ -432,6 +432,66 @@ both(30)
 fails("can't be sent")
 both(5)
 
+-- A mod that older versions of BDSM can't read is only packed for guests who saw the protocol
+-- that it needs. Both forms of the question work for all other mods.
+do
+    local function packed()
+        local count = 0
+        for _, request in ipairs(host.asked) do
+            if request.action == "pack-mod" then count = count + 1 end
+        end
+        return count
+    end
+    local bees = host.session.mods[1]
+    local function asks(protocol, needs)
+        bees.protocol, host.asked, mail, parcels, result = needs, {}, {}, {}, nil
+        guest.share.ask("host", "bees", { version = "2.0", hash = ("b"):rep(8) }, {
+            protocol = protocol, offered = function() guest.share.agree() end, progress = function() end,
+            done = function(ok, text) result = tostring(ok) .. " " .. tostring(text) end,
+        })
+        return mail[1].text
+    end
+    for _, old in ipairs({ 3, false }) do
+        same(asks(old or nil, 4), "G2 bees bbbbbbbb") -- as 9.4.1-beta.1 asks
+        both(5)
+        fails("Join again")
+        same(packed(), 0)
+        same(#parcels, 0)
+    end
+    for _, case in ipairs({ { 4, 4, "G3 4 bees bbbbbbbb" }, { 4, 3, "G3 4 bees bbbbbbbb" }, { 3, 3, "G2 bees bbbbbbbb" } }) do
+        same(asks(case[1], case[2]), case[3])
+        both(30)
+        assert(result:find("^true"), result)
+        same(packed(), 1)
+    end
+    bees.protocol = nil
+
+    -- The page passes on what the host announced: for one mod, and for all at once.
+    local asked = {}
+    local real_ask = guest.share.ask
+    guest.share.ask = function(friend, id, item, job)
+        asked[#asked + 1] = job.protocol
+        return real_ask(friend, id, item, job)
+    end
+    guest.session.mods = {}
+    host.session.mods = { bees }
+    wanted = host.matching.decode(host.matching.encode(host.session))
+    open()
+    state.different.protocol = 4
+    mail, parcels = {}, {}
+    press("Download from Ann")
+    both(3)
+    press("Change nothing")
+    both(3)
+    press("Match the host's mods")
+    both(6)
+    press("Trust Ann and apply all changes")
+    both(60)
+    same(table.concat(asked, ","), "4,4,4")
+    same(guest.restarted, "host")
+    guest.share.ask = real_ask
+end
+
 -- A host that doesn't keep to the rules.
 local function lies(...)
     get()

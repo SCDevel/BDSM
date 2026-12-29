@@ -17,9 +17,14 @@ use crate::config::ModSettings;
 use crate::fetch::WebAddress;
 use crate::options::{ModOption, OptionError, OptionValue, check_key};
 use crate::presets;
+use crate::session::{NEWEST_PROTOCOL, PROTOCOL};
 
 /// Name of the manifest file in each mod folder.
 pub const MANIFEST: &str = "mod.toml";
+
+/// Keys that BDSM 9.4.1-beta.1 and older don't know. They refuse a manifest that has one,
+/// whatever its value.
+const NEWER_KEYS: &[&str] = &["live_start", "presets_enabled"];
 
 /// UE4SS starts every mod that has this file, whatever BDSM's list says.
 const FORCE_START: &str = "enabled.txt";
@@ -367,6 +372,8 @@ pub struct InstalledMod {
     pub built_in: bool,
     /// Whether it can be started while the game runs: it says so, and is only made of Lua.
     pub live_start: bool,
+    /// The lowest protocol, see [`PROTOCOL`], of a BDSM that can read the manifest.
+    pub protocol: u32,
 }
 
 impl InstalledMod {
@@ -575,7 +582,15 @@ fn load(folder: &Path, settings: &BTreeMap<ModId, ModSettings>) -> Result<Instal
         assets_ready: true,
         built_in: false,
         live_start,
+        protocol: protocol_of(&text),
     })
+}
+
+/// Returns the lowest protocol of a BDSM that can read this manifest.
+fn protocol_of(manifest: &str) -> u32 {
+    let newer = toml::from_str::<toml::Table>(manifest)
+        .is_ok_and(|table| NEWER_KEYS.iter().any(|key| table.contains_key(*key)));
+    if newer { NEWEST_PROTOCOL } else { PROTOCOL }
 }
 
 /// Whether UE4SS runs nothing but Lua for the mod. Its `RestartMod` also starts C++ code of
@@ -941,6 +956,26 @@ mod tests {
             .map(|item| item.manifest.id.as_str())
             .collect();
         assert_eq!(able, ["live"]);
+    }
+
+    #[test]
+    fn manifests_that_older_versions_refuse_have_a_newer_protocol() {
+        let option = "[options.live_start]\nname = \"X\"\ntype = \"toggle\"\ndefault = true\n";
+        for (extra, wanted) in [
+            ("", PROTOCOL),
+            ("settings_page = true\n", PROTOCOL),
+            ("# live_start = true\n", PROTOCOL),
+            (option, PROTOCOL),
+            // The key alone is too much for them, even with the usual value.
+            ("live_start = true\n", NEWEST_PROTOCOL),
+            ("live_start = false\n", NEWEST_PROTOCOL),
+            ("presets_enabled = true\n", NEWEST_PROTOCOL),
+            ("presets_enabled = false\n", NEWEST_PROTOCOL),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            add_mod(root.path(), "hud", &(manifest("hud") + extra));
+            assert_eq!(load(root.path()).installed[0].protocol, wanted, "{extra}");
+        }
     }
 
     #[test]

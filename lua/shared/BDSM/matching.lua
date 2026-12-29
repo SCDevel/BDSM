@@ -31,6 +31,15 @@ function matching.code(session, mode)
     return ("%dx%08x"):format(#list, sum)
 end
 
+-- Returns the lowest protocol of a BDSM that can use all of these mods.
+function matching.protocol(session, mode)
+    local protocol = session.protocol
+    for _, mod in ipairs(session.mods) do
+        if counts(mod, mode) then protocol = math.max(protocol, mod.protocol or 0) end
+    end
+    return protocol
+end
+
 -- Lists the mods that everyone needs, such as "zombies_extended=0.7.0=b25e57aa". Empty
 -- if there are none.
 local function describe(session, mode)

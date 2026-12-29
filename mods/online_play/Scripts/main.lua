@@ -97,7 +97,7 @@ function actions.join_friend(id, say, joining, attempts)
     local problem, different = presence.problem(session, hosted, found.mods)
     if different then
         hosting.state.different = { friend = id, name = found.name, mode = hosted.mode,
-            wanted = hosted.mods ~= "0" and found.mods or {} }
+            protocol = hosted.protocol, wanted = hosted.mods ~= "0" and found.mods or {} }
         hosting.changed()
         return say("Your mods don't match those of " .. found.name .. ".", "FRIENDS")
     end

@@ -8,6 +8,14 @@ Ticking a supported Lua mod can also start it in the main lobby, while you are a
 
 Turning a mod on also enables its dependencies for the next restart. They must already be running for the selected mod to start immediately. The page says if a dependency is missing. If a mod is enabled but cannot start in the current session, use RESTART after resolving any missing files or dependencies. If the menu asks you to return to the lobby, you can try again there by unticking and ticking the mod.
 
+If a mod is on but not running, the line below it says why, and whether a restart is needed:
+
+- **Requires ... / Required files are missing:** turn on or install the mod that it needs, or press DOWNLOAD. A restart alone doesn't help.
+- **It can't be started while the game runs, Version ... is loaded at the next start, Its files were changed since the game started:** restart Bodycam.
+- **It failed to start, UE4SS could not start it, It did not confirm its start:** the mod is marked ERROR. Look in `data/ue4ss/UE4SS.log`. BDSM doesn't try again until the next start.
+
+Changed files are found when you tick the mod, not while it is running.
+
 **Files from websites:** some mods need files that they don't bring along. BDSM checks these when you turn the mod on. If any are missing or don't match, it shows the files, their size and their websites, and downloads them only if you agree. The website sees your IP address, as with any download.
 
 **Updates:** press CHECK on the MODS page to look for newer versions of your mods. If you turned on updates of BDSM under ABOUT, this also happens once per start. UPDATE shows what would be installed and asks you first. Not every mod supports this.
@@ -37,6 +45,8 @@ When you press JOIN on the FRIENDS page and your mods differ, a page shows what 
 
 You can also decide for each mod.
 
+If the host uses a mod that your version of BDSM can't read, you are told to update BDSM instead, and nothing is downloaded. BDSM 9.4.1-beta.1 and older only say that the host uses a different version of BDSM. If the host's version is too old for yours, the host has to update.
+
 Mods are only sent between Steam friends, directly from the host, and only while the host's game is open to others. BDSM checks that you get the same files the host uses, but not what they do. Mods with DLLs or other Windows programs get an extra warning, because they can also get around BDSM's network block. Hosts can turn this off with "Mod sync" under "Host a game" on the PLAY page.
 
 ## Mods that come with BDSM
@@ -55,7 +65,7 @@ Repairs problems of Bodycam itself. It is on until you turn it off, and each fix
 
 This mod is off until you turn it on. To start the copy that was installed when Bodycam launched, tick it on the MODS page in the solo main lobby. Wait for its row to turn green before opening a party or starting a match.
 
-The updated mod requires a BDSM build that supports `live_start`. BDSM 9.4.1-beta.1 rejects the new manifest field when loading the mod or installing a copy through SYNC MODS. When a Steam host uses this mod, joining a zombies match or a lobby party requires the same copy. For a match already running in another mode, the join check skips Zombies. The host's settings count, except for the health indicators.
+The updated mod requires a BDSM build that supports `live_start`. BDSM 9.4.1-beta.1 and older can't load it, and can't join a Steam game that needs it. When a Steam host uses this mod, joining a zombies match or a lobby party requires the same copy. For a match already running in another mode, the join check skips Zombies. The host's settings count, except for the health indicators.
 
 - **Difficulty:** Easy, Normal and Hard change ammo, boxes and special ammo together.
 - **Ammo:** guns have a limited number of magazines. Hold R to see all rounds that are left. Walk over dead zombies to find ammo.

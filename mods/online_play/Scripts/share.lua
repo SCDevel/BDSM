@@ -2,6 +2,9 @@
 --
 -- Messages on the first channel are short texts:
 --   guest: "G2 <mod> <hash>"    asks what a mod is like
+--          "G3 <protocol> <mod> <hash>"
+--                               the same, if the host announced a protocol above OLD, which
+--                               this guest can use too
 --          "Y"                  the player agreed, so the parts can follow
 --          "A <number>"         this part is saved
 --          "C"                  finished, or not interested any more
@@ -22,6 +25,7 @@ local STEP = 50 -- milliseconds
 local PART = 256 * 1024 -- bytes, the same as in src/share.rs
 local AHEAD = 2 -- parts on their way at the same time
 local AT_ONCE = 8 -- messages per step
+local OLD = 3 -- the protocol of guests that ask with G2, see presence.lua
 -- How many steps to wait before giving up.
 local QUIET = 400 -- for the first answer
 local SLOW = 1200 -- for the next part, or for Steam to take one
@@ -60,9 +64,18 @@ end
 
 local function asked(friend, text)
     if uploads[friend] and not uploads[friend].size then return end -- still packing
-    local id, hash = text:match("^G2 ([%w_-]+) (%x+)$")
+    local protocol, id, hash = text:match("^G3 (%d%d?%d?) ([%w_-]+) (%x+)$")
+    if not id then
+        protocol, id, hash = OLD, text:match("^G2 ([%w_-]+) (%x+)$")
+    end
     local mod = id and share.find(id)
     if not mod or #hash < 8 or mod.hash:sub(1, #hash) ~= hash then return refuse(friend, "gone") end
+    -- The guest didn't see the protocol that this mod needs, and may be unable to install it.
+    -- Joining again tells what to do; older versions of BDSM only know this reason.
+    if (mod.protocol or OLD) > tonumber(protocol) then
+        log("not sending " .. id .. ": the guest has to join again, or needs a newer version of BDSM")
+        return refuse(friend, "gone")
+    end
     local upload = { mod = mod, quiet = 0, sent = 0, saved = 0 }
     uploads[friend] = upload
     launcher.send({ action = "pack-mod", id = id }, function(ok, message)
@@ -204,9 +217,10 @@ function share.contacted(friend)
 end
 
 -- Asks the friend who hosts about a mod. `wanted`: its version and the start of
--- its hash. Calls `job.offered(offer)` with the `size`, the `unpacked` size, whether
--- it has `programs`, and the whole `hash`. With `job.more`, another question follows,
--- so the host is not told that this was all. After `share.agree`, calls
+-- its hash. `job.protocol`: what the host announced, if known. Calls `job.offered(offer)`
+-- with the `size`, the `unpacked` size, whether it has `programs`, and the whole `hash`.
+-- With `job.more`, another question follows, so the host is not told that this was all.
+-- After `share.agree`, calls
 -- `job.progress(bytes)`, and at the end `job.done(ok, message)`, with the offer if it
 -- worked.
 function share.ask(friend, id, wanted, job)
@@ -215,7 +229,9 @@ function share.ask(friend, id, wanted, job)
     job.friend, job.id, job.version, job.wanted = friend, id, wanted.version, wanted.hash
     job.quiet, job.saved = 0, 0
     download = job
-    if not steam.send(friend, ("G2 %s %s"):format(id, wanted.hash)) then
+    local protocol = job.protocol or OLD
+    local form = protocol > OLD and "G3 " .. protocol or "G2"
+    if not steam.send(friend, ("%s %s %s"):format(form, id, wanted.hash)) then
         finish(false, "Steam could not connect to the host. Try again.")
     end
 end

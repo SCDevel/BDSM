@@ -2,6 +2,9 @@
 -- "2;7777;27627648;0;tdm;TDM_Airsoft" with the protocol, port, game build, a code
 -- for the mods that everyone needs, mode and map. A second text lists those mods, see
 -- BDSM/matching.lua. Both come from another computer, so they are checked.
+--
+-- The protocol is higher than usual if one of those mods can't be read by older versions of
+-- BDSM. They refuse any protocol but their own, so they don't download such a mod.
 
 local maps = require("BDSM.maps")
 local matching = require("BDSM.matching")
@@ -13,8 +16,8 @@ local ANY = "any" -- in place of the mode in a party, where any mode can follow
 -- `mode` is nil if it isn't known, or can still change.
 function presence.encode(session, map, mode)
     return table.concat({
-        session.protocol, session.running_port, session.build, matching.code(session, mode), mode or ANY,
-        map:match("([%w_]+)$"),
+        matching.protocol(session, mode), session.running_port, session.build, matching.code(session, mode),
+        mode or ANY, map:match("([%w_]+)$"),
     }, ";")
 end
 
@@ -35,7 +38,13 @@ end
 -- the host lists, if known. If something can be done about mods that differ, also
 -- returns the list of those.
 function presence.problem(session, game, wanted)
-    if game.protocol ~= session.protocol or not game.port then
+    if game.protocol > session.newest_protocol then
+        return "Can't join: the host or its mods require a newer version of BDSM. Update BDSM, then join again."
+    end
+    if game.protocol < session.protocol then
+        return "Can't join: the host uses an older version of BDSM. The host has to update BDSM."
+    end
+    if not game.port then
         return "Can't join: the host uses a different version of BDSM. All players need the same version."
     end
     if game.build ~= session.build then

@@ -18,13 +18,29 @@ local pending = {} -- by ID, until it is known how it went
 -- Mods that UE4SS was told to start, by ID. Never twice, as what the first try registered
 -- would still be there; except if the mod was turned off before it did anything.
 local tried = {}
+-- What the MODS page shows until the game closes, by ID.
+local failures = {}  -- why a start didn't work after UE4SS was asked
+local refusals = {}  -- why the mod could not start, although nothing is wrong with it
+local confirmed = {} -- mods that said that they run
+
+local LOG = "data/ue4ss/UE4SS.log"
+
+-- Why this session can't start the mod, whatever else the player does, or nil.
+local function obstacle(session, mod)
+    -- The files of another copy are only put in place at the next start.
+    if mod.installed then return "Version " .. mod.installed.version .. " is loaded at the next start" end
+    if session.safe and mod.built_in ~= true then return "Mods are disabled for this session" end
+    if mod.live_start ~= true then return "It can't be started while the game runs" end
+    if type(RestartMod) ~= "function" then return "UE4SS can't start mods while the game runs" end
+end
+
+-- Whether files or mods that it needs are missing or off. The MODS page shows which.
+local function incomplete(session, mod)
+    return mod.assets_ready == false or installed.unmet(session, mod) ~= nil
+end
 
 local function supported(session, mod)
-    return mod.live_start == true and mod.status == "on" and not mod.running
-        -- The files of another copy are only put in place at the next start.
-        and not mod.installed and mod.assets_ready ~= false
-        and (not session.safe or mod.built_in == true)
-        and not installed.unmet(session, mod) and type(RestartMod) == "function"
+    return mod.status == "on" and not mod.running and not incomplete(session, mod) and not obstacle(session, mod)
 end
 
 -- The name of a mod that this one needs and that doesn't run yet, or nil.
@@ -33,6 +49,37 @@ local function waits_for(session, mod)
         local other = installed.find(session, id)
         if not other or not other.running then return other and other.name or id end
     end
+end
+
+-- Whether the mod is on, but starting it during this session failed.
+function live.failed(mod)
+    return mod.status == "on" and not mod.running and not pending[mod.id] and failures[mod.id] ~= nil
+end
+
+-- Why a mod that is on and has all it needs doesn't run, and what to do about it.
+local function reason_to_wait(session, mod)
+    local reason = obstacle(session, mod) or failures[mod.id] or refusals[mod.id]
+    local needed = not reason and waits_for(session, mod)
+    if needed then reason = needed .. " is not running yet" end
+    if reason then return reason .. ". Restart required." end
+    return (starting.refusal() or "Turn it off and on again to start it now, or restart Bodycam") .. "."
+end
+
+-- What the MODS page shows below a mod if its box alone doesn't tell whether it runs, or nil.
+function live.status(session, mod)
+    local on = mod.status == "on"
+    if mod.running then
+        if not on then return "Running until Bodycam closes. Off from the next start." end
+        if mod.installed then return "Running now. " .. obstacle(session, mod) .. ". Restart required." end
+        return confirmed[mod.id] and "Running now. Started without a restart." or nil
+    end
+    if not on then
+        return mod.installed and obstacle(session, mod) .. " if the mod is turned on." or nil
+    end
+    if pending[mod.id] then return "Starting. Not confirmed as running yet." end
+    -- The page shows what is missing. A restart alone doesn't help.
+    if incomplete(session, mod) then return nil end
+    return "Turned on, but not running. " .. reason_to_wait(session, mod)
 end
 
 -- Calls `done(status)` with the mod's answer, or nil if there was none.
@@ -75,9 +122,16 @@ function live.start(session, mod, message, done)
     pending[mod.id] = true
     done("Starting " .. mod.name .. "...")
     launcher.send({ action = "check-live-start", id = mod.id }, function(ok, problem)
-        if not ok then return finish(("%s. It can't start now: %s."):format(message, (problem:gsub("%.$", "")))) end
+        refusals[mod.id] = nil
+        if not ok then
+            problem = problem:gsub("%.$", "")
+            refusals[mod.id] = problem:gsub("^%l", string.upper)
+            return finish(("%s. It can't start now: %s."):format(message, problem))
+        end
         -- The player may have turned it off or gone elsewhere meanwhile.
         if not supported(session, mod) or waits_for(session, mod) then
+            -- Drawn again, so that the page doesn't go on saying that it starts.
+            if mod.status == "on" then return finish(message) end
             pending[mod.id] = nil
             return
         end
@@ -89,6 +143,7 @@ function live.start(session, mod, message, done)
         core.set(name, core.ASKED)
         if not core.try("starting " .. mod.id, RestartMod, mod.id) then
             core.set(name, "")
+            failures[mod.id] = "UE4SS could not start it. Details are in " .. LOG
             return finish(message .. ". It could not be started now. Restart required.")
         end
         wait(name, function(status)
@@ -100,6 +155,14 @@ function live.start(session, mod, message, done)
             end
             if status ~= core.RUNNING then
                 print(("[BDSM] %s did not start: %s\n"):format(mod.id, status or "no answer"))
+                if status == core.REFUSED then
+                    refusals[mod.id] = "The main lobby was left, or a game or party was opened, before it could start"
+                elseif status == core.FAILED then
+                    failures[mod.id] = "It failed to start. Details are in " .. LOG
+                else
+                    failures[mod.id] = ("It did not confirm its start within %d seconds. Check %s")
+                        :format(STEP * PATIENCE // 1000, LOG)
+                end
                 -- The player was told already that it is off.
                 if mod.status ~= "on" then
                     pending[mod.id] = nil
@@ -107,7 +170,7 @@ function live.start(session, mod, message, done)
                 end
                 return finish(mod.name .. " could not be started now. Restart required.")
             end
-            mod.running = true
+            mod.running, confirmed[mod.id] = true, true
             -- Other mods compare it with those of other players from now on.
             installed.tell(session)
             print(("[BDSM] %s runs now\n"):format(mod.id))

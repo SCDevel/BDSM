@@ -658,6 +658,7 @@ same(waved, 3)
 
 -- The pages of Online Play. `draw` returns the rows as the menu gets them, and what they do.
 core.session = function() return session end
+session.protocol, session.newest_protocol = 1, 2
 local hosting, guests = require("hosting"), require("guests")
 local mine = require("session")
 local typed = {}
@@ -781,7 +782,7 @@ guests.list = real_list
 -- What a host tells others, and who can join.
 local presence, matching = require("presence"), require("BDSM.matching")
 local function player(change)
-    local result = { protocol = 1, build = "276", running_port = 7778, mods = {
+    local result = { protocol = 1, newest_protocol = 2, build = "276", running_port = 7778, mods = {
         { id = "b", name = "Bees", version = "1.0", hash = "b2222222222", required = true, running = true, status = "on", modes = {} },
         { id = "a", name = "Ants", version = "2.1", hash = "a1111111111", required = true, running = true, status = "on", modes = {} },
         { id = "c", name = "Cats", version = "1.0", hash = "c3", required = false, running = true, status = "on", modes = {} },
@@ -862,6 +863,33 @@ end
 same(join(with_zombies(), with_zombies(), "zb"), "")
 same(join(with_zombies(), with_zombies(older), "zb"):find("Zombies: the host has version 1.0, you have 0.9.", 1, true) ~= nil, true)
 same(join(player(function(p) p.mods[1].hash = "x" end), player(), "tdm") ~= "", true) -- a mod for all modes
+
+-- A mod that older versions of BDSM can't read: they only accept their own protocol, so they
+-- are told before a download. Nobody else is kept out.
+do
+    local function newer(mod) mod.protocol = 2 end
+    local host = with_zombies(newer)
+    local function announced(player_, mode) return presence.decode(presence.encode(player_, "/Game/Asylum", mode)).protocol end
+    same(announced(host, "tdm"), 1) -- not needed here
+    same(announced(host, "zb"), 2)
+    same(announced(host, nil), 2)
+    same(announced(with_zombies(function(mod) mod.protocol = 1 end), "zb"), 1)
+    same(announced(with_zombies(function(mod) mod.protocol, mod.required = 2, false end), "zb"), 1)
+    same(announced(with_zombies(function(mod) mod.protocol, mod.running = 2, false end), "zb"), 1)
+    same(join(host, host, "zb"), "")
+    same(join(host, player(), "tdm"), "")
+
+    local game, list = presence.decode(presence.encode(host, "/Game/Asylum", "zb")), matching.decode(matching.encode(host, "zb"))
+    local _, different = presence.problem(player(), game, list)
+    same(different[1].kind, "missing") -- this version can download it
+    local problem
+    problem, different = presence.problem(player(function(p) p.newest_protocol = 1 end), game, list)
+    same(problem:find("Update BDSM", 1, true) ~= nil, true)
+    same(different, nil) -- so there is no page with downloads
+    problem, different = presence.problem(player(function(p) p.protocol, p.newest_protocol = 3, 4 end), game, list)
+    same(problem:find("The host has to update BDSM", 1, true) ~= nil, true)
+    same(different, nil)
+end
 same(presence.decode("1;7777;276;0;later;Map").mode, nil)
 for _, mode in ipairs(maps.MODES) do same(maps.is_mode(mode), true) end
 same(maps.mode_of_class("GM_TeamDeathMatch_C"), "tdm")

@@ -39,6 +39,7 @@ end
 local function get_one(host, item, keep, redraw)
     host.busy = "Asking " .. host.name .. " for the mod. Large mods can take a while..."
     share.ask(host.friend, item.id, item.host, {
+        protocol = host.protocol,
         offered = function(offer)
             change("confirm-changes", { from = host.name, get = { download_of(item, offer, keep) }, restore = {}, on = {},
                 off = {} }, function(yes, message)
@@ -94,6 +95,7 @@ local function carry_out(host, all, redraw)
             host.busy, host.installing, host.size, host.received = "Downloading " .. item.name .. "...", nil, offer.size, 0
             redraw()
             share.ask(host.friend, item.id, item.host, {
+                protocol = host.protocol,
                 more = index < #all.get,
                 offered = function(new)
                     if new.hash ~= offer.hash or new.size ~= offer.size or new.unpacked ~= offer.unpacked
@@ -170,6 +172,7 @@ local function sync(host, redraw)
             host.name, item.name, index, #all.get)
         redraw()
         share.ask(host.friend, item.id, item.host, {
+            protocol = host.protocol,
             more = true,
             offered = function(offer)
                 all.offers[index] = offer
@@ -232,8 +235,8 @@ local function draw_busy(page, host)
     page:button("Stop the download", "CANCEL", function() share.cancel("Download cancelled.") end)
 end
 
--- `state.different` is the host: the friend's ID as `friend`, the `name`, the `mode`, and
--- the mods as `wanted`. `redraw(message)` draws the page again.
+-- `state.different` is the host: the friend's ID as `friend`, the `name`, the `mode`, the
+-- `protocol`, and the mods as `wanted`. `redraw(message)` draws the page again.
 function mismatch.draw(page, state, redraw)
     local host = state.different
     if host.busy then return draw_busy(page, host) end

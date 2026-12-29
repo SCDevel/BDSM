@@ -42,7 +42,7 @@ function installed.mod(id) return installed.find({ mods = installed.list() }, id
 -- For BDSM and its own mods -----------------------------------------------------
 
 local SHARED = { "id", "name", "version", "hash", "original", "original_version", "required", "modes", "running", "status",
-    "installed", "needs", "assets_ready" }
+    "installed", "needs", "assets_ready", "protocol" }
 
 -- Tells all mods how things are now.
 function installed.tell(session)

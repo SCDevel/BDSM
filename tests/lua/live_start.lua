@@ -243,12 +243,31 @@ local function box(name)
     local one = inside(menu, row, name)
     return (one.ticked and "ticked" or "empty") .. (one.active and " green" or " grey")
 end
+local function value(name) return inside(menu, row, name).value end
+-- The text right below the mod: whether it runs, and why not.
+local function status(name)
+    return inside(menu, function()
+        for _, page in ipairs(require("pages").list(session)) do
+            local rows = page.title == "MODS" and page.rows(session, {}) or {}
+            for index, one in ipairs(rows) do
+                if one.title and one.label:find(name, 1, true) == 1 then
+                    local below = rows[index + 1]
+                    return below and below.child and below.text or nil
+                end
+            end
+        end
+        error("no mod " .. name)
+    end)
+end
 local function press(name)
     inside(menu, function() row(name).press(function(text) message = text end) end)
 end
 local function start_variable(id) return shared["bdsm:start:" .. id] end
 
 local ON = TITLE .. " is on from the next start"
+local WAITS = "Turned on, but not running. "
+local STARTING = "Starting. Not confirmed as running yet."
+local STARTED = "Running now. Started without a restart."
 
 -- Zombies Extended ------------------------------------------------------------------------
 
@@ -270,9 +289,11 @@ same(#restarts, 1)
 -- Asked, but UE4SS has not done it yet.
 same(message, "Starting " .. TITLE .. "...")
 same(box(TITLE), "ticked grey")
+same(status(TITLE), STARTING)
 same(mods_text(), "")
 press(TITLE) -- off, and on again: still one start
 advance(200)
+same(status(TITLE), nil)
 press(TITLE)
 advance(200)
 same(#restarts, 1)
@@ -288,6 +309,7 @@ if shared["bdsm:mods"] == told then has(mods_text(), "zombies_extended=0.10.0=ab
 advance(500)
 same(message, TITLE .. " is on and running.")
 same(box(TITLE), "ticked green")
+same(status(TITLE), STARTED)
 has(mods_text(), "zombies_extended=0.10.0=ab12ab12")
 same(table.concat(starts, ","), ZOMBIES)
 
@@ -315,10 +337,12 @@ press(TITLE)
 advance(500)
 same(saved[ZOMBIES], false)
 same(box(TITLE), "empty green")
+same(status(TITLE), "Running until Bodycam closes. Off from the next start.")
 press(TITLE)
 advance(500)
 same(message, ON)
 same(box(TITLE), "ticked green")
+same(status(TITLE), STARTED)
 same(#starts, 1)
 same(table.concat(registrations(ZOMBIES), "\n"), live_registrations)
 for _, line in ipairs(log) do assert(not line:find("lua:%d+:"), line) end
@@ -330,6 +354,7 @@ open_menu()
 same(table.concat(registrations(ZOMBIES), "\n"), live_registrations)
 same(start_variable(ZOMBIES), nil)
 same(box(TITLE), "ticked green")
+same(status(TITLE), nil) -- only a start from the menu is confirmed
 press(TITLE)
 advance(500)
 press(TITLE)
@@ -352,31 +377,59 @@ end
 
 begin(zombies({ live_start = false }))
 only_saved()
+same(status(TITLE), WAITS .. "It can't be started while the game runs. Restart required.")
 begin(zombies({ assets_ready = false }))
 only_saved()
+same(status(TITLE), nil) -- the row with DOWNLOAD says it
+has(inside(menu, row, "Can't run. Required files").label, "missing")
 begin(zombies())
 description.safe = true
 only_saved()
+same(status(TITLE), WAITS .. "Mods are disabled for this session. Restart required.")
 begin(zombies())
 RestartMod = nil
 only_saved()
+same(status(TITLE), WAITS .. "UE4SS can't start mods while the game runs. Restart required.")
 
 -- Another copy waits for the next start.
 begin(zombies())
 open_menu()
 session.mods[1].installed = { version = "0.11.0", hash = "cd" }
+same(status(TITLE), "Version 0.11.0 is loaded at the next start if the mod is turned on.")
 press(TITLE)
 advance(1000)
 same(saved[ZOMBIES], true)
 same(message, ON)
 same(#starts, 0)
+same(status(TITLE), WAITS .. "Version 0.11.0 is loaded at the next start. Restart required.")
+same(value(TITLE), "RESTART")
+session.mods[1].running = true
+same(status(TITLE), "Running now. Version 0.11.0 is loaded at the next start. Restart required.")
+
+-- Another copy arrives while BDSM.exe looks at the files: the page doesn't go on waiting.
+begin(zombies())
+open_menu()
+check_delay = 500
+press(TITLE)
+advance(300)
+same(status(TITLE), STARTING)
+session.mods[1].installed = { version = "0.11.0", hash = "cd" }
+advance(1000)
+same(message, ON)
+same(#starts, 0)
+same(status(TITLE), WAITS .. "Version 0.11.0 is loaded at the next start. Restart required.")
 
 -- Mods that it needs have to run already.
 begin(zombies({ needs = { "lib" } }), describe("lib", "Library"))
 only_saved("Library is not running yet. Restart required.")
 same(saved.lib, true)
+same(status(TITLE), WAITS .. "Library is not running yet. Restart required.")
+press("Library")
+advance(500)
+same(status(TITLE), "Can't run. Requires Library (turned off).")
 begin(zombies({ needs = { "lib" } }))
 only_saved("Can't run. Requires lib (not installed)")
+same(status(TITLE), "Can't run. Requires lib (not installed).")
 begin(zombies({ needs = { "lib" } }), describe("lib", "Library", { status = "on" }))
 open_menu()
 press(TITLE)
@@ -400,9 +453,11 @@ for _, go in ipairs({
     go()
     only_saved("in the main lobby")
     same(table.concat(requests, ","), "enable-mod")
+    has(status(TITLE), WAITS .. "To start it without a restart")
 end
 -- It can be tried again there.
 map, driver, shared["bdsm:travel"] = LOBBY, nil, false
+same(status(TITLE), WAITS .. "Turn it off and on again to start it now, or restart Bodycam.")
 press(TITLE)
 advance(300)
 press(TITLE)
@@ -424,12 +479,16 @@ same(#starts, 0)
 begin(zombies())
 check_answer = { false, "its files were changed since the game started" }
 only_saved("It can't start now: its files were changed since the game started.")
+same(status(TITLE), WAITS .. "Its files were changed since the game started. Restart required.")
+same(value(TITLE), nil)
 check_answer = { true, "" }
 press(TITLE)
 advance(300)
+same(status(TITLE), nil)
 press(TITLE)
 advance(1000)
 same(box(TITLE), "ticked green")
+same(status(TITLE), STARTED)
 
 -- Turned off while BDSM.exe looks at the files.
 begin(zombies())
@@ -528,16 +587,25 @@ same(box(TITLE), "empty green")
 -- Failures ------------------------------------------------------------------------------------
 
 -- Turns the mod off and on again: it is not started twice in one session.
-local function not_again()
+-- The page shows the reason whenever the mod is on, and `shown` next to its name.
+local function not_again(reason, shown)
     local before = #starts + #restarts
+    local wanted = WAITS .. reason .. ". Restart required."
+    same(status(TITLE), wanted)
+    same(value(TITLE), shown)
     press(TITLE)
     advance(500)
+    same(status(TITLE), nil)
+    same(value(TITLE), nil)
     press(TITLE)
     advance(500)
     same(#starts + #restarts, before)
     same(box(TITLE), "ticked grey")
     has(message, "It could not be started before. Restart required.")
+    same(status(TITLE), wanted)
+    same(value(TITLE), shown)
 end
+local TIMED_OUT = "It did not confirm its start within 10 seconds. Check data/ue4ss/UE4SS.log"
 
 -- UE4SS refuses.
 begin(zombies())
@@ -548,7 +616,7 @@ advance(1000)
 has(message, "It could not be started now. Restart required.")
 same(box(TITLE), "ticked grey")
 same(start_variable(ZOMBIES), "")
-not_again()
+not_again("UE4SS could not start it. Details are in data/ue4ss/UE4SS.log", "ERROR")
 
 -- UE4SS takes too long. When it starts the mod after all, that does nothing.
 begin(zombies())
@@ -562,7 +630,7 @@ advance(1000)
 same(#starts, 1)
 same(#registrations(ZOMBIES), 0)
 same(box(TITLE), "ticked grey")
-not_again()
+not_again(TIMED_OUT, "ERROR")
 
 -- The player went to a match before UE4SS started the mod.
 begin(zombies())
@@ -576,7 +644,7 @@ same(start_variable(ZOMBIES), "refused")
 same(#registrations(ZOMBIES), 0)
 same(message, TITLE .. " could not be started now. Restart required.")
 map = LOBBY
-not_again()
+not_again("The main lobby was left, or a game or party was opened, before it could start") -- not the mod's fault
 
 -- main.lua has a mistake.
 begin(zombies())
@@ -585,7 +653,7 @@ mains[ZOMBIES] = function() error("a mistake") end
 press(TITLE)
 advance(11000)
 same(message, TITLE .. " could not be started now. Restart required.")
-not_again()
+not_again(TIMED_OUT, "ERROR")
 
 -- The mod fails halfway: what it registered stays with UE4SS, but does nothing, and the menu
 -- shows nothing of it.
@@ -641,7 +709,7 @@ run_loops(ZOMBIES)
 same(calls, 0)
 functions_are_back()
 has(table.concat(log), "broken")
-not_again()
+not_again("It failed to start. Details are in data/ue4ss/UE4SS.log", "ERROR")
 
 -- The same without a mistake: callbacks get through, with their results.
 begin(zombies())

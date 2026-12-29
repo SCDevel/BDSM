@@ -17,6 +17,11 @@ use crate::share::Backup;
 /// Version of the comparison between players. Raise it when its meaning changes.
 pub const PROTOCOL: u32 = 3;
 
+/// The newest version that this BDSM can join. A host only announces more than [`PROTOCOL`]
+/// if a mod that everyone needs has a `mod.toml` that older versions of BDSM can't read, see
+/// [`InstalledMod::protocol`]. They then refuse to join before they download it.
+pub const NEWEST_PROTOCOL: u32 = 4;
+
 /// What else the menu gets to know.
 #[derive(Debug)]
 pub struct Extras {
@@ -53,7 +58,7 @@ pub fn to_lua(
         .map(|host| quote(host.as_str()))
         .collect();
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
         quote(KNOWN_VERSION),
@@ -149,7 +154,7 @@ fn add_mod(
     // Writing to a String can't fail.
     let _ = writeln!(
         text,
-        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, live_start = {}, presets_enabled = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
+        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, live_start = {}, presets_enabled = {}, protocol = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
         quote(manifest.id.as_str()),
         quote(&manifest.name),
         quote(manifest.version.as_str()),
@@ -168,6 +173,7 @@ fn add_mod(
         item.built_in,
         item.live_start,
         manifest.presets_enabled,
+        item.protocol,
         assets.join(", "),
     );
     for (key, option) in &manifest.options {
@@ -323,6 +329,7 @@ mod tests {
                 assets_ready: false,
                 built_in: false,
                 live_start: true,
+                protocol: NEWEST_PROTOCOL,
             }],
             broken: vec![BrokenMod {
                 folder: "x".to_owned(),
@@ -369,12 +376,13 @@ mod tests {
             r#"local_address = "127.0.0.1""#,
             r#"allowed_hosts = { "example.com" }"#,
             r#"hash = "abc", original = "def", original_version = "1.0""#,
+            "protocol = 3,\n  newest_protocol = 4,",
             "share_mods = true",
             r#"player_id = "0123456789abcdef0123456789abcdef""#,
             "safe = true",
             r#"join = "765""#,
             r#"{ id = "ffffffffffffffffffffffffffffffff", name = "Eve" }"#,
-            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, assets = { "a/b.wav" }"#,
+            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, protocol = 4, assets = { "a/b.wav" }"#,
             r#"assets_dir = "assets""#,
             r#"{ file = nil, name = "Fast", values = { ["speed"] = 2.0 } }"#,
             r#"{ file = "gun.x.toml", name = "From a friend", values = { ["look"] = "b" } }"#,
