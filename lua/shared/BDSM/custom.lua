@@ -1,0 +1,243 @@
+-- Maps and game modes of mods, and the matches on them. See docs/api/maps-and-modes.md.
+--
+-- The host knows from `core.OPENING` that a match is on one of this mod's maps or in one of its
+-- modes. A guest asks the host's copy of the mod.
+
+local channel = require("BDSM.channel")
+local core = require("BDSM.core")
+local game = require("BDSM.game")
+local maps = require("BDSM.maps")
+local UEHelpers = require("UEHelpers")
+local zones = require("BDSM.zones")
+
+local custom = {}
+
+local ASK_EVERY, ASK_TIMES = 1000, 120 -- milliseconds; a guest is let in after the password
+
+local own = { map = {}, mode = {} } -- of this mod, by ID
+local owner -- the mod's ID
+local match -- the one that runs now
+local arrived_in -- the address of the world for which this is known
+local seen -- the number of the last opening that was looked at
+
+-- Matches ---------------------------------------------------------------------
+
+local Match = {}
+Match.__index = Match
+
+-- The world of the match, or nil when it is over.
+local function world_of(self)
+    if self ~= match then return nil end
+    local world = UEHelpers.GetWorld()
+    return core.valid(world) and world:GetAddress() == arrived_in and world or nil
+end
+
+-- The same, if this player is in charge of the rules.
+local function rules(self) return self.role ~= "guest" and world_of(self) or nil end
+
+---Whether this match still goes on. What belongs to its map is gone when it is over.
+---@return boolean
+function Match:is_running() return world_of(self) ~= nil end
+
+---Calls `run` again and again, on the game thread, until the match is over or `run` returns true.
+---@param milliseconds number
+---@param run fun(): boolean?
+function Match:every(milliseconds, run)
+    if type(milliseconds) ~= "number" or milliseconds < 1 then error("the time must be at least 1 millisecond", 2) end
+    if type(run) ~= "function" then error("`every` needs a function", 2) end
+    local loop
+    local work = core.repeated("a loop of a match", function()
+        if not self:is_running() or run() == true then CancelDelayedAction(loop) end
+    end)
+    loop = LoopInGameThreadWithDelay(math.floor(milliseconds), work)
+end
+
+local function check_event(name)
+    if type(name) ~= "string" or #name > 64 or not name:find("^[%w_.-]+$") then
+        error("the name of an event can have up to 64 letters, digits, dots, - and _", 3)
+    end
+end
+
+local function tell(self, name, value)
+    for _, part in ipairs(self.parts) do
+        for _, run in ipairs(part.events[name] or {}) do
+            core.try("event " .. name, run, { name = name, value = value, match = self })
+        end
+    end
+end
+
+---Starts an event, for this player and all guests. Only the host can do this.
+---@param name string
+---@param value? string a text for the functions that are called
+---@return boolean fired false for guests, and when the match is over
+function Match:fire(name, value)
+    check_event(name)
+    if value ~= nil and type(value) ~= "string" then error("the value of an event must be a text", 2) end
+    if not rules(self) then return false end
+    channel.tell(owner .. "/event", name .. (value and "\n" .. value or ""))
+    tell(self, name, value)
+    return true
+end
+
+---Lets zombies find their way in a box, also on what a mod placed there.
+---@param options { place: table, size: table } the centre and the size of the box, in centimetres
+---@return table? ground with `remove()`; nil for guests, and when the match is over
+function Match:walkable(options)
+    zones.check_box(options)
+    local world = rules(self)
+    return world and zones.walkable(world, options) or nil
+end
+
+---Makes a zone in which zombies appear, as part of the game's waves, while a player is in it.
+---@param options { place: table, size: table, spawns: table[] } the centre and the size of the
+---zone, and the places in it where zombies appear, in centimetres
+---@return table? zone with `remove()`; nil for guests, and when the match is over
+function Match:zombie_zone(options)
+    zones.check_zone(options)
+    local world = rules(self)
+    return world and zones.add(world, options) or nil
+end
+
+local function begin(map, mode, role)
+    local parts = {}
+    if map then parts[1] = map end
+    if mode then parts[#parts + 1] = mode end
+    if #parts == 0 then return end
+    match = setmetatable({ map = map and map.id, mode = mode and mode.id, role = role, parts = parts }, Match)
+    for _, part in ipairs(parts) do
+        if part.on_start then core.try("starting " .. part.name, part.on_start, match) end
+    end
+end
+
+-- Which map and mode -----------------------------------------------------------
+
+local function ask(world, left)
+    local now = UEHelpers.GetWorld()
+    if left == 0 or match or arrived_in ~= world or not core.valid(now) or now:GetAddress() ~= world then return end
+    channel.tell(owner .. "/match", "which")
+    ExecuteInGameThreadWithDelay(ASK_EVERY, function() ask(world, left - 1) end)
+end
+
+local function answer(controller)
+    -- Not yet known on a new map: the guest asks again.
+    local world = UEHelpers.GetWorld()
+    if not core.valid(world) or world:GetAddress() ~= arrived_in then return end
+    channel.tell(owner .. "/match", match and (match.map or "") .. ";" .. (match.mode or "") or ";", controller)
+end
+
+local function told(text)
+    if match or not arrived_in or game.now().role ~= "guest" then return end
+    local map, mode = text:match("^([%w_-]*);([%w_-]*)$")
+    if not map then return end
+    if map == "" and mode == "" then
+        arrived_in = nil -- stops asking
+        return
+    end
+    begin(own.map[map], own.mode[mode], "guest")
+end
+
+local function arrive(now)
+    match = nil
+    arrived_in = UEHelpers.GetWorld():GetAddress()
+    local opened = core.unpack(core.get(core.OPENING)) or {}
+    local new = opened.number ~= seen
+    seen = opened.number
+    if now.place ~= "match" then return end
+    if now.role == "guest" then return ask(arrived_in, ASK_TIMES) end
+    maps.set_ground(false) -- for the map that a vote may choose
+    -- After a map vote, the game goes on without BDSM: that is one of its own maps again.
+    if not new or not opened.path or opened.path:match("[^/]+$") ~= now.map then return end
+    begin(own.map[opened.map], own.mode[opened.mode], now.role)
+end
+
+local function watch(id)
+    if owner then return end
+    owner = id
+    seen = (core.unpack(core.get(core.OPENING)) or {}).number
+    channel.listen(id .. "/match", function(text, controller)
+        if controller then answer(controller) else told(text) end
+    end)
+    channel.listen(id .. "/event", function(text, controller)
+        if controller or not match or match.role ~= "guest" then return end
+        local name, value = text:match("^([%w_.-]+)\n(.*)$")
+        tell(match, name or text, value)
+    end)
+    game.on_arrive(arrive)
+end
+
+-- Adding ------------------------------------------------------------------------
+
+local Entry = {}
+Entry.__index = Entry
+
+---Calls `run` for an event, on the computers of all players who have the mod.
+---@param name string
+---@param run fun(event: { name: string, value: string?, match: table }) on the game thread
+function Entry:on_event(name, run)
+    check_event(name)
+    if type(run) ~= "function" then error("the event '" .. name .. "' needs a function", 2) end
+    self.events[name] = self.events[name] or {}
+    table.insert(self.events[name], run)
+end
+
+local function check(kind, options)
+    if type(options) ~= "table" then error("a " .. kind .. " needs a table with its details", 3) end
+    if type(options.id) ~= "string" or #options.id > 40 or not options.id:find("^[a-z0-9][a-z0-9_-]*$") then
+        error("the id of a " .. kind .. " can have up to 40 small letters, digits, - and _", 3)
+    end
+    if type(options.name) ~= "string" or not options.name:find("%S") or #options.name > 40 then
+        error("a " .. kind .. " needs a name of up to 40 characters", 3)
+    end
+    if options.on_start ~= nil and type(options.on_start) ~= "function" then error("`on_start` must be a function", 3) end
+end
+
+local function add(kind, mod, options, shared)
+    shared.kind, shared.mod, shared.id, shared.name = kind, mod, options.id, core.plain(options.name)
+    local problem = maps.add(shared)
+    if problem then error(problem, 3) end
+    watch(mod)
+    local entry = setmetatable({ id = options.id, name = shared.name, on_start = options.on_start, events = {} }, Entry)
+    own[kind][options.id] = entry
+    return entry
+end
+
+---Adds a map. It is built on one of the game's own maps.
+---@param mod string the id of your mod. The mod needs `side = "required"`.
+---@param options { id: string, name: string, base: string, modes: string[]?, on_start: fun(match: table)? }
+---`base` is a map of the game, `modes` are as in `bdsm host` and only `zb` if left out.
+---`on_start` is called in each match on this map, for the host and for guests.
+---@return table map with `on_event`
+function custom.add_map(mod, options)
+    local item = core.find_mod(mod)
+    check("map", options)
+    if not item.required then error('a mod with a map needs side = "required" in mod.toml', 2) end
+    local base = maps.game_map(options.base)
+    if not base then error("`base` must be a map of the game", 2) end
+    local modes = options.modes or { "zb" }
+    if type(modes) ~= "table" or #modes == 0 then error("`modes` must be a list with at least one mode", 2) end
+    for _, mode in ipairs(modes) do
+        if not maps.is_mode(mode) then error("unknown mode '" .. tostring(mode) .. "'", 2) end
+    end
+    return add("map", mod, options, { base = base, modes = modes })
+end
+
+---Adds a game mode: one of the game's modes, with the rules of your mod on top.
+---@param mod string the id of your mod
+---@param options { id: string, name: string, base: string, maps: string[]?, on_start: fun(match: table)? }
+---`base` is a mode as in `bdsm host`. `maps` are names of the game's maps and IDs of maps from
+---mods; if left out, all maps that have `base`.
+---@return table mode with `on_event`
+function custom.add_mode(mod, options)
+    core.find_mod(mod)
+    check("mode", options)
+    if not maps.is_mode(options.base) then error("`base` must be a mode of the game, for example tdm", 2) end
+    local list
+    if options.maps ~= nil then
+        if type(options.maps) ~= "table" or #options.maps == 0 then error("`maps` must be a list with at least one map", 2) end
+        list = {}
+        for index, name in ipairs(options.maps) do list[index] = maps.game_map(name) or tostring(name) end
+    end
+    return add("mode", mod, options, { base = options.base, maps = list })
+end
+
+return custom

@@ -17,7 +17,7 @@ local ANY = "any" -- in place of the mode in a party, where any mode can follow
 function presence.encode(session, map, mode)
     return table.concat({
         matching.protocol(session, mode), session.running_port, session.build, matching.code(session, mode),
-        mode or ANY, map:match("([%w_]+)$"),
+        mode or ANY, map:match("([%w_]+)%f[?\0]"),
     }, ";")
 end
 

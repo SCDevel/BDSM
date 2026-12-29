@@ -2,6 +2,8 @@
 
 ## Put new changes below this line (for next release).
 
+- For authors: mods can add [maps and game modes](docs/api/maps-and-modes.md) with `BDSM.add_map` and `BDSM.add_mode`. They appear on the PLAY page and in `bdsm maps`, and work with `bdsm host`. Mods can place zombie spawns and walkable ground, and start events for all players.
+
 ## 9.4.1-beta.2
 
 For Bodycam 0.9.4 (build 27627648).

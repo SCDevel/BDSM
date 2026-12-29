@@ -5,6 +5,7 @@ package.path = "lua/BDSM/Scripts/?.lua;mods/online_play/Scripts/?.lua;lua/shared
 -- The game: nothing is there.
 local nothing = { IsValid = function() return false end }
 package.loaded.UEHelpers = { GetWorld = function() return nothing end, GetPlayerController = function() return nothing end }
+ModRef = { GetSharedVariable = function() end } -- nothing is shared yet
 local address, maps = require("address"), require("BDSM.maps")
 
 local function same(actual, expected)
@@ -944,7 +945,7 @@ do
     same(different, nil)
 end
 same(presence.decode("1;7777;276;0;later;Map").mode, nil)
-for _, mode in ipairs(maps.MODES) do same(maps.is_mode(mode), true) end
+for _, mode in ipairs(maps.modes()) do same(maps.is_mode(mode.id), true) end
 same(maps.mode_of_class("GM_TeamDeathMatch_C"), "tdm")
 same(maps.mode_of_class("GM_Deathmatch_C"), "dm")
 same(maps.mode_of_class("GM_Lobby_C"), nil)

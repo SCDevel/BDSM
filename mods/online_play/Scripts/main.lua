@@ -31,7 +31,7 @@ function actions.host(map, with_steam, say, password)
             return say("The party is already open, and its password can't be changed. Close it with bdsm leave,"
                 .. " then use bdsm party direct <password>.")
         end
-        say("Starting " .. map:match("[^/]+$") .. " for the party.")
+        say("Starting " .. maps.title(map) .. " for the party.")
         log("taking the party to " .. map)
         hosting.moving_on()
         return net.travel(map)
@@ -40,7 +40,7 @@ function actions.host(map, with_steam, say, password)
         return say("Can't host: Steam is not signed in. Restart Steam and the game, or use the DIRECT connection.")
     end
     local how = with_steam and " through Steam" or " on UDP port " .. session.running_port
-    local what = map == game.LOBBY and "opening a party" .. how or "starting " .. map:match("[^/]+$") .. how
+    local what = map == game.LOBBY and "opening a party" .. how or "starting " .. maps.title(map) .. how
     local function start()
         log("hosting " .. map .. how)
         hosting.travelling()

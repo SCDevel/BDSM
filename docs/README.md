@@ -25,6 +25,7 @@
 - [Messages](api/messages.md): `message`
 - [Notices](api/notices.md): `notice`
 - [Game](api/game.md): `game`, `on_arrive`
+- [Maps and modes](api/maps-and-modes.md): `add_map`, `add_mode`
 - [Players](api/players.md): `players`, `on_players`
 - [Messages between players' mods](api/player-messages.md): `send`, `on_receive`
 - [Calls between mods](api/calls.md): `offer`, `ask`

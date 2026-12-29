@@ -10,7 +10,7 @@ local session = require("session")
 local play_page = {}
 
 local state = hosting.state
-local mode, map = maps.MODES[1], nil
+local mode, map = maps.modes()[1], nil
 
 -- A password can be typed in the console too, where a space would end it.
 function play_page.read_password(text)
@@ -20,12 +20,6 @@ function play_page.read_password(text)
         return false, "Passwords can have up to 64 characters and no spaces."
     end
     return true, text
-end
-
-local function names_of_modes()
-    local names = {}
-    for index, one in ipairs(maps.MODES) do names[index] = maps.mode_name(one) end
-    return names
 end
 
 local function has(list, wanted)
@@ -113,20 +107,21 @@ function play_page.draw(page, actions, later)
     end
 
     page:heading(state.party and "Start a match" or "Host a game")
-    local names = names_of_modes()
-    page:choice("Mode", maps.mode_name(mode), names, function(name)
-        for index, one in ipairs(names) do
-            if one == name then mode = maps.MODES[index] end
+    local modes, names = maps.modes(), {}
+    for index, one in ipairs(modes) do names[index] = one.name end
+    page:choice("Mode", mode.name, names, function(name)
+        for _, one in ipairs(modes) do
+            if one.name == name then mode = one end
         end
     end)
-    local choices = maps.with_mode(mode)
+    local choices = maps.with_mode(mode.id)
     if not has(choices, map) then map = choices[1] end
     page:choice("Map", map, choices, function(name) map = name end)
     fine, password = add_connection(page, later)
     page:button(state.party and "Moves the whole party to the match"
         or session.with_steam and "Steam friends can join" or "Anyone with your address can join",
         state.party and "START" or "HOST",
-        opens(function(say) actions.host(maps.find(mode, map), session.with_steam, say, password) end))
+        opens(function(say) actions.host(maps.find(mode.id, map), session.with_steam, say, password) end))
     add_guests(page, later)
     add_blocked(page, later)
 

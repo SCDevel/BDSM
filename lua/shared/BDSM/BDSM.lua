@@ -10,6 +10,7 @@ local assets = require("BDSM.assets")
 local calls = require("BDSM.calls")
 local channel = require("BDSM.channel")
 local commands = require("BDSM.commands")
+local custom = require("BDSM.custom")
 local game = require("BDSM.game")
 local installed = require("BDSM.installed")
 local matching = require("BDSM.matching")
@@ -51,6 +52,9 @@ return {
     -- docs/api/players.md
     players = players.players,
     on_players = players.on_players,
+    -- docs/api/maps-and-modes.md
+    add_map = custom.add_map,
+    add_mode = custom.add_mode,
     -- docs/api/player-messages.md
     send = channel.send,
     on_receive = channel.on_receive,

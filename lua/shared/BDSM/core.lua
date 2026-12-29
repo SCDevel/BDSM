@@ -102,6 +102,8 @@ core.TRAVEL = "bdsm:travel"             -- true while the player goes to another
 core.MODS = "bdsm:mods"                 -- the installed mods as they are now
 core.GUESTS = "bdsm:guests"             -- names of the controllers of guests who were let in, one per line
 core.ASKS = "bdsm:asks"                 -- numbers of what mods asked BDSM's menu to do, one per line
+core.CUSTOM = "bdsm:custom"             -- maps and modes of mods, one per line, see maps.lua
+core.OPENING = "bdsm:opening"           -- which of these the host opened last, with a number of its own
 function core.ask_variable(number) return "bdsm:ask:" .. number end
 function core.answer_variable(number) return "bdsm:answer:" .. number end
 function core.option_variable(id, key) return "bdsm:" .. id .. ":" .. key end

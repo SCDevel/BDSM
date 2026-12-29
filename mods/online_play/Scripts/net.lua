@@ -1,6 +1,8 @@
 -- Hosts and joins games directly between players.
 
+local core = require("BDSM.core")
 local game = require("BDSM.game")
+local maps = require("BDSM.maps")
 local UEHelpers = require("UEHelpers")
 
 local net = {}
@@ -29,16 +31,25 @@ local function use_driver(steam)
     error("the game has no network driver")
 end
 
--- `steam` hosts for friends through Steam instead of by address.
-function net.host(map, steam)
+-- `target` is from `maps.find`. `steam` hosts for friends through Steam instead of by address.
+function net.host(target, steam)
     use_driver(steam)
-    game.open(map, steam and "listen" or "listen" .. IP_ONLY)
+    local map, options = maps.opening(target)
+    game.open(map, (steam and "listen" or "listen" .. IP_ONLY) .. options)
 end
 
 -- Takes everyone who is connected along to another map. Only for the host.
-function net.travel(map)
+function net.travel(target)
+    local map, options = maps.opening(target)
+    -- The engine keeps the options of the running game. So after a mode on a map that doesn't
+    -- have it, each map has to name its own mode.
+    local mode = UEHelpers.GetWorld().AuthorityGameMode
+    if core.valid(mode) and mode.OptionsString:ToString():lower():find("?game=", 1, true)
+        and not options:find("?game=", 1, true) then
+        options = options .. "?game=" .. maps.own_class(map)
+    end
     UEHelpers.GetKismetSystemLibrary():ExecuteConsoleCommand(
-        UEHelpers.GetWorld(), "servertravel " .. map .. "?listen", UEHelpers.GetPlayerController())
+        UEHelpers.GetWorld(), "servertravel " .. map .. "?listen" .. options, UEHelpers.GetPlayerController())
 end
 
 function net.join(address)
