@@ -307,6 +307,9 @@ local function add_problems(rows, session, state, mod)
     end
     local missing = mod.status == "on" and mods.unmet(session, mod)
     if missing then rows[#rows + 1] = { text = "Can't run. Requires " .. missing .. ".", child = true } end
+    if mod.status == "on" and mod.other_build then
+        rows[#rows + 1] = { text = "Not tested with this version of Bodycam.", dim = true, child = true }
+    end
     if mod.status == "on" and mod.assets_ready == false then
         rows[#rows + 1] = { label = "Can't run. Required files are missing.", button = "DOWNLOAD...", child = true,
             press = function(done)

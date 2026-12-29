@@ -28,6 +28,8 @@ pub const NEWEST_PROTOCOL: u32 = 4;
 pub struct Extras {
     /// The folder with a folder of assets for each mod.
     pub assets_dir: PathBuf,
+    /// The folder with a folder for each mod, from which mods read their own files.
+    pub mods_dir: PathBuf,
     /// The IP address in the player's own network.
     pub local_address: Option<Ipv4Addr>,
     /// Tells this player from others.
@@ -59,7 +61,7 @@ pub fn to_lua(
         .map(|host| quote(host.as_str()))
         .collect();
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  mods_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
         quote(KNOWN_VERSION),
@@ -70,6 +72,7 @@ pub fn to_lua(
         config.share_mods,
         quote(&run_dir.to_string_lossy()),
         quote(&extras.assets_dir.to_string_lossy()),
+        quote(&extras.mods_dir.to_string_lossy()),
         extras
             .local_address
             .map_or("nil".to_owned(), |ip| quote(&ip.to_string())),
@@ -91,6 +94,7 @@ pub fn to_lua(
         add_mod(
             &mut text,
             item,
+            build,
             original,
             &settings.options,
             &modpacks::settings_for(&mods.packs, item),
@@ -189,6 +193,7 @@ fn add_pack(text: &mut String, pack: &Modpack, mods: &Mods) {
 fn add_mod(
     text: &mut String,
     item: &InstalledMod,
+    build: &str,
     original: Option<&InstalledMod>,
     saved: &BTreeMap<String, OptionValue>,
     from_packs: &Values,
@@ -209,7 +214,7 @@ fn add_mod(
     // Writing to a String can't fail.
     let _ = writeln!(
         text,
-        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, live_start = {}, presets_enabled = {}, protocol = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
+        "    {{ id = {}, name = {}, version = {}, hash = {}, original = {}, original_version = {}, required = {}, modes = {{ {} }}, settings_page = {}, needs = {{ {} }}, unmet = {{ {} }}, updatable = {}, assets_ready = {}, built_in = {}, live_start = {}, presets_enabled = {}, protocol = {}, newer_bdsm = {}, other_build = {}, assets = {{ {} }}, status = \"{status}\", options = {{",
         quote(manifest.id.as_str()),
         quote(&manifest.name),
         quote(manifest.version.as_str()),
@@ -229,6 +234,9 @@ fn add_mod(
         item.live_start,
         manifest.presets_enabled,
         item.protocol,
+        item.newer_bdsm()
+            .map_or("nil".to_owned(), |version| quote(&version.to_string())),
+        item.is_for_other_build(build),
         assets.join(", "),
     );
     for (key, option) in &manifest.options {
@@ -418,6 +426,7 @@ mod tests {
         let player = "0123456789abcdef0123456789abcdef".to_owned();
         let extras = Extras {
             assets_dir: PathBuf::from("assets"),
+            mods_dir: PathBuf::from("mods"),
             local_address: Some(Ipv4Addr::LOCALHOST),
             player: player.try_into().unwrap(),
             safe: true,
@@ -452,8 +461,9 @@ mod tests {
             "safe = true",
             r#"join = "765""#,
             r#"{ id = "ffffffffffffffffffffffffffffffff", name = "Eve" }"#,
-            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, protocol = 4, assets = { "a/b.wav" }"#,
+            r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, protocol = 4, newer_bdsm = nil, other_build = false, assets = { "a/b.wav" }"#,
             r#"assets_dir = "assets""#,
+            r#"mods_dir = "mods""#,
             r#"{ file = nil, name = "Fast", values = { ["speed"] = 2.0 } }"#,
             r#"{ file = "gun.x.toml", name = "From a friend", values = { ["look"] = "b" } }"#,
             r#"{ id = "gun", number = 2, name = "#,
@@ -503,6 +513,7 @@ mod tests {
         let config = toml::from_str("[mods.hud.options]\nb = false").unwrap();
         let extras = Extras {
             assets_dir: PathBuf::new(),
+            mods_dir: PathBuf::new(),
             local_address: None,
             player: "0".repeat(32).try_into().unwrap(),
             safe: false,

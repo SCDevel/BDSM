@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use indexmap::IndexMap;
+use semver::Version;
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -25,7 +26,7 @@ pub const MANIFEST: &str = "mod.toml";
 
 /// Keys that BDSM 9.4.1-beta.1 and older don't know. They refuse a manifest that has one,
 /// whatever its value.
-const NEWER_KEYS: &[&str] = &["live_start", "presets_enabled"];
+const NEWER_KEYS: &[&str] = &["live_start", "presets_enabled", "bdsm", "builds"];
 
 /// UE4SS starts every mod that has this file, whatever BDSM's list says.
 const FORCE_START: &str = "enabled.txt";
@@ -299,6 +300,12 @@ pub struct Manifest {
     /// Other mods that this one can't run without.
     #[serde(default)]
     pub needs: Vec<ModId>,
+    /// The oldest BDSM that the mod runs with.
+    #[serde(default)]
+    pub bdsm: Option<Version>,
+    /// The builds of the game that the mod was made for. Empty if it doesn't say.
+    #[serde(default, deserialize_with = "builds")]
+    pub builds: Vec<String>,
     /// Where a file tells the newest version of the mod.
     #[serde(default)]
     pub update: Option<WebAddress>,
@@ -335,6 +342,17 @@ fn modes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Mode>, D::Err
         ));
     }
     Ok(modes)
+}
+
+fn builds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let builds = Vec::<String>::deserialize(deserializer)?;
+    let is_number = |build: &String| build.bytes().all(|b| b.is_ascii_digit()) && !build.is_empty();
+    if builds.is_empty() || !builds.iter().all(is_number) {
+        return Err(serde::de::Error::custom(
+            "`builds` needs the numbers of Bodycam's builds, such as [\"27627648\"]",
+        ));
+    }
+    Ok(builds)
 }
 
 fn options<'de, D: Deserializer<'de>>(
@@ -384,7 +402,23 @@ impl InstalledMod {
     /// Whether the mod is started.
     #[must_use]
     pub fn runs(&self) -> bool {
-        self.status == Status::On && self.unmet.is_empty() && self.assets_ready
+        self.status == Status::On
+            && self.unmet.is_empty()
+            && self.assets_ready
+            && self.newer_bdsm().is_none()
+    }
+
+    /// The version of BDSM that the mod needs, if this one is too old.
+    #[must_use]
+    pub fn newer_bdsm(&self) -> Option<&Version> {
+        let own = Version::parse(env!("CARGO_PKG_VERSION")).ok()?;
+        self.manifest.bdsm.as_ref().filter(|needed| **needed > own)
+    }
+
+    /// Whether the mod names the builds of the game it was made for, and this isn't one.
+    #[must_use]
+    pub fn is_for_other_build(&self, build: &str) -> bool {
+        !self.manifest.builds.is_empty() && !self.manifest.builds.iter().any(|one| one == build)
     }
 
     /// Whether the mod is started. With `safe`, only BDSM's own parts are.
@@ -994,11 +1028,64 @@ mod tests {
             ("live_start = false\n", NEWEST_PROTOCOL),
             ("presets_enabled = true\n", NEWEST_PROTOCOL),
             ("presets_enabled = false\n", NEWEST_PROTOCOL),
+            ("bdsm = \"9.4.0\"\n", NEWEST_PROTOCOL),
+            ("builds = [\"1\"]\n", NEWEST_PROTOCOL),
         ] {
             let root = tempfile::tempdir().unwrap();
             add_mod(root.path(), "hud", &(manifest("hud") + extra));
             assert_eq!(load(root.path()).installed[0].protocol, wanted, "{extra}");
         }
+    }
+
+    #[test]
+    fn mods_for_a_newer_bdsm_stay_off() {
+        let root = tempfile::tempdir().unwrap();
+        let own = env!("CARGO_PKG_VERSION");
+        add_mod(root.path(), "old", &(manifest("old") + "bdsm = \"9.0.0\""));
+        let same = format!("{}bdsm = \"{own}\"", manifest("same"));
+        add_mod(root.path(), "same", &same);
+        add_mod(root.path(), "new", &(manifest("new") + "bdsm = \"99.0.0\""));
+        add_mod(
+            root.path(),
+            "user",
+            &(manifest("user") + "needs = [\"new\"]"),
+        );
+        let on = ModSettings {
+            enabled: Some(true),
+            options: BTreeMap::new(),
+        };
+        let settings = ["old", "same", "new", "user"].map(|id| (id.parse().unwrap(), on.clone()));
+        let mods = load_all(root.path(), &BTreeMap::from(settings)).unwrap();
+        let runs = |id: &str| mods.get(&id.parse().unwrap()).unwrap().runs();
+        assert!(runs("old") && runs("same"));
+        assert!(!runs("new") && !runs("user"));
+    }
+
+    #[test]
+    fn builds_of_the_game_are_compared() {
+        let root = tempfile::tempdir().unwrap();
+        add_mod(root.path(), "any", &manifest("any"));
+        add_mod(
+            root.path(),
+            "one",
+            &(manifest("one") + "builds = [\"12\", \"13\"]"),
+        );
+        let bad = ["[]", "[\"0.9.4\"]", "[\"\"]", "\"12\"", "[12]"];
+        for (index, value) in bad.iter().enumerate() {
+            let id = format!("bad{index}");
+            add_mod(
+                root.path(),
+                &id,
+                &format!("{}builds = {value}", manifest(&id)),
+            );
+        }
+        let mods = load(root.path());
+        assert_eq!(mods.broken.len(), bad.len());
+        let other = |id: &str, build| {
+            let item = mods.get(&id.parse().unwrap()).unwrap();
+            item.is_for_other_build(build)
+        };
+        assert!(!other("any", "14") && !other("one", "13") && other("one", "14"));
     }
 
     #[test]

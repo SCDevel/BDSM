@@ -453,6 +453,7 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
         .context("could not create the shader cache folder")?;
     let extras = Extras {
         assets_dir: layout.assets(),
+        mods_dir: layout.mods(),
         local_address: ports::local_address(),
         player: PlayerId::load(&layout.player_id())?,
         safe,
@@ -653,6 +654,9 @@ fn log_mods(mods: &Mods) {
             status = ?item.status,
             "found mod"
         );
+        if let Some(needed) = item.newer_bdsm().filter(|_| item.status == Status::On) {
+            tracing::warn!(id = %manifest.id, %needed, "not started, because it needs a newer BDSM");
+        }
         if item.status == Status::On && !item.assets_ready {
             tracing::warn!(id = %manifest.id, "not started, because assets are missing");
         }

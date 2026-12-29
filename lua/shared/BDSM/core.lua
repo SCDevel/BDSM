@@ -107,6 +107,12 @@ function core.answer_variable(number) return "bdsm:answer:" .. number end
 function core.option_variable(id, key) return "bdsm:" .. id .. ":" .. key end
 function core.host_variable(id) return "bdsm:host:" .. id end -- the host's values, "key=value" per line
 function core.call_variable(name) return "bdsm:command:" .. name end
+-- What mods offer each other, see calls.lua: whether there is such an offer, the numbers of
+-- the questions about it, and each question and its result.
+function core.offer_variable(id, name) return "bdsm:offer:" .. id .. ":" .. name end
+function core.queue_variable(id, name) return "bdsm:queue:" .. id .. ":" .. name end
+function core.question_variable(number) return "bdsm:question:" .. number end
+function core.result_variable(number) return "bdsm:result:" .. number end
 function core.page_variable(key, name) return "bdsm:page:" .. key .. ":" .. name end
 function core.start_variable(id) return "bdsm:start:" .. id end -- how a start during the game goes, one of these:
 core.ASKED, core.RUNNING, core.FAILED, core.REFUSED = "asked", "running", "failed", "refused"

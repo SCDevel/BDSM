@@ -6,6 +6,7 @@
 -- Only what is listed here is for mods. The other files can change in any version. BDSM's
 -- menu and the mods that come with BDSM use the same functions.
 
+local calls = require("BDSM.calls")
 local channel = require("BDSM.channel")
 local commands = require("BDSM.commands")
 local game = require("BDSM.game")
@@ -45,6 +46,11 @@ return {
     -- docs/api/player-messages.md
     send = channel.send,
     on_receive = channel.on_receive,
+    -- docs/api/calls.md
+    offer = calls.offer,
+    ask = calls.ask,
+    -- docs/api/prompts.md
+    prompt = require("BDSM.prompts").prompt,
     -- docs/api/mods.md
     mods = installed.list,
     mod = installed.mod,

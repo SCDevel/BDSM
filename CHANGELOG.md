@@ -12,6 +12,8 @@
 - The MODS page says below each mod why it isn't running: missing mods or files, changed files, a failed start, or that it needs a restart. Mods that failed to start are marked ERROR and listed under PROBLEMS.
 - Joining a Steam game checks first whether your BDSM can use the host's mods. If not, you are told to update BDSM before SYNC MODS downloads anything.
 - The updated Zombies: Extended Edition requires a BDSM build with `live_start` support. Players with 9.4.1-beta.1 or older can't join Steam games that need it, and are told that the host uses a different version. Other games are not affected.
+- For authors: `bdsm` in `mod.toml` is the oldest version of BDSM that your mod runs with, and `builds` lists the builds of Bodycam you tested. See [mod.toml](docs/modding/mod-toml.md).
+- For authors: mods on the same computer can ask each other for something with [`BDSM.offer` and `BDSM.ask`](docs/api/calls.md), and [`BDSM.prompt`](docs/api/prompts.md) lets the player use things in the world with the game's interaction key.
 - Online Play and Bug Fixes hide their Presets controls. Mod authors can hide these controls with `presets_enabled = false` in `mod.toml`. Saved preset files stay in `presets/`.
 
 ## 9.4.1-beta.1

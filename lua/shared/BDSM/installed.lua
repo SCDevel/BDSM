@@ -7,7 +7,8 @@ local installed = {}
 
 -- Whether a mod runs in this session. Without mods, BDSM's own parts still do.
 function installed.starts(session, mod)
-    return mod.status == "on" and (not session.safe or mod.built_in == true) and #(mod.unmet or {}) == 0 and mod.assets_ready ~= false
+    return mod.status == "on" and (not session.safe or mod.built_in == true) and #(mod.unmet or {}) == 0
+        and mod.assets_ready ~= false and not mod.newer_bdsm
 end
 
 local known, list
@@ -42,7 +43,7 @@ function installed.mod(id) return installed.find({ mods = installed.list() }, id
 -- For BDSM and its own mods -----------------------------------------------------
 
 local SHARED = { "id", "name", "version", "hash", "original", "original_version", "required", "modes", "running", "status",
-    "installed", "needs", "assets_ready", "protocol" }
+    "installed", "needs", "assets_ready", "protocol", "newer_bdsm", "other_build" }
 
 -- Tells all mods how things are now.
 function installed.tell(session)
@@ -66,7 +67,7 @@ end
 function installed.unmet(session, mod, path)
     path = path or {}
     path[mod.id] = true
-    local problems = {}
+    local problems = { mod.newer_bdsm and "BDSM " .. mod.newer_bdsm .. " or newer" }
     for _, id in ipairs(mod.needs or {}) do
         local other = installed.find(session, id)
         if not other then

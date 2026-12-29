@@ -24,6 +24,8 @@
 - [Game](api/game.md): `game`, `on_arrive`
 - [Players](api/players.md): `players`, `on_players`
 - [Messages between players' mods](api/player-messages.md): `send`, `on_receive`
+- [Calls between mods](api/calls.md): `offer`, `ask`
+- [Use prompts](api/prompts.md): `prompt`
 - [Installed mods](api/mods.md): `mods`, `mod`, `mods_text`, `compare_mods`
 
 Everything else that a mod can do comes from [UE4SS](https://docs.ue4ss.com/).

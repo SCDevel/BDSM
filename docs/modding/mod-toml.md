@@ -46,7 +46,10 @@ BDSM refuses a mod with an unknown field, so typing mistakes show up under MODS.
 | `presets_enabled` | optional top-level setting. Defaults to `true`. Set `false` to hide preset controls in the mod's settings. |
 | `live_start` | `true` to let players start a Lua mod from its MODS checkbox in the main lobby. Requires [`BDSM.start`](../api/start.md), `Scripts/main.lua` and the absence of `dlls`. Defaults to `false`. |
 
-Older versions of BDSM that predate these settings reject `live_start` and `presets_enabled` as unknown fields, even when set to `false`. If your mod is required for everyone, players with those versions can't join a Steam game that uses it; they are stopped before anything is downloaded. See [`BDSM.start`](../api/start.md) for Lua compatibility.
+| `bdsm` | the oldest version of BDSM that the mod runs with, such as `"9.4.2"`. With an older one the mod doesn't start, and the MODS page says why |
+| `builds` | the builds of Bodycam that you tested, such as `["27627648"]`. With another build the mod still starts, and the MODS page says that it wasn't tested. BDSM writes the build into `data/run/bdsm.log` |
+
+BDSM 9.4.1-beta.1 and older reject `live_start`, `presets_enabled`, `bdsm` and `builds` as unknown fields, even when set to `false`. If your mod is required for everyone, players with those versions can't join a Steam game that uses it; they are stopped before anything is downloaded. See [`BDSM.start`](../api/start.md) for Lua compatibility.
 
 BDSM compares and sends `mod.toml`, `Scripts/`, `dlls/` and what `files` names. Anything else in the folder, such as logs, stays on the player's computer.
 
