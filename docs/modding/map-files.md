@@ -1,6 +1,6 @@
 # Map files
 
-A map that was made in another program is a folder in your mod with two files. BDSM builds it at the start of the match on each player's computer, without changing the game's files.
+An externally created map goes in a folder in your mod. It requires `map.json` and, if it uses custom geometry, `map.glb`. BDSM builds it at the start of the match on each player's computer, without changing the game's files.
 
 The BDSM Map Kit, a project for Unreal Engine 5.7.4, writes these files for you. This page explains the file format for people who use other programs to make maps or want to edit the files by hand.
 
@@ -18,7 +18,7 @@ local BDSM = require("BDSM")
 BDSM.add_map("my-mod", { id = "bunker", name = "The Bunker", base = "Asylum", folder = "map" })
 ```
 
-See [`BDSM.add_map`](../api/maps-and-modes.md) for the other options. `on_start` is called after the map is built. If the files can't be used, the player sees a message, the log says why, and the match goes on with the game's own map.
+See [`BDSM.add_map`](../api/maps-and-modes.md) for the other options. `on_start` is called after the map is built. If BDSM cannot load the files, it displays a message, logs the reason, and continues the match on the game's own map.
 
 ## map.glb
 
@@ -27,10 +27,10 @@ A glTF 2.0 file containing the map geometry and its materials and textures. The 
 - Each piece needs a name of its own. Capital letters make no difference.
 - Players can walk on the triangles of each piece. A solid piece can have up to 240,000 triangles; one with more is shown, but not solid.
 - Pieces whose name starts with `NOCOL_` are not solid. Pieces whose name starts with `COL_` are solid, but not visible.
-- The whole map can have up to 5,000 pieces, 2,000,000 triangles and 512 MB. In our test, a map of 200,000 triangles was imported in half a second.
-- Files that require glTF extensions, for example compressed geometry, don't work. Baked lighting, Nanite and Blueprints are not part of glTF.
+- The whole map can have up to 5,000 pieces, 2,000,000 triangles and 512 MB. In our tests, importing 200,000 triangles took half a second. Building a map with a million solid triangles took 14 seconds, and the game paused during the build. Solid pieces take much longer than others.
+- Files that require glTF extensions, such as extensions for geometry compression, are unsupported. Baked lighting, Nanite and Blueprints are not part of glTF.
 - A texture that is grey everywhere is shown in red by the game's importer. Give one pixel a trace of colour to prevent this. The Map Kit does so by itself.
-- A map that only has meshes of the game doesn't need `map.glb`.
+- A map that uses only built-in meshes does not need `map.glb`.
 
 ## map.json
 
@@ -60,10 +60,10 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `zones` | in modes with zombies, they appear at `spawns` while a player is in the box, see [Zombies](../api/maps-and-modes.md#zombies) |
 | `walkable` | boxes with `place` and `size` in which zombies can walk; if left out, the whole map |
 | `lights` | see below |
-| `buttons` | places that players use with the interaction key, see below |
-| `gates` | pieces that can open, see below |
+| `buttons` | locations where players can press the interaction key. See Gates and buttons below |
+| `gates` | pieces that can open. See Gates and buttons below |
 | `doors` | the game's zombie doors, with `place` and `yaw`. Players push them open, and zombies break them |
-| `boxes` | the game's weapon boxes, with `place` and `yaw`: a random weapon, or with `"loadout": true` the player's own loadout |
+| `boxes` | the game's weapon boxes, with `place` and `yaw`. A box gives the player a random weapon by default. Set `"loadout": true` to give the player their own loadout |
 | `markers` | places for your mod: `match:marker("desk")` returns the `place` in the game's world, the `yaw`, and the `size` if there is one |
 | `triggers` | start an [event](../api/maps-and-modes.md#events) when a living player enters the box; use `"once": false` to fire the event every time a living player enters an empty box |
 | `assets` | meshes of the game, see below |
@@ -71,6 +71,10 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `hide_base` | `false` keeps the game's own map loaded; it is far away, but its sun and sky can still be seen |
 
 Names and event names can be up to 64 characters long. Use only letters, digits, dots, `-` and `_`.
+
+Zombies spawn only where no living player can see the spawn point. Place spawn points behind walls.
+
+Players who join during a wave watch until it is over, as on the game's own maps. They then spawn on your map.
 
 Zombies can walk on the map a few seconds after it was built. Unless `hide_base` is `false`, BDSM hides the game's own map once all players are on your map. In modes with zombies, this takes at least 12 seconds.
 
@@ -97,7 +101,7 @@ A `sky` also adds a daytime sky. Its light depends on the `directional` light. O
 
 An open gate can't be seen, and everyone can walk through. Players who join later see it as it is at that time.
 
-- `pieces` are names from `map.glb`. Meshes of the game belong to a gate with `"gate": "exit"` in their entry in `assets`. A map can have up to 50 gates with 100 pieces each.
+- `pieces` are names from `map.glb`. To add a built-in mesh to the `exit` gate, set `"gate": "exit"` in its `assets` entry. A map can have up to 50 gates with 100 pieces each.
 - `buttons` can't be seen. They have a `text` of up to 40 characters, and start an event when a player uses them. With `"once": false` they can be used again and again.
 - `opens` is the name of a gate that opens at the same time. Triggers can have it too.
 - Your mod can use [`match:open_gate` and `match:close_gate`](../api/maps-and-modes.md#the-match).
@@ -125,9 +129,9 @@ A map can use what Bodycam already has. `map.json` only names it, and each playe
 | `scale` | for X, Y and Z, up to 100; a negative number mirrors it |
 | `solid` | `false` if players can walk through it. Some meshes never have a collision |
 
-`materials` shows a material of the game wherever `map.glb` uses the one with this `name`.
+Each `materials` entry replaces the material with the matching `name` in `map.glb` with a built-in material.
 
-Something that the game doesn't have is left out, and the log names it. An update of Bodycam can remove or change what your map uses.
+BDSM skips missing meshes and materials and logs their names. An update of Bodycam can remove or change what your map uses.
 
 To get a list of all meshes and materials, enter `bdsm assets` in the console while you are in the main lobby. The command takes a few minutes to write `data/assets.txt`. To list only paths that contain `asylum`, use `bdsm assets asylum`. Each line has these parts, separated by tabs:
 
