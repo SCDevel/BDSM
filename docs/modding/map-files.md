@@ -2,7 +2,7 @@
 
 An externally created map goes in a folder in your mod. It requires `map.json` and, if it uses custom geometry, `map.glb`. BDSM builds it at the start of the match on each player's computer, without changing the game's files.
 
-The BDSM Map Kit, a project for Unreal Engine 5.7.4, writes these files for you. This page explains the file format for people who use other programs to make maps or want to edit the files by hand.
+The [BDSM DevKit](https://github.com/SCDevel/BDSM/tree/devkit), a project for Unreal Engine 5.7.4, writes these files for you. This page explains the file format for people who use other programs to make maps or want to edit the files by hand.
 
 ```
 mods/my-mod/
@@ -29,7 +29,7 @@ A glTF 2.0 file containing the map geometry and its materials and textures. The 
 - Pieces whose name starts with `NOCOL_` are not solid. Pieces whose name starts with `COL_` are solid, but not visible.
 - The whole map can have up to 5,000 pieces, 2,000,000 triangles and 512 MB. In our tests, importing 200,000 triangles took half a second. Building a map with a million solid triangles took 14 seconds, and the game paused during the build. Solid pieces take much longer than others.
 - Files that require glTF extensions, such as extensions for geometry compression, are unsupported. Baked lighting, Nanite and Blueprints are not part of glTF.
-- A texture that is grey everywhere is shown in red by the game's importer. Give one pixel a trace of colour to prevent this. The Map Kit does so by itself.
+- A texture that is grey everywhere is shown in red by the game's importer. Give one pixel a trace of colour to prevent this. The DevKit does so by itself.
 - A map that uses only built-in meshes does not need `map.glb`.
 
 ## map.json

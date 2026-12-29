@@ -26,6 +26,7 @@
 - subagents do not create other subagents.
 - docs/ is only for help and mod docs; a change of the API or menu changes them too
 - no secrets in the repo
+- BDSM DevKit (Unreal project for maps) = branch devkit of this repo, in ../devkit; its releases have tags devkit-x.y.z, never v; never merge the two branches
 - UE4SS version + hash stay pinned
 - use skills: REA, rust-skills
 - tests: use scripts and logs to check results where possible; keep taking and checking screenshots to a minimum
