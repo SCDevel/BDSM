@@ -8,7 +8,8 @@ local glb = require("BDSM.glb")
 local models = {}
 
 local BUDGET = 0.004 -- seconds of work in each frame
-local ROOT_SET = 0x40000000 -- keeps it when the game changes the map
+local ROOT_SET = 0x40000000 -- keeps an object when the game changes the map
+local COMPONENT = "/Script/GeometryFramework.DynamicMeshComponent"
 local MOVABLE = 2
 local LIBRARY = "/Script/GeometryScriptingCore.Default__GeometryScriptLibrary_"
 -- A plain material of the engine, with a colour and a roughness.
@@ -29,6 +30,22 @@ local function at(place, turned, scale)
         Translation = { X = place.X or 0, Y = place.Y or 0, Z = place.Z or 0 },
         Scale3D = { X = scale or 1, Y = scale or 1, Z = scale or 1 },
     }
+end
+
+-- Makes something that belongs to no map.
+local function lasting(class, name)
+    local made = StaticConstructObject(object(class), FindFirstOf("GameInstance"),
+        FName("BDSM_" .. name .. "_" .. core.next_number()), 0, ROOT_SET)
+    if not core.valid(made) then error("the game could not make the model", 0) end
+    return made
+end
+
+-- The engine makes a mesh part of the component that got it last. If that one is in a map, the
+-- map can't be closed any more, and the game crashes at the next one. So after each use, a
+-- component that is in no map gets the mesh: the model's `holder`.
+local function hold(holder, mesh)
+    holder:SetDynamicMesh(mesh)
+    return mesh:GetOuter():GetAddress() == holder:GetAddress()
 end
 
 local Model = {}
@@ -73,12 +90,16 @@ function Model:add(actor, options)
     if not core.valid(actor) then error("a model needs an actor", 2) end
     if not self.mesh then error("the model is not ready yet", 2) end
     options = options or {}
-    local component = actor:AddComponentByClass(object("/Script/GeometryFramework.DynamicMeshComponent"), false,
+    local component = actor:AddComponentByClass(object(COMPONENT), false,
         at(options.place or {}, options.turned, options.scale), false)
     if not core.valid(component) then error("the game could not add the model", 0) end
     component:SetMobility(MOVABLE)
     component:SetCollisionEnabled(0)
     component:SetDynamicMesh(self.mesh)
+    if not hold(self.holder, self.mesh) then
+        component:K2_DestroyComponent(component)
+        error("the game could not share the model", 0)
+    end
     for index, slot in ipairs(self.materials) do component:SetMaterial(index - 1, material_for(actor, slot)) end
     return component, options.solid and add_box(actor, self, options) or nil
 end
@@ -146,9 +167,7 @@ local function worker(model, bytes)
             if not ok then error(result, 0) end
             if coroutine.status(reader) ~= "dead" then return false end
             data, bytes = result, nil
-            mesh = StaticConstructObject(object("/Script/GeometryFramework.DynamicMesh"), FindFirstOf("GameInstance"),
-                FName("BDSM_model_" .. core.next_number()), 0, ROOT_SET)
-            if not core.valid(mesh) then error("the game could not make the model", 0) end
+            mesh = lasting("/Script/GeometryFramework.DynamicMesh", "model")
             steps, step, index = steps_for(mesh, data), 1, 1
             return false
         end
@@ -162,6 +181,9 @@ local function worker(model, bytes)
             step, index = step + 1, 1
         end
         if mesh:GetTriangleCount() ~= #data.triangles then error("the game refused some of its triangles", 0) end
+        model.holder = lasting(COMPONENT, "holder")
+        -- Tried before any map is involved: a mesh that stays in a map can't be taken out again.
+        if not hold(model.holder, mesh) then error("the game could not share the model", 0) end
         model.mesh, model.materials = mesh, data.slots
         model.low, model.high = data.low, data.high
         return true

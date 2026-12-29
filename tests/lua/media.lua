@@ -188,6 +188,7 @@ local calls = {}
 local function object(answers)
     local own = { gone = false, Font = {} }
     own.IsValid = function() return not own.gone end
+    own.GetAddress = function() return own end
     for name, answer in pairs(answers or {}) do own[name] = answer end
     return setmetatable(own, { __index = function(_, name)
         if not name:find("^%u") then return nil end
@@ -223,8 +224,16 @@ local function save(bytes)
     file:close()
 end
 save(triangle())
-function StaticConstructObject()
-    return object({ GetTriangleCount = function() return triangles or count("AddTriangleToMesh") end })
+-- The engine makes a mesh part of the component that got it last.
+local sticks = false
+local function takes_over(self, mesh)
+    self.mesh = mesh
+    if not sticks then mesh.outer = self end
+end
+function StaticConstructObject(class, outer, _, _, internal)
+    return object({ class = class.path, outer = outer, internal = internal,
+        GetTriangleCount = function() return triangles or count("AddTriangleToMesh") end,
+        GetOuter = function(self) return self.outer end, SetDynamicMesh = takes_over })
 end
 local models = require("BDSM.models")
 local got, problem, answers = nil, nil, 0
@@ -245,10 +254,14 @@ models.model(folder, done)
 tick()
 same(answers, 3)
 same(count("AddVertexToMesh"), 3)
+same(got.holder.class, "/Script/GeometryFramework.DynamicMeshComponent")
+same(got.holder.internal, 0x40000000) -- stays when the map changes
+same(got.mesh.internal, 0x40000000)
+same(got.mesh.outer, got.holder) -- before its first use, too
 
 local parts = {}
 local actor = object({ AddComponentByClass = function(_, class, _, place)
-    local part = object({ class = class.path, at = place })
+    local part = object({ class = class.path, at = place, SetDynamicMesh = takes_over })
     parts[#parts + 1] = part
     return part
 end })
@@ -257,13 +270,19 @@ same(component, parts[1])
 same(component.at.Translation.X, 10)
 same(component.at.Scale3D.X, 2)
 near(component.at.Rotation.Z, quarter)
-same(component.lastSetDynamicMesh, got.mesh)
+same(component.mesh, got.mesh)
+same(got.mesh.outer, got.holder) -- not a part of the map
 same(box.class, "/Script/Engine.BoxComponent")
 near(box.at.Translation.X, 10 - 100) -- the middle of the triangle, turned by a quarter
 near(box.at.Translation.Y, 100)
 near(box.lastSetBoxExtent.X, 100)
 same(select(2, got:add(actor)), nil)
+same(parts[#parts].mesh, got.mesh)
+same(got.mesh.outer, got.holder) -- after each use
 fails("needs an actor", got.add, got, object({ gone = true }))
+sticks, got.mesh.outer = true, object()
+fails("could not share the model", got.add, got, actor)
+sticks = false
 
 -- The work stops when the frame's time is over.
 os.remove(folder)
@@ -293,8 +312,13 @@ save("nonsense, but long enough")
 models.model(folder, done)
 tick(3)
 same(problem, "this is not a .glb file")
-triangles = 0
 save(triangle())
+triangles, sticks = 1, true
+models.model(folder, done) -- fails before a map can get the mesh
+tick(3)
+same(got, nil)
+same(problem, "the game could not share the model")
+triangles, sticks = 0, false
 models.model(folder, done)
 tick(3)
 same(problem, "the game refused some of its triangles")
@@ -343,8 +367,12 @@ tick()
 same(media[1].closed, true)
 same(media[2].closed, true)
 same(media[3].closed, nil)
+same(horn:is_ready(), false)
 media[3].ready = true
+same(horn:is_ready(), true)
 horn:play()
+horn:set_volume(9)
+same(horn.volume, 4)
 same(media[3].plays, 1) -- at once
 time = time + 0.1
 horn:stop()

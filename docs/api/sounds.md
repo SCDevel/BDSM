@@ -7,7 +7,7 @@ Prepares a sound file for this player. `path` comes from [`BDSM.file`](assets.md
 | Option | | |
 |---|---|---|
 | `group` | which volume setting of the game counts: `"effects"`, `"interface"`, `"music"` or `"ambience"` | `"effects"` |
-| `volume` | 0 to 1, on top of the player's settings | `1` |
+| `volume` | 0 to 4, on top of the player's settings. 1 is as loud as the file | `1` |
 | `once` | `true` if you play it only once. Otherwise the next playback is always prepared | `false` |
 
 Returns an object:
@@ -17,6 +17,7 @@ Returns an object:
 | `sound:play()` | plays it from the start |
 | `sound:stop()` | stops it |
 | `sound:set_volume(volume)` | counts from the next `play` |
+| `sound:is_ready()` | whether it would play at once |
 | `sound:remove()` | stops it and closes the file |
 
 ```lua

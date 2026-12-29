@@ -15,6 +15,7 @@ local GROUPS = {
     music = FOLDER .. "Music_BC.Music_BC",
     ambience = FOLDER .. "Ambiance_BC.Ambiance_BC",
 }
+local LOUDEST = 4 -- the most that the engine takes
 local PATIENCE = 10 -- seconds until a file must be open
 local REST = 0.5 -- seconds that a finished sound may still ring
 
@@ -119,7 +120,7 @@ end
 ---changed or it was played, it plays as soon as it is ready.
 function Sound:play()
     if self.removed or self.failed then return end
-    if is_there(self.ready) and self.ready.media:IsReady() then return self:start(self.ready) end
+    if self:is_ready() then return self:start(self.ready) end
     self.wanted = true
     if not self.repeated then self.played = false end
 end
@@ -133,8 +134,13 @@ function Sound:stop()
     look()
 end
 
----@param volume number from 0 to 1, on top of the player's own settings. Counts from the next `play`.
-function Sound:set_volume(volume) self.volume = math.max(0, math.min(1, volume)) end
+---@param volume number from 0 to 4, on top of the player's own settings. 1 is as loud as the
+---file. Counts from the next `play`.
+function Sound:set_volume(volume) self.volume = math.max(0, math.min(LOUDEST, volume)) end
+
+---Whether it would play at once.
+---@return boolean ready
+function Sound:is_ready() return is_there(self.ready) and self.ready.media:IsReady() or false end
 
 ---Stops it and lets go of the file.
 function Sound:remove()
@@ -148,7 +154,7 @@ local loops = false
 ---@param options? { group: string?, volume: number?, once: boolean? } `group` decides which of the
 ---game's volume settings counts: "effects", "interface", "music" or "ambience". `once` if you
 ---play it only once.
----@return table sound with `play`, `stop`, `set_volume` and `remove`
+---@return table sound with `play`, `stop`, `set_volume`, `is_ready` and `remove`
 function sounds.sound(path, options)
     options = options or {}
     if type(path) ~= "string" then error("a sound needs the path of its file", 2) end
