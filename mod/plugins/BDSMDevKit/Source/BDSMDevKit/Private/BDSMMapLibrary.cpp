@@ -21,7 +21,7 @@ static bool HasErrors(const TArray<FBDSMProblem>& Problems)
 }
 
 // The script of the Level Blueprint, or empty if the level has none.
-static FString TranslateBlueprint(UWorld* World, TArray<FBDSMProblem>& Problems)
+static FString TranslateBlueprint(UWorld* World, TArray<FBDSMProblem>& Problems, TSet<FString>* Sounds = nullptr)
 {
 	ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true);
 	if (!Blueprint) return FString();
@@ -34,6 +34,7 @@ static FString TranslateBlueprint(UWorld* World, TArray<FBDSMProblem>& Problems)
 		Problems.Add({ true, FString::Printf(TEXT("Level Blueprint: '%s' %s"), *Title, *One.Text), nullptr });
 	}
 	if (Own.Problems.IsEmpty() && Blueprint->Status == BS_Error) Problems.Add({ true, TEXT("The Level Blueprint has errors. Compile it to see them"), nullptr });
+	if (Sounds) *Sounds = Own.Sounds;
 	return Own.MakeScript();
 }
 
@@ -53,6 +54,20 @@ FString UBDSMMapLibrary::GetDefaultModFolder()
 	return BDSMProject::GetFolder();
 }
 
+// The sounds that the Level Blueprint plays go with the map. Those of an earlier export are removed.
+static bool CopySounds(const FString& Folder, const TSet<FString>& Sounds)
+{
+	IFileManager& Files = IFileManager::Get();
+	TArray<FString> Old;
+	Files.FindFiles(Old, *(Folder / TEXT("*.wav")), true, false);
+	for (const FString& Name : Old) if (!Sounds.Contains(Name) && !Files.Delete(*(Folder / Name))) return false;
+	for (const FString& Name : Sounds)
+	{
+		if (Files.Copy(*(Folder / Name), *(FPaths::ProjectDir() / TEXT("Sounds") / Name)) != COPY_OK) return false;
+	}
+	return true;
+}
+
 // As text for Lua and TOML, which have the same rules for these letters.
 static FString Quoted(const FString& Text)
 {
@@ -70,17 +85,13 @@ static FString MakeManifest(const ABDSMMapSettings& Settings)
 	return FString::Printf(TEXT("id = %s\nname = %s\nversion = \"0.1.0\"\nside = \"required\"\nfiles = [\"map\"]\n"), *Quoted(Settings.Id), *Quoted(Settings.Title));
 }
 
-static FString MakeScript(const ABDSMMapSettings& Settings, const TArray<FString>& Events)
+static FString MakeScript(const ABDSMMapSettings& Settings)
 {
 	const FString Id = Quoted(Settings.Id);
-	FString Text = FString::Printf(TEXT("local BDSM = require(\"BDSM\")\n\n")
-		TEXT("local map = BDSM.add_map(%s, { id = %s, name = %s, base = %s, folder = \"map\" })\n"),
+	return FString::Printf(TEXT("local BDSM = require(\"BDSM\")\n\n")
+		TEXT("local map = BDSM.add_map(%s, { id = %s, name = %s, base = %s, folder = \"map\" })\n\n")
+		TEXT("-- What the Level Blueprint does. Each export writes blueprint.lua again.\nrequire(\"blueprint\")(map)\n"),
 		*Id, *Id, *Quoted(Settings.Title), *Quoted(Settings.Base));
-	for (const FString& Event : Events)
-	{
-		Text += FString::Printf(TEXT("\nmap:on_event(%s, function(event)\n    print(\"[%s] \" .. event.name .. \"\\n\")\nend)\n"), *Quoted(Event), *Settings.Id);
-	}
-	return Text;
 }
 
 bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& Problems)
@@ -91,7 +102,8 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	if (!World) return Fail(TEXT("No level is open"));
 	const FBDSMMap Map(World);
 	Map.Check(Problems);
-	const FString Script = TranslateBlueprint(World, Problems);
+	TSet<FString> Sounds;
+	const FString Script = TranslateBlueprint(World, Problems, &Sounds);
 	if (HasErrors(Problems)) return false;
 	const FString Folder = ModFolder.IsEmpty() ? GetDefaultModFolder() : FPaths::ConvertRelativePathToFull(ModFolder);
 	if (Folder.IsEmpty()) return Fail(TEXT("This is not a project from BDSM. Make one on the DEVKIT page of the game"));
@@ -101,15 +113,22 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 		return Fail(TEXT("The folder can't be made: ") + Folder);
 	if (!Map.WriteModel(Folder / TEXT("map/map.glb"), Problems)) return HasErrors(Problems) ? false : Fail(TEXT("map.glb can't be written"));
 	if (!Map.WriteJson(Folder / TEXT("map/map.json"))) return Fail(TEXT("map.json can't be written"));
-	if (!Script.IsEmpty() && !FFileHelper::SaveStringToFile(Script, *(Folder / TEXT("Scripts/blueprint.lua")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	if (!CopySounds(Folder / TEXT("map/sounds"), Sounds)) return Fail(TEXT("The sounds can't be copied to map/sounds"));
+	const FString Logic = Script.IsEmpty() ? FString(TEXT("-- Made by BDSM DevKit: the level has no Level Blueprint.\nreturn function() end\n")) : Script;
+	if (!FFileHelper::SaveStringToFile(Logic, *(Folder / TEXT("Scripts/blueprint.lua")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 		return Fail(TEXT("blueprint.lua can't be written"));
 	// These belong to the author from now on.
 	auto AddNew = [&](const TCHAR* Name, const FString& Text)
 	{
 		return Files.FileExists(*(Folder / Name)) || FFileHelper::SaveStringToFile(Text, *(Folder / Name), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 	};
-	if (!AddNew(TEXT("mod.toml"), MakeManifest(*Map.Settings)) || !AddNew(TEXT("Scripts/main.lua"), MakeScript(*Map.Settings, Map.GetEvents())))
+	if (!AddNew(TEXT("mod.toml"), MakeManifest(*Map.Settings)) || !AddNew(TEXT("Scripts/main.lua"), MakeScript(*Map.Settings)))
 		return Fail(TEXT("The mod's files can't be written"));
+	FString Main;
+	if (!Script.IsEmpty() && FFileHelper::LoadFileToString(Main, *(Folder / TEXT("Scripts/main.lua"))) && !Main.Contains(TEXT("blueprint")))
+	{
+		Problems.Add({ false, TEXT("Scripts/main.lua doesn't load the Level Blueprint. Write \"local map = \" before BDSM.add_map, and add this line below it: require(\"blueprint\")(map)"), nullptr });
+	}
 	return !HasErrors(Problems);
 }
 

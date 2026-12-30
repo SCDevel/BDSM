@@ -27,7 +27,7 @@ local function same(a, b)
 end
 
 local wrong, count = 0, 0
-for _, name in ipairs(arg[2] and { arg[2] } or { "Functions", "Flow" }) do
+for _, name in ipairs(arg[2] and (arg[2] == "Nodes" and {} or { arg[2] }) or { "Functions", "Flow" }) do
     local log = print
     print = function(text) error("the script says: " .. text, 0) end
     local B = { vector = function(x, y, z) return { X = x, Y = y, Z = z } end }
@@ -112,6 +112,68 @@ if not arg[2] then
         if line ~= wanted[index] then
             wrong = wrong + 1
             print(("time %d\n  Wanted: %s\n  Lua:    %s"):format(index, wanted[index], line))
+        end
+    end
+end
+-- A match with the Blueprint that has each node of BDSM.
+if not arg[2] or arg[2] == "Nodes" then
+    local done = {}
+    local function note(...) done[#done + 1] = table.concat({ ... }, " ") end
+    local function person(name)
+        local controller = { IsValid = function() return true end, GetFullName = function() return "PC_" .. name end }
+        return function() return { name = name, controller = controller } end
+    end
+    local ann, bob = person("Ann"), person("Bob")
+    local here = { ann, bob }
+    local on_players
+    local game = {
+        players = function() local list = {} for index, one in ipairs(here) do list[index] = one() end return list end,
+        on_players = function(run) local before = on_players on_players = function(...) if before then before(...) end run(...) end end,
+        message = function(text, controller) note("message", controller:GetFullName(), text) end,
+        file = function(mod, name) return mod .. "/" .. name end,
+        sound = function(path) return { play = function() note("sound", path) end } end,
+    }
+    package.loaded.BDSM = game
+    local log = print
+    print = function(text) note((text:gsub("%s+$", ""):gsub("^%[Blueprint%] ", "print "))) end
+    local events, open = {}, {}
+    local map = { mod = "my-map", on_event = function(_, name, run) events[name] = run end }
+    local match = { role = "host", is_running = function() return true end, every = function() end }
+    function match:fire(name, value) note("fire", name, value) if events[name] then events[name]({ match = self, name = name, value = value }) end end
+    function match:open_gate(name) open[name] = true note("open", name) end
+    function match:close_gate(name) open[name] = nil note("close", name) end
+    function match:is_gate_open(name) return open[name] == true end
+    function match:hide(name) note("hide", name) end
+    function match:show(name) note("show", name) end
+    function match:zone(name, on) note("zone", name, tostring(on)) end
+    function match:teleport(player, marker) note("teleport", player.name, marker) end
+    function match:marker(name) return { name = name, place = { X = 1, Y = 2, Z = 3 }, yaw = 0 } end
+    assert(loadfile(folder .. "/Nodes.lua"))()(map)
+    map.on_start(match)
+    events.crossed({ match = match, player = bob() })
+    events.open_east({ match = match, player = ann() })
+    local cat = person("Cat")
+    here[3] = cat
+    on_players("joined", "Cat", { player = cat() })
+    table.remove(here, 2)
+    on_players("left", "Bob", {})
+    local guest = { role = "guest", is_running = function() return true end }
+    map.on_start(guest)
+    events.crossed({ match = guest })
+    events["blueprint.sound"]({ match = guest, value = "bell.wav" })
+    print = log
+    local wanted = {
+        "zone yard false", "hide Panel", "fire blueprint.sound bell.wav", "sound my-map/map/sounds/bell.wav",
+        "message PC_Bob Bob", "teleport Bob platform", "print X=1.000 Y=2.000 Z=3.000",
+        "print Bob", "open east", "show Panel", "zone yard true", "fire extra yes", "message PC_Ann Welcome.", "message PC_Bob Welcome.", "close east",
+        "print Cat", "print 3", "print true", "print Bob", "print false",
+        "sound my-map/map/sounds/bell.wav",
+    }
+    for index = 1, math.max(#wanted, #done) do
+        count = count + 1
+        if done[index] ~= wanted[index] then
+            wrong = wrong + 1
+            print(("node %d\n  Wanted: %s\n  Lua:    %s"):format(index, wanted[index], done[index]))
         end
     end
 end

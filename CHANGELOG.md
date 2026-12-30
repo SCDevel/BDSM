@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Build a map's logic in its Level Blueprint: Unreal's flow control, variables, lists, maths and text, and your own functions and events. The export turns it into a script. Nodes that can't work in Bodycam are marked when you compile.
+- Build a map's logic in its Level Blueprint: open gates, hide objects, show messages, teleport players, play sounds and switch zombie zones, together with Unreal's flow control, variables, lists, maths and text. The export turns it into a script. Nodes that can't work in Bodycam are marked when you compile. See [Blueprints](docs/blueprints.md).
+- The map template has an example of it: the button opens the gate after two seconds.
 - New Project shows the generated ID as you type a name. You can still enter your own ID.
 - Project names, search terms and other text fields accept keyboard input inside the tablet.
 

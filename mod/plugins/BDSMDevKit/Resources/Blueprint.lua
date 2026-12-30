@@ -8,6 +8,7 @@ local L -- the same for the function that runs now
 local N = {} -- the nodes
 local B = {} -- what the nodes need
 local waiting = {} -- the Delay nodes that are running
+local people = {} -- the players by the names of their controllers, so that each stays the same
 local steps, running = 0, false
 
 function B.log(text) print(("[Blueprint] %s\n"):format(text)) end
@@ -61,12 +62,25 @@ function B.out(values, name, default)
     return values[name]
 end
 
--- Only the host runs the Blueprint. Each match starts with new variables.
+-- Only the host runs the Blueprint. Each match starts with new variables. `values` gives the event's own.
 function B.start(now, node, id, values)
     if now.role == "guest" then return end
-    if now ~= match then match, V, waiting = now, B.variables(), {} end
-    if id then V[id] = values end
+    if now ~= match then match, V, waiting, people = now, B.variables(), {}, {} end
+    if id then V[id] = values() end
     if node then B.run(node) end
+end
+
+-- A player entered a trigger, or used a button.
+function B.used(event, node, id)
+    B.start(event.match, node, id, function() return { Player = B.person(event.player) } end)
+end
+
+-- Somebody joined or left. `which` is what this is about.
+function B.on_players(which, node, id)
+    BDSM.on_players(function(what, name, change)
+        if what ~= which or not match or not match:is_running() then return end
+        B.start(match, node, id, function() return { Player = B.person(change.player), Name = name or "A player" } end)
+    end)
 end
 
 function B.attach(map, begin)
@@ -79,8 +93,65 @@ end
 
 -- BDSM's nodes -----------------------------------------------------------------
 
+-- What the Blueprint has as a player: always the same table for the same one, or false for nobody.
+function B.person(player)
+    if not player or not player.controller or not player.controller:IsValid() then return false end
+    local id = player.controller:GetFullName()
+    local person = people[id] or {}
+    people[id] = person
+    person.controller, person.name = player.controller, player.name or person.name
+    return person
+end
+
+function B.players()
+    local list = {}
+    for _, player in ipairs(BDSM.players()) do list[#list + 1] = B.person(player) or nil end
+    return list
+end
+
+function B.is_here(person)
+    for _, one in ipairs(person and B.players() or {}) do
+        if one == person then return true end
+    end
+    return false
+end
+
+function B.name_of(person) return person and person.name or "" end
+
 function B.message(text)
-    for _, player in ipairs(BDSM.players()) do BDSM.message(text, player.controller) end
+    for _, person in ipairs(B.players()) do BDSM.message(text, person.controller) end
+end
+
+function B.message_to(person, text)
+    if B.is_here(person) then BDSM.message(text, person.controller) end
+end
+
+function B.teleport(person, marker)
+    if B.is_here(person) then match:teleport(person, marker) end
+end
+
+function B.place(name)
+    local marker = match:marker(name)
+    return marker and B.vector(marker.place.X, marker.place.Y, marker.place.Z) or B.vector(0.0, 0.0, 0.0)
+end
+
+-- All players have the files, and prepare them when the first match on the map starts.
+function B.sounds(map, names)
+    local own, ready = map.on_start, nil
+    map.on_start = function(now)
+        if not ready then
+            ready = {}
+            for _, name in ipairs(names) do
+                local ok, sound = pcall(function() return BDSM.sound(BDSM.file(map.mod, "map/sounds/" .. name)) end)
+                if ok then ready[name] = sound else B.log("ERROR: " .. name .. ": " .. tostring(sound)) end
+            end
+        end
+        if own then own(now) end
+    end
+    map:on_event("blueprint.sound", function(event)
+        local sound = ready and ready[event.value]
+        if sound then sound:play() end
+    end)
 end
 
 -- Numbers ---------------------------------------------------------------------

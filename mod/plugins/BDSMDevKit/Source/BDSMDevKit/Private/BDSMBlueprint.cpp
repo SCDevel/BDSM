@@ -158,7 +158,7 @@ bool FBDSMBlueprint::IsKnown(const FEdGraphPinType& Type)
 	const FName Kind = Type.PinCategory;
 	return Kind == FSchema::PC_Boolean || Kind == FSchema::PC_Int || Kind == FSchema::PC_Int64 || Kind == FSchema::PC_Byte || Kind == FSchema::PC_Real
 		|| Kind == FSchema::PC_String || Kind == FSchema::PC_Name || Kind == FSchema::PC_Text
-		|| (Kind == FSchema::PC_Struct && Type.PinSubCategoryObject == TBaseStructure<FVector>::Get());
+		|| (Kind == FSchema::PC_Struct && Type.PinSubCategoryObject == TBaseStructure<FVector>::Get()) || (Kind == FSchema::PC_Object && Type.PinSubCategoryObject == UBDSMPlayer::StaticClass());
 }
 
 FString FBDSMBlueprint::Default(const FEdGraphPinType& Type)
@@ -182,6 +182,7 @@ bool FBDSMBlueprint::Constant(const FEdGraphPinType& Type, const FString& Text, 
 	}
 	else if (Kind == FSchema::PC_Real) Lua = NumberText(FCString::Atod(*Text));
 	else if (Kind == FSchema::PC_Name) Lua = NameText(Text);
+	else if (Kind == FSchema::PC_Object) Lua = TEXT("false"); // nobody
 	else if (Kind == FSchema::PC_Struct)
 	{
 		FVector Value = FVector::ZeroVector;
@@ -212,6 +213,7 @@ FString FBDSMBlueprint::ToLua(const FProperty* Property, const void* Value)
 	{
 		return VectorText(*static_cast<const FVector*>(Value));
 	}
+	if (const FObjectProperty* Object = CastField<FObjectProperty>(Property); Object && Object->PropertyClass == UBDSMPlayer::StaticClass()) return TEXT("false");
 	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
 	{
 		FScriptArrayHelper Items(Array, Value);
@@ -361,9 +363,18 @@ void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node, const FScope* Scope)
 	{
 		const AActor* Actor = Bound->GetReferencedLevelActor();
 		if (!Actor) return Fail(Node, Scope, TEXT("belongs to an actor that the level doesn't have any more"));
-		if (!Actor->IsA<ABDSMTrigger>() && !Actor->IsA<ABDSMButton>()) return Fail(Node, Scope, NotSupported);
-		Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) B.start(event.match, N[%d]) end) -- %s"),
-			*Quoted(Actor->GetActorLabel()), Use(First.Pin->GetOwningNode(), First.Scope), *TitleOf(Node)));
+		const int32 Next = Use(First.Pin->GetOwningNode(), First.Scope), Own = NumberOf(Node, Scope);
+		const FName Name = Bound->DelegatePropertyName;
+		const bool bJoined = Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerJoined);
+		if (Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnEntered) || Name == GET_MEMBER_NAME_CHECKED(ABDSMButton, OnUsed))
+		{
+			Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) B.used(event, N[%d], %d) end) -- %s"), *Quoted(Actor->GetActorLabel()), Next, Own, *TitleOf(Node)));
+		}
+		else if (bJoined || Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerLeft))
+		{
+			Events.Add(FString::Printf(TEXT("    B.on_players(%s, N[%d], %d) -- %s"), bJoined ? TEXT("\"joined\"") : TEXT("\"left\""), Next, Own, *TitleOf(Node)));
+		}
+		else Fail(Node, Scope, NotSupported);
 		return;
 	}
 	const UK2Node_Event* Event = CastChecked<UK2Node_Event>(Node);
@@ -540,7 +551,6 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 		return TEXT("nil");
 	}
 	bMany = Text.RemoveFromStart(TEXT("="));
-	const FString GatePin = bOwn ? Function->GetMetaData(TEXT("BDSMGate")) : FString();
 	const auto Get = [&](const FString& Name)
 	{
 		const bool bDefault = Name.StartsWith(TEXT("@"));
@@ -556,7 +566,11 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		return Name == GatePin ? Gate(Pin, Scope) : Value(Pin, Scope, Body);
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		{
+			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
+		}
+		return Value(Pin, Scope, Body);
 	};
 	FString Done = Fill(Text, Get);
 	// Operators can have more inputs than the two of their function.
@@ -608,20 +622,44 @@ FString FBDSMBlueprint::OwnFunction(const UK2Node_CallFunction* Node, const FSco
 	return TEXT("nil");
 }
 
-FString FBDSMBlueprint::Gate(const UEdGraphPin* Pin, const FScope* Scope)
+FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const FScope* Scope)
 {
 	const UEdGraphNode* Node = Pin->GetOwningNode();
 	const FPlacedPin Source = Follow(Pin, Scope);
+	const auto Wrong = [&](const FString& Text) { Fail(Node, Scope, Text); return FString(TEXT("nil")); };
+	if (Kind == TEXT("BDSMSound"))
+	{
+		// The export brings the file along, so it must be known now.
+		const FString Name = Source.Pin && Source.Pin->Direction == EGPD_Input ? Source.Pin->DefaultValue : FString();
+		if (Name.IsEmpty()) return Wrong(TEXT("needs a sound: put WAV files into the project's folder Sounds, and choose one here"));
+		if (!UBDSMNodes::GetSoundNames().Contains(Name)) return Wrong(FString::Printf(TEXT("needs the file %s in the project's folder Sounds"), *Name));
+		Sounds.Add(Name);
+		return Quoted(Name);
+	}
 	const UK2Node_Literal* Literal = Source.Pin ? Cast<UK2Node_Literal>(Source.Pin->GetOwningNode()) : nullptr;
 	const AActor* Actor = Literal ? Cast<AActor>(Literal->GetObjectRef()) : nullptr;
-	if (!Actor)
+	const FString Label = Actor ? Actor->GetActorLabel() : FString();
+	if (Kind == TEXT("BDSMGate"))
 	{
-		Fail(Node, Scope, TEXT("needs a gate: drag an actor with the tag Gate from the level into this graph, and connect it"));
-		return TEXT("nil");
+		if (!Actor) return Wrong(TEXT("needs a gate: drag an actor with the tag Gate from the level into this graph, and connect it"));
+		const FString Name = BDSMGateOf(Actor);
+		return Name.IsEmpty() ? Wrong(FString::Printf(TEXT("needs a gate, but %s has no tag Gate"), *Label)) : Quoted(Name);
 	}
-	const FString Name = BDSMGateOf(Actor);
-	if (Name.IsEmpty()) Fail(Node, Scope, FString::Printf(TEXT("needs a gate, but %s has no tag Gate"), *Actor->GetActorLabel()));
-	return Quoted(Name);
+	if (Kind == TEXT("BDSMObject"))
+	{
+		if (!Actor) return Wrong(TEXT("needs an object: drag a mesh or game asset from the level into this graph, and connect it"));
+		if (!BDSMGateOf(Actor).IsEmpty()) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
+		const bool bMesh = !Actor->IsA<ABDSMActor>() && Actor->FindComponentByClass<UStaticMeshComponent>();
+		if (!bMesh && !Actor->IsA<ABDSMGameAsset>()) return Wrong(FString::Printf(TEXT("needs a mesh or game asset, but %s is something else"), *Label));
+		Objects.Add(Actor);
+		return Quoted(Label);
+	}
+	const bool bZone = Kind == TEXT("BDSMZone");
+	if (!Actor || !Actor->IsA(bZone ? ABDSMZombieZone::StaticClass() : ABDSMMarker::StaticClass()))
+	{
+		return Wrong(FString::Printf(TEXT("needs a %s: drag one from the level into this graph, and connect it"), bZone ? TEXT("BDSM Zombie Zone") : TEXT("BDSM Marker")));
+	}
+	return Quoted(Label);
 }
 
 FString FBDSMBlueprint::FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body)
@@ -674,6 +712,8 @@ FString FBDSMBlueprint::Input(const FPlacedPin& Place, FBody& Body)
 		for (const UEdGraphPin* Sub : Pin->SubPins) Parts.Add(Value(Sub, Place.Scope, Body));
 		return TEXT("B.vector(") + Joined(Parts) + TEXT(")");
 	}
+	// Unreal compares players as objects of any kind.
+	if (Type.PinCategory == FSchema::PC_Object && Type.PinSubCategoryObject == UObject::StaticClass() && !Type.IsContainer() && !Pin->DefaultObject) return TEXT("false");
 	FString Lua;
 	const FString Text = Type.PinCategory == FSchema::PC_Text ? Pin->DefaultTextValue.ToString() : Pin->DefaultValue;
 	if (Type.IsArray() && IsKnown(Type)) return TEXT("{}");
@@ -716,7 +756,7 @@ FString FBDSMBlueprint::Output(const FPlacedPin& Place, FBody& Body)
 	}
 	if (Node->IsA<UK2Node_TemporaryVariable>()) return FString::Printf(TEXT("B.known(%s[%d], %s)"), Store, NumberOf(Node, Scope), *First);
 	if (Node->IsA<UK2Node_FunctionEntry>()) return FString::Printf(TEXT("B.known(L[%s], %s)"), *Name, *First);
-	if (Node->IsA<UK2Node_CustomEvent>()) return FString::Printf(TEXT("B.out(V[%d], %s, %s)"), NumberOf(Node, Scope), *Name, *First);
+	if (Node->IsA<UK2Node_Event>()) return FString::Printf(TEXT("B.out(V[%d], %s, %s)"), NumberOf(Node, Scope), *Name, *First);
 
 	const UK2Node_CallFunction* Function = Cast<UK2Node_CallFunction>(Node);
 	const auto IsMany = [&]
@@ -785,6 +825,12 @@ FString FBDSMBlueprint::MakeScript() const
 	for (const FString& Function : Functions) Text += TEXT("\n") + Function;
 	Text += FString::Printf(TEXT("\nreturn function(map)\n    B.attach(map, %s)\n"), Start ? *FString::Printf(TEXT("N[%d]"), Start) : TEXT("nil"));
 	for (const FString& Event : Events) Text += Event + TEXT("\n");
+	if (!Sounds.IsEmpty())
+	{
+		TArray<FString> Names;
+		for (const FString& Name : Sounds) Names.Add(Quoted(Name));
+		Text += TEXT("    B.sounds(map, { ") + Joined(Names) + TEXT(" })\n");
+	}
 	return Text + TEXT("end\n");
 }
 

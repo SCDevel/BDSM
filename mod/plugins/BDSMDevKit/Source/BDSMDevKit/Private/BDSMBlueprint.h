@@ -40,6 +40,10 @@ public:
 
 	TArray<FBDSMNodeProblem> Problems;
 
+	/** The actors that nodes hide or show, and the files in the folder Sounds that nodes play. */
+	TSet<const AActor*> Objects;
+	TSet<FString> Sounds;
+
 	/** Finds mistakes while Unreal compiles the Level Blueprint of a map for BDSM. */
 	static void CheckWhenCompiled();
 
@@ -103,7 +107,8 @@ private:
 	FString Call(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany);
 	FString OwnFunction(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany);
 	FString Fill(FString Text, TFunctionRef<FString(const FString&)> Get) const;
-	FString Gate(const UEdGraphPin* Pin, const FScope* Scope);
+	/** The name of what a node of BDSM needs from the level: "BDSMGate", "BDSMObject", "BDSMZone", "BDSMMarker" or "BDSMSound". */
+	FString Thing(const FString& Kind, const UEdGraphPin* Pin, const FScope* Scope);
 	FString FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body);
 
 	FEdGraphPinType TypeOf(const UEdGraphPin* Pin, const FScope* Scope) const;

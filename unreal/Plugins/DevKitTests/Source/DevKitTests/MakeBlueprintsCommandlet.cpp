@@ -32,6 +32,7 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "K2Node_Literal.h"
+#include "EdGraphNode_Comment.h"
 #include "K2Node_Timeline.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -133,7 +134,7 @@ namespace
 
 		AActor* Find(const TCHAR* Label) const
 		{
-			for (TActorIterator<AActor> Actor(World); Actor; ++Actor) if (Actor->GetActorLabel() == Label) return *Actor;
+			for (TActorIterator<AActor> Actor(World); Actor; ++Actor) if (Actor->GetActorLabel().Equals(Label, ESearchCase::CaseSensitive)) return *Actor;
 			UE_LOG(LogTests, Fatal, TEXT("There is no actor %s"), Label);
 			return nullptr;
 		}
@@ -220,6 +221,26 @@ namespace
 		Make.Chain({ Set, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("Delay"), { { TEXT("Duration"), TEXT("2.0") } }), Print(Make, TEXT("after the delay")), Open,
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("ShowMessage"), { { TEXT("Text"), TEXT("The gate is open.") } }), Print(Make, TEXT("done")) });
 		Make.Link(Branch, UEdGraphSchema_K2::PN_Else, Print(Make, TEXT("already open")));
+	}
+
+	// The example in the template of a map.
+	void Template(FMaker& Make)
+	{
+		UEdGraphNode* Open = Make.Call(UBDSMNodes::StaticClass(), TEXT("OpenGate"));
+		UK2Node_Literal* Gate = Make.Actor(TEXT("east"));
+		Make.Link(Gate->GetValuePin(), Need(Open, FName(TEXT("Gate"))));
+		const TArray<UEdGraphNode*> Nodes = { Make.On(TEXT("open_east"), TEXT("OnUsed")), Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("Delay"), { { TEXT("Duration"), TEXT("2.0") } }), Open,
+			Make.Call(UBDSMNodes::StaticClass(), TEXT("ShowMessage"), { { TEXT("Text"), TEXT("The gate is open.") } }) };
+		Make.Chain(Nodes);
+		for (int32 Index = 0; Index < Nodes.Num(); ++Index) Nodes[Index]->NodePosX = Index * 320;
+		Gate->NodePosX = 320;
+		Gate->NodePosY = 160;
+		UEdGraphNode_Comment* Note = Make.Add<UEdGraphNode_Comment>();
+		Note->NodePosX = -48;
+		Note->NodePosY = -96;
+		Note->NodeWidth = 1330;
+		Note->NodeHeight = 360;
+		Note->NodeComment = TEXT("An example: the button opens the gate after two seconds. Right-click for more nodes, in the category BDSM.");
 	}
 
 	/** Every function that the translator knows, with several inputs each. */
@@ -603,12 +624,90 @@ namespace
 		if (!Save(TEXT("local B = nil\n") + Text, TEXT(".wanted.lua")) || !Save(Own.MakeScript(), TEXT(".lua"))) UE_LOG(LogTests, Error, TEXT("%s can't be saved"), Name);
 	}
 
+	// Each node of BDSM. tests/blueprint.lua plays a match with it.
+	void Nodes(FMaker& Make)
+	{
+		UClass* const Own = UBDSMNodes::StaticClass();
+		FEdGraphPinType Player = Type(UEdGraphSchema_K2::PC_Object);
+		Player.PinSubCategoryObject = UBDSMPlayer::StaticClass();
+		FBlueprintEditorUtils::AddMemberVariable(Make.Blueprint, TEXT("Visitor"), Player);
+		// A node with something of the level, and one with a player.
+		const auto With = [&](const TCHAR* Name, const TCHAR* Input, const TCHAR* Label)
+		{
+			UEdGraphNode* Node = Make.Call(Own, Name);
+			Make.Link(Make.Actor(Label)->GetValuePin(), Need(Node, FName(Input)));
+			return Node;
+		};
+		const auto PrintOf = [&](UEdGraphPin* Value)
+		{
+			UEdGraphNode* Node = Print(Make, TEXT(""));
+			Make.Link(Value, Need(Node, FName(TEXT("InString"))));
+			return Node;
+		};
+		const auto NameOf = [&](UEdGraphPin* Of)
+		{
+			UEdGraphNode* Node = Make.Call(Own, TEXT("GetPlayerName"));
+			Make.Link(Of, Need(Node, FName(TEXT("Player"))));
+			return Need(Node, UEdGraphSchema_K2::PN_ReturnValue);
+		};
+		const auto Out = [](UEdGraphNode* Node, const TCHAR* Name) { return Need(Node, FName(Name), EGPD_Output); };
+
+		Make.Chain({ Make.Begin(), With(TEXT("SwitchZoneOff"), TEXT("Zone"), TEXT("yard")), With(TEXT("HideObject"), TEXT("Object"), TEXT("Panel")),
+			Make.Call(Own, TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("bell.wav") } }) });
+
+		UEdGraphNode* Crossed = Make.On(TEXT("crossed"), TEXT("OnEntered"));
+		UEdGraphNode* Greet = Make.Call(Own, TEXT("ShowMessageToPlayer"));
+		UEdGraphNode* Teleport = With(TEXT("TeleportPlayer"), TEXT("Marker"), TEXT("platform"));
+		UEdGraphNode* Remember = Make.Set(TEXT("Visitor"));
+		for (UEdGraphNode* Node : { Greet, Teleport }) Make.Link(Out(Crossed, TEXT("Player")), Need(Node, FName(TEXT("Player"))));
+		Make.Link(NameOf(Out(Crossed, TEXT("Player"))), Need(Greet, FName(TEXT("Text"))));
+		Make.Link(Out(Crossed, TEXT("Player")), Need(Remember, FName(TEXT("Visitor")), EGPD_Input));
+		Make.Chain({ Crossed, Greet, Teleport, Remember, PrintOf(Need(With(TEXT("GetMarkerPlace"), TEXT("Marker"), TEXT("platform")), UEdGraphSchema_K2::PN_ReturnValue)) });
+
+		UEdGraphNode* Used = Make.On(TEXT("open_east"), TEXT("OnUsed"));
+		UEdGraphNode* Each = Make.Macro(TEXT("ForEachLoop"));
+		Make.Link(Need(Make.Call(Own, TEXT("GetPlayers")), UEdGraphSchema_K2::PN_ReturnValue), Need(Each, FName(TEXT("Array"))));
+		Make.Link(Need(Used, UEdGraphSchema_K2::PN_Then), Need(Each, FName(TEXT("Exec"))));
+		UEdGraphNode* Same = Make.Call(UKismetMathLibrary::StaticClass(), TEXT("EqualEqual_ObjectObject"));
+		Make.Link(Out(Each, TEXT("Array Element")), Need(Same, FName(TEXT("A"))));
+		Make.Link(Make.Get(TEXT("Visitor"))->GetValuePin(), Need(Same, FName(TEXT("B"))));
+		UK2Node_IfThenElse* IsVisitor = Make.Add<UK2Node_IfThenElse>();
+		Make.Link(Need(Same, UEdGraphSchema_K2::PN_ReturnValue), IsVisitor->GetConditionPin());
+		Make.Link(Each, TEXT("Loop Body"), IsVisitor);
+		Make.Link(IsVisitor, UEdGraphSchema_K2::PN_Then, PrintOf(NameOf(Out(Each, TEXT("Array Element")))));
+		UEdGraphNode* Open = With(TEXT("OpenGate"), TEXT("Gate"), TEXT("east"));
+		UK2Node_IfThenElse* IsOpen = Make.Add<UK2Node_IfThenElse>();
+		Make.Link(Need(With(TEXT("IsGateOpen"), TEXT("Gate"), TEXT("east")), UEdGraphSchema_K2::PN_ReturnValue), IsOpen->GetConditionPin());
+		Make.Link(Each, TEXT("Completed"), Open);
+		Make.Chain({ Open, IsOpen, With(TEXT("ShowObject"), TEXT("Object"), TEXT("Panel")), With(TEXT("SwitchZoneOn"), TEXT("Zone"), TEXT("yard")),
+			Make.Call(Own, TEXT("StartScriptEvent"), { { TEXT("Name"), TEXT("extra") }, { TEXT("Value"), TEXT("yes") } }),
+			Make.Call(Own, TEXT("ShowMessage"), { { TEXT("Text"), TEXT("Welcome.") } }), With(TEXT("CloseGate"), TEXT("Gate"), TEXT("east")) });
+
+		UEdGraphNode* Joined = Make.On(TEXT("Settings"), TEXT("OnPlayerJoined"));
+		UEdGraphNode* Valid = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("IsValid"));
+		Make.Link(Make.Get(TEXT("Visitor"))->GetValuePin(), Need(Valid, FName(TEXT("Object"))));
+		Make.Chain({ Joined, PrintOf(NameOf(Out(Joined, TEXT("Player")))), PrintOf(Need(Make.Call(Own, TEXT("GetNumberOfPlayers")), UEdGraphSchema_K2::PN_ReturnValue)), PrintOf(Need(Valid, UEdGraphSchema_K2::PN_ReturnValue)) });
+		UEdGraphNode* Left = Make.On(TEXT("Settings"), TEXT("OnPlayerLeft"));
+		UEdGraphNode* Still = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("IsValid"));
+		Make.Link(Make.Get(TEXT("Visitor"))->GetValuePin(), Need(Still, FName(TEXT("Object"))));
+		Make.Chain({ Left, PrintOf(Out(Left, TEXT("Name"))), PrintOf(Need(Still, UEdGraphSchema_K2::PN_ReturnValue)) });
+	}
+
 	// What can't work: a function that isn't known, and a gate that is none.
 	void Mistakes(FMaker& Make)
 	{
 		UEdGraphNode* Open = Make.Call(UBDSMNodes::StaticClass(), TEXT("OpenGate"));
 		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Open, FName(TEXT("Gate"))));
 		Make.Chain({ Make.On(TEXT("crossed"), TEXT("OnEntered")), Open, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("QuitGame")), Make.Call(UBDSMNodes::StaticClass(), TEXT("CloseGate")) });
+		// Nodes of BDSM with something else than they need.
+		UEdGraphNode* Hide = Make.Call(UBDSMNodes::StaticClass(), TEXT("HideObject"));
+		Make.Link(Make.Actor(TEXT("east"))->GetValuePin(), Need(Hide, FName(TEXT("Object"))));
+		UEdGraphNode* Show = Make.Call(UBDSMNodes::StaticClass(), TEXT("ShowObject"));
+		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Show, FName(TEXT("Object"))));
+		UEdGraphNode* Zone = Make.Call(UBDSMNodes::StaticClass(), TEXT("SwitchZoneOn"));
+		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Zone, FName(TEXT("Zone"))));
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
 		{
@@ -625,26 +724,34 @@ namespace
 
 int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 {
-	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Trial"), &Trial }, { TEXT("Functions"), &Functions }, { TEXT("Flow"), &Flow }, { TEXT("Mistakes"), &Mistakes } };
+	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Template"), &Template }, { TEXT("Trial"), &Trial }, { TEXT("Functions"), &Functions }, { TEXT("Flow"), &Flow }, { TEXT("Nodes"), &Nodes }, { TEXT("Mistakes"), &Mistakes } };
 	FString Only;
 	int32 Failed = 0;
 	FParse::Value(*Params, TEXT("Only="), Only);
 	for (const auto& Level : Levels)
 	{
-		if (!Only.IsEmpty() && Only != Level.Key) continue;
-		UWorld* World = UEditorLoadingAndSavingUtils::LoadMap(TEXT("/Game/Example/Example"));
+		// make_template.sh asks for the template, which changes that level.
+		const bool bTemplate = Level.Value == &Template;
+		if (bTemplate ? Only != Level.Key : !Only.IsEmpty() && Only != Level.Key) continue;
+		const FString From = bTemplate ? TEXT("/Game/Levels/Map") : TEXT("/Game/Example/Example");
+		UWorld* World = UEditorLoadingAndSavingUtils::LoadMap(From);
 		if (!World) return 1;
 		ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint();
 		FMaker Make{ World, Blueprint, FBlueprintEditorUtils::FindEventGraph(Blueprint) };
-		CastChecked<ABDSMMapSettings>(Make.Find(TEXT("Settings")))->Id = FString(TEXT("blueprint-")) + FString(Level.Key).ToLower();
+		if (!bTemplate) CastChecked<ABDSMMapSettings>(Make.Find(TEXT("Settings")))->Id = FString(TEXT("blueprint-")) + FString(Level.Key).ToLower();
 		Level.Value(Make);
 		FCompilerResultsLog Results;
 		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection, &Results);
 		for (const auto& Message : Results.Messages) UE_LOG(LogTests, Display, TEXT("%s: %s"), Level.Key, *Message->ToText().ToString());
 		if (Level.Value == &Functions || Level.Value == &Flow) Compare(Make, Level.Key);
-		const FString Path = FString(TEXT("/Game/Tests/")) + Level.Key;
+		if (Level.Value == &Nodes && !FFileHelper::SaveStringToFile(FBDSMBlueprint(*Blueprint).MakeScript(), *(FPaths::ProjectSavedDir() / TEXT("Blueprints/Nodes.lua")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		{
+			UE_LOG(LogTests, Error, TEXT("Nodes can't be saved"));
+			++Failed;
+		}
+		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 5 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 10 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

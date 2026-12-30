@@ -10,6 +10,7 @@ class UCapsuleComponent;
 class UMaterialInterface;
 class UStaticMeshComponent;
 class UTextRenderComponent;
+class UBDSMPlayer;
 
 /** Something that BDSM makes in the game. Its name in the Outliner is its name in the mod's script. */
 UCLASS(Abstract, HideCategories = (Actor, Cooking, Collision, HLOD, Input, LevelInstance, Networking, Physics, Rendering, Replication, WorldPartition))
@@ -101,7 +102,8 @@ public:
 	ABDSMWalkable();
 };
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FBDSMEvent);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMPlayerEvent, UBDSMPlayer*, Player);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMNameEvent, FString, Name);
 
 /** Starts an event when a player enters: On Entered in the Level Blueprint, or map:on_event("name", ...) in your script. */
 UCLASS(meta = (DisplayName = "BDSM Trigger"))
@@ -114,7 +116,7 @@ public:
 
 	/** A player entered the box. */
 	UPROPERTY(BlueprintAssignable, Category = "BDSM")
-	FBDSMEvent OnEntered;
+	FBDSMPlayerEvent OnEntered;
 
 	/** Off: again each time that a player enters the empty box. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
@@ -136,7 +138,7 @@ public:
 
 	/** A player used the button. */
 	UPROPERTY(BlueprintAssignable, Category = "BDSM")
-	FBDSMEvent OnUsed;
+	FBDSMPlayerEvent OnUsed;
 
 	/** What the key does, up to 40 characters. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
@@ -268,6 +270,14 @@ public:
 	ABDSMMapSettings();
 	virtual void PostRegisterAllComponents() override;
 	virtual bool CanEditChange(const FProperty* Property) const override;
+
+	/** Another player joined the match. Those who are there from the start don't start it. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMPlayerEvent OnPlayerJoined;
+
+	/** Another player left the match. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMNameEvent OnPlayerLeft;
 
 	/** The mod's folder and id: lower case letters, digits, - and _. In a project from BDSM, it comes from mod.toml. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")

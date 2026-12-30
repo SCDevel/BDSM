@@ -3,6 +3,7 @@
 #include "BDSMProject.h"
 #include "BDSMActors.h"
 #include "BDSMAssetList.h"
+#include "BDSMBlueprint.h"
 #include "BDSMMapLibrary.h"
 #include "Components/BrushComponent.h"
 #include "Components/DirectionalLightComponent.h"
@@ -13,7 +14,9 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/Level.h"
 #include "Engine/LevelScriptActor.h"
+#include "Engine/LevelScriptBlueprint.h"
 #include "Engine/Brush.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -101,8 +104,14 @@ FString BDSMGateOf(const AActor* Actor)
 	return FString();
 }
 
+FString FBDSMMap::GroupOf(const AActor* Actor) const
+{
+	return Objects.Contains(Actor) ? Actor->GetActorLabel() : BDSMGateOf(Actor);
+}
+
 FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 {
+	if (const ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true)) Objects = FBDSMBlueprint(*Blueprint).Objects;
 	TArray<AActor*> Spawns;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -120,7 +129,7 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 		else if (ABDSMGameAsset* Asset = Cast<ABDSMGameAsset>(Actor))
 		{
 			Assets.Add(Asset);
-			const FString Gate = BDSMGateOf(Asset);
+			const FString Gate = GroupOf(Asset);
 			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
 		}
 		else AddActor(Actor);
@@ -214,7 +223,7 @@ void FBDSMMap::AddPiece(UPrimitiveComponent* Component, const FTransform& Transf
 	const FString Wanted = Name;
 	for (int32 Next = 2; Names.Contains(Name); ++Next) Name = FString::Printf(TEXT("%s_%d"), *Wanted, Next);
 	Names.Add(Name);
-	const FString Gate = BDSMGateOf(Owner);
+	const FString Gate = GroupOf(Owner);
 	if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate).Add(Name);
 	Pieces.Add({ Component, Name, Transform, Triangles, bSolid, Gate });
 }
@@ -341,7 +350,18 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 			if (!Thing->GetActorScale3D().Equals(FVector::OneVector, 0.01)) Warning(TEXT("is scaled; it will have its normal size in the game"), Thing);
 		}
 	}
-	CheckCount(Gates.Num(), TEXT("gates"), MaxGates);
+	CheckCount(Gates.Num(), TEXT("gates and objects that are hidden or shown"), MaxGates);
+	// Everything with this name would be hidden together.
+	TMap<FString, const AActor*> Groups;
+	for (const AActor* Object : Objects)
+	{
+		AActor* Actor = const_cast<AActor*>(Object);
+		CheckName(Actor);
+		bool bTaken = Groups.Contains(Object->GetActorLabel());
+		for (TActorIterator<AActor> It(World); It && !bTaken; ++It) bTaken = BDSMGateOf(*It) == Object->GetActorLabel();
+		if (bTaken) Error(TEXT("is hidden or shown by the Level Blueprint, and needs a name that no other such object or gate has"), Actor);
+		Groups.Add(Object->GetActorLabel(), Object);
+	}
 	for (const TPair<FString, TArray<FString>>& Gate : Gates)
 	{
 		if (!IsName(Gate.Key)) Error(FString::Printf(TEXT("The gate '%s' needs a name with up to 64 letters, digits, dots, - and _"), *Gate.Key));
@@ -436,15 +456,6 @@ void FBDSMMap::CheckSight(TArray<FBDSMProblem>& Problems) const
 		if (Seen > 0 && Seen == Zone.Spawns.Num())
 			Problems.Add({ false, TEXT("has no zombie spawn that is hidden from the player starts; no zombies appear while a player can see all of them"), Zone.Actor });
 	}
-}
-
-TArray<FString> FBDSMMap::GetEvents() const
-{
-	TArray<FString> Events;
-	for (const ABDSMBox* Trigger : Triggers) Events.AddUnique(Trigger->GetActorLabel());
-	for (const ABDSMButton* Button : Buttons) Events.AddUnique(Button->GetActorLabel());
-	Events.Sort();
-	return Events;
 }
 
 bool FBDSMMap::WriteJson(const FString& File) const
@@ -558,7 +569,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);
 		// As the gate itself is written: capital letters make a difference in the game, but not in this map.
-		const FString Gate = BDSMGateOf(Asset);
+		const FString Gate = GroupOf(Asset);
 		for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Gate) Json->WriteValue(TEXT("gate"), One.Key);
 	});
 	Each(TEXT("materials"), GetGameMaterials(), [&](const TPair<FString, FString>& One)

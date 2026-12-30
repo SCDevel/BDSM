@@ -58,11 +58,11 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Player Start | where players start; at least one is required |
 | BDSM Zombie Zone | zombies appear while a player is in this box |
 | BDSM Zombie Spawn | where zombies spawn. Place it inside a zombie zone and out of players' sight |
-| BDSM Trigger | starts an event in your script when a player enters |
+| BDSM Trigger | starts an event in the Level Blueprint or your script when a player enters |
 | BDSM Button | starts an event when a player uses it with the interaction key; it can't be seen, so place it on a mesh |
 | BDSM Weapon Box | the game's box with a random weapon, or with the player's loadout |
 | BDSM Zombie Door | the game's door; players push it open, and zombies break it |
-| BDSM Marker | a place that your script can look up |
+| BDSM Marker | a place for the Level Blueprint or your script, such as the target of a teleport |
 | BDSM Walkable Box | limits where zombies can walk. If you add no walkable boxes, zombies can walk anywhere on the map. |
 | BDSM Game Asset | one of Bodycam's own meshes |
 
@@ -70,7 +70,11 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 4. Select **Export Map**. The map is written to the folder `map` of your project.
 5. In the game, select **INSTALL** or **UPDATE** on the project's page, turn the mod on, restart the game and choose the map under PLAY.
 
-The name in the Outliner is the name in your script. An export only replaces the folder `map`, so your changes to the script stay.
+The name in the Outliner is the name in your script. An export only replaces the folder `map` and `Scripts/blueprint.lua`, so your changes to `Scripts/main.lua` stay.
+
+### Logic
+
+Build it in the Level Blueprint, with nodes for gates, objects, messages, players, sounds and zombies: see [Blueprints](docs/blueprints.md). Or write it in Lua, in `Scripts/main.lua`: see [Maps and modes](https://github.com/SCDevel/BDSM/blob/main/docs/api/maps-and-modes.md). Both work together.
 
 ### What is in the project
 
@@ -79,6 +83,7 @@ The name in the Outliner is the name in your script. An export only replaces the
 | `mod.toml`, `Scripts`, `map` | the mod. Unreal writes `map` |
 | `<id>.uproject`, `Config` | the Unreal project |
 | `Content` | your level, materials and other assets |
+| `Sounds` | make this folder for WAV files that the Level Blueprint plays |
 | `Plugins/BDSMDevKit` | the DevKit's plugin. **UNREAL** on the DEVKIT page replaces it with a newer one, so don't change it |
 | `Saved`, `Intermediate`, `DerivedDataCache` | made by Unreal; you can delete them while it is closed |
 
@@ -88,12 +93,13 @@ You can also open the `.uproject` file yourself. If you move the project out of 
 
 A gate is a mesh that can open: it disappears for all players, and everyone can walk through. Select the mesh and add `Gate` to its **Tags** in the Details panel. Its name in the Outliner is the gate's name. To make several meshes one gate, give each the tag `Gate:name`.
 
-To open it, enter its name under **Opens Gate** in a button or trigger, or call `match:open_gate("name")` in your script.
+To open it, enter its name under **Opens Gate** in a button or trigger, use **Open Gate** in the Level Blueprint, or call `match:open_gate("name")` in your script.
 
 ## What is exported
 
 - **Yes:** static meshes, also instanced ones and foliage; landscapes (not tested yet); materials, drawn onto textures; directional, sky, point and spot lights.
-- **No:** Blueprint logic, sounds, effects, decals, fog, post-processing, animations, rect lights, brushes and baked light. Write map logic in Lua. See [Maps and modes](https://github.com/SCDevel/BDSM/blob/main/docs/api/maps-and-modes.md).
+- **As a script:** the [Level Blueprint](docs/blueprints.md), with the sounds that it plays.
+- **No:** Blueprints of other actors, sounds placed in the level, effects, decals, fog, post-processing, animations, rect lights, brushes and baked light.
 - A mesh without collision can be walked through. A mesh that is hidden in game but has collision is an invisible wall.
 - The kit exports the simpler fallback mesh for each Nanite mesh.
 

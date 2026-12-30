@@ -40,9 +40,6 @@ public:
 	/** Writes the pieces with their materials. Nothing is written for a map of game assets only. */
 	bool WriteModel(const FString& File, TArray<FBDSMProblem>& Problems) const;
 
-	/** The names of the triggers' events, without doubles. */
-	TArray<FString> GetEvents() const;
-
 	ABDSMMapSettings* Settings = nullptr;
 
 private:
@@ -52,6 +49,8 @@ private:
 		TArray<AActor*> Spawns;
 	};
 
+	/** The gate that an actor belongs to, or its own name if a node of the Level Blueprint hides or shows it. */
+	FString GroupOf(const AActor* Actor) const;
 	void AddActor(AActor* Actor);
 	bool AddComponent(UPrimitiveComponent* Component);
 	void AddPiece(UPrimitiveComponent* Component, const FTransform& Transform, int64 Triangles, bool bVisible, bool bSolid);
@@ -72,5 +71,6 @@ private:
 	TArray<ULightComponentBase*> Lights;
 	TArray<TPair<AActor*, FString>> LeftOut; // what isn't exported, and why
 	TSet<FString> Names;
-	TMap<FString, TArray<FString>> Gates; // the pieces of each
+	TSet<const AActor*> Objects; // that the Level Blueprint hides or shows
+	TMap<FString, TArray<FString>> Gates; // the pieces of each, and of each object
 };

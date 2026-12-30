@@ -60,15 +60,19 @@ def light(kind, name, place, rotation, intensity):
     return component
 
 
-def gate_with_button(place, colour, panel):
-    """A gate in a wall along X, until a player uses the button beside it."""
+def gate_with_button(place, colour, panel, opens=True):
+    """A gate in a wall along X, until a player uses the button beside it.
+
+    Without `opens`, the Level Blueprint opens it.
+    """
     x, y = place
     gate = shape("east", (x, y, 150), (300, 20, 300), colour)
     gate.set_editor_property("tags", ["Gate"])
     shape("Panel", (x - 210, y + 15, 120), (20, 10, 30), panel)
     button = add(unreal.BDSMButton, "open_east", (x - 210, y + 30, 120))
     button.set_editor_property("text", "OPEN THE GATE")
-    button.set_editor_property("opens_gate", "east")
+    if opens:
+        button.set_editor_property("opens_gate", "east")
 
 
 def example():
@@ -111,7 +115,7 @@ def template():
     box(unreal.BDSMZombieZone, "yard", (0, 0, 200), (1180, 1180, 250))
     add(unreal.BDSMZombieSpawn, "Spawn_1", (-300, -1000, 0))
     add(unreal.BDSMZombieSpawn, "Spawn_2", (300, -1000, 0))
-    gate_with_button((750, 0), wood, concrete)
+    gate_with_button((750, 0), wood, concrete, opens=False)
 
 
 LEVELS = {"Example": (example, "/Game/Example/Example", "/Game/Example", "example-map", "Example Map"),
