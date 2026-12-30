@@ -234,6 +234,9 @@ pub enum Request {
     OpenProject {
         /// The project.
         id: ModId,
+        /// The mod with the newest plugin for Unreal.
+        #[serde(default)]
+        from: Option<ModId>,
         /// Whether to open the code editor in any case.
         #[serde(default)]
         code: bool,

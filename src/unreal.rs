@@ -1,95 +1,144 @@
-//! Opens projects in Unreal, with the project and plugin of BDSM `DevKit`.
-//!
-//! The plugin and BDSM meet in a folder of the user, because either can be anywhere:
-//! - `places.txt`: Unreal's program and the `.uproject` file, written by the plugin
-//! - `running`: held open by the plugin while Unreal runs
-//! - `open.txt`: the ID of a project and BDSM's folder, for the plugin
+//! Opens projects in Unreal. A project for Unreal has its own `.uproject` file, with the plugin
+//! of BDSM `DevKit` next to it, which holds the file `Saved/running` open while Unreal runs.
 //!
 //! Under Proton, `run-proton.sh` does the same, because only it can start Linux programs.
 
-use std::ffi::OsString;
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 
 use crate::editors;
 use crate::mods::ModId;
 
-/// The `.uproject` file of BDSM `DevKit`.
-const PROJECT: &str = "BDSMDevKit.uproject";
+/// The plugins of an Unreal project.
+const PLUGINS: &str = "Plugins";
+/// What the plugins of the mod with the templates are in.
+const SHIPPED: &str = "plugins";
 
-/// The Unreal that was started here. Its plugin needs a while until it holds `running`.
-static STARTED: Mutex<Option<Child>> = Mutex::new(None);
+/// Programs that were started here. The plugin needs a while until it holds the file.
+static STARTED: Mutex<BTreeMap<PathBuf, Child>> = Mutex::new(BTreeMap::new());
 
-/// Opens a project in Unreal, which may run already. `root` is BDSM's folder, and `exchange`
-/// the one that `run-proton.sh` watches.
+/// Returns the project's file for Unreal. Lua projects have none.
+#[must_use]
+pub fn project_file(folder: &Path) -> Option<PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|ending| ending == "uproject"))
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// Returns a name for the file that Unreal can also use in code.
+#[must_use]
+pub fn file_name(id: &ModId) -> String {
+    let name = id.as_str().replace('-', "_");
+    if name.starts_with(|first: char| first.is_ascii_alphabetic()) {
+        name
+    } else {
+        format!("map_{}", name.trim_start_matches('_'))
+    }
+}
+
+/// Opens a project in Unreal. `exchange` is the folder that `run-proton.sh` watches.
 ///
 /// # Errors
 ///
-/// Returns an error if Unreal can't be started.
-pub fn open(root: &Path, id: &ModId, exchange: &Path) -> Result<()> {
+/// Returns an error if it is open already, or Unreal can't be started.
+pub fn open(folder: &Path, id: &ModId, exchange: &Path) -> Result<()> {
     if editors::script_answers()? {
         return editors::ask_script(&format!("unreal {id}"), exchange);
     }
-    let link = std::env::var_os("LOCALAPPDATA").context("Windows has no folder for settings")?;
-    let link = PathBuf::from(link).join("BDSMDevKit");
-    std::fs::create_dir_all(&link)?;
+    let file = project_file(folder).context("this project is not for Unreal")?;
     let mut started = STARTED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let starts = matches!(started.as_mut().map(Child::try_wait), Some(Ok(None)));
-    if !starts && !is_held(&link.join("running")) {
-        let (program, project) = find(&link, root)?;
-        let child = Command::new(program).arg(project).spawn();
-        *started = Some(child.context("could not start Unreal")?);
-    }
-    // Unreal takes it as soon as it is ready.
-    let new = link.join("open.new");
-    std::fs::write(&new, format!("{id}\n{}\n", root.display()))
-        .and_then(|()| std::fs::rename(&new, link.join("open.txt")))
-        .context("could not leave a message for Unreal")
-}
-
-/// Returns the program to start and the project.
-fn find(link: &Path, root: &Path) -> Result<(OsString, PathBuf)> {
-    let places = std::fs::read_to_string(link.join("places.txt")).unwrap_or_default();
-    let mut lines = places.lines().map(PathBuf::from);
-    let program = lines.next().filter(|path| path.is_file());
-    let project = [lines.next(), Some(root.join("unreal").join(PROJECT))]
-        .into_iter()
-        .flatten()
-        .find(|path| path.is_file() && path.file_name().is_some_and(|name| name == PROJECT));
-    let project = project.with_context(|| {
-        format!("BDSM DevKit's Unreal project was not found. Open {PROJECT} in Unreal once")
-    })?;
+    let starts = started
+        .get_mut(&file)
+        .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
+    ensure!(
+        !starts && !is_open(folder),
+        "{id} is open in Unreal already"
+    );
     // Windows Explorer opens it with the version of Unreal that it belongs to.
-    Ok((program.map_or("explorer.exe".into(), Into::into), project))
+    let child = Command::new("explorer.exe").arg(&file).spawn();
+    started.insert(file, child.context("could not start Unreal")?);
+    Ok(())
 }
 
-/// Whether another program has the file open for writing.
-fn is_held(file: &Path) -> bool {
-    match OpenOptions::new().write(true).open(file) {
+/// Whether Unreal has the project open.
+#[must_use]
+pub fn is_open(folder: &Path) -> bool {
+    match OpenOptions::new()
+        .write(true)
+        .open(folder.join("Saved").join("running"))
+    {
         Ok(_) => false,
         Err(error) => error.kind() != ErrorKind::NotFound,
     }
 }
 
-/// Whether a project is for Unreal, by its `devkit.toml`. Lua projects have no such file.
+/// Puts the plugins of the mod `source` into the project, if it has none or others.
+/// A project has its own copy, so that its folder has everything it needs.
 ///
 /// # Errors
 ///
-/// Returns an error if the file can't be used.
-pub fn is_project(folder: &Path) -> Result<bool> {
-    let text = match std::fs::read_to_string(folder.join("devkit.toml")) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        text => text.context("could not read devkit.toml")?,
+/// Returns an error if a file can't be read or written.
+pub fn update_plugins(source: &Path, project: &Path) -> Result<()> {
+    let Ok(plugins) = std::fs::read_dir(source.join(SHIPPED)) else {
+        return Ok(());
     };
-    let about: toml::Table = toml::from_str(&text).context("devkit.toml has a mistake")?;
-    Ok(about.get("kind").and_then(toml::Value::as_str) == Some("unreal"))
+    for plugin in plugins {
+        let from = plugin?.path();
+        let to = project
+            .join(PLUGINS)
+            .join(from.file_name().unwrap_or_default());
+        if !from.is_dir() || files(&from)? == files(&to)? {
+            continue;
+        }
+        let new = to.with_extension("new");
+        let _ = std::fs::remove_dir_all(&new);
+        for (name, content) in files(&from)? {
+            let target = new.join(name);
+            std::fs::create_dir_all(target.parent().unwrap_or(&new))?;
+            std::fs::write(target, content)?;
+        }
+        if to.exists() {
+            std::fs::remove_dir_all(&to)?;
+        }
+        std::fs::rename(new, to).context("could not update the plugin of the project")?;
+    }
+    Ok(())
+}
+
+/// The files of a plugin with their content, without what Unreal makes while it compiles.
+fn files(folder: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    fn add(folder: &Path, name: &Path, all: &mut BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
+        for entry in std::fs::read_dir(folder.join(name))? {
+            let name = name.join(entry?.file_name());
+            let path = folder.join(&name);
+            let is = |ending| name.extension().is_some_and(|other| other == ending);
+            if path.is_dir() {
+                if !name.ends_with("Intermediate") {
+                    add(folder, &name, all)?;
+                }
+            } else if !is("debug") && !is("sym") && !is("pdb") {
+                all.insert(name, std::fs::read(path)?);
+            }
+        }
+        Ok(())
+    }
+    let mut all = BTreeMap::new();
+    if folder.is_dir() {
+        add(folder, Path::new(""), &mut all)?;
+    }
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -97,44 +146,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unreal_is_found_by_what_the_plugin_wrote() {
-        let root = tempfile::tempdir().unwrap();
-        let link = root.path().join("link");
-        std::fs::create_dir_all(&link).unwrap();
-        assert!(find(&link, root.path()).is_err());
-        // Next to BDSM.exe, without a known program.
-        let near = root.path().join("unreal").join(PROJECT);
-        std::fs::create_dir_all(near.parent().unwrap()).unwrap();
-        std::fs::write(&near, "{}").unwrap();
-        let explorer = OsString::from("explorer.exe");
-        assert_eq!(find(&link, root.path()).unwrap(), (explorer, near.clone()));
-        // Where the plugin says, but nothing else than this project.
-        let program = root.path().join("UnrealEditor.exe");
-        let project = link.join(PROJECT);
-        let other = link.join("other.uproject");
-        for file in [&program, &project, &other] {
-            std::fs::write(file, "").unwrap();
+    fn files_get_names_that_unreal_can_compile() {
+        for (id, expected) in [
+            ("bunker", "bunker"),
+            ("my-map-2", "my_map_2"),
+            ("9-lives", "map_9_lives"),
+            ("_x", "map_x"),
+        ] {
+            assert_eq!(file_name(&id.parse().unwrap()), expected);
         }
-        let write = |project: &Path| {
-            let text = format!("{}\n{}\n", program.display(), project.display());
-            std::fs::write(link.join("places.txt"), text).unwrap();
-            find(&link, root.path()).unwrap()
-        };
-        assert_eq!(write(&project), (program.clone().into(), project));
-        assert_eq!(write(&other), (program.clone().into(), near));
     }
 
     #[test]
-    fn devkit_toml_tells_the_kind() {
+    fn projects_get_the_plugin_and_its_updates() {
+        let root = tempfile::tempdir().unwrap();
+        let (source, project) = (root.path().join("mod"), root.path().join("project"));
+        update_plugins(&source, &project).unwrap();
+        assert!(!project.exists());
+        let write = |name: &str, text: &str| {
+            let path = source.join("plugins/Kit").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("Kit.uplugin", "1");
+        write("Binaries/Linux/kit.so", "code");
+        write("Binaries/Linux/kit.debug", "large");
+        write("Intermediate/Build/x", "large");
+        write("Source/old.cpp", "old");
+        update_plugins(&source, &project).unwrap();
+        let kit = project.join("Plugins/Kit");
+        assert_eq!(files(&kit).unwrap().len(), 3);
+        assert!(!kit.join("Intermediate").exists());
+        assert!(!kit.join("Binaries/Linux/kit.debug").exists());
+
+        std::fs::remove_file(source.join("plugins/Kit/Source/old.cpp")).unwrap();
+        write("Kit.uplugin", "2");
+        update_plugins(&source, &project).unwrap();
+        assert_eq!(files(&kit).unwrap().len(), 2);
+        assert_eq!(std::fs::read(kit.join("Kit.uplugin")).unwrap(), b"2");
+        assert_eq!(
+            std::fs::read_dir(project.join("Plugins")).unwrap().count(),
+            1
+        );
+    }
+
+    #[test]
+    fn only_projects_for_unreal_have_its_file() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(!is_project(folder.path()).unwrap());
-        for (text, expected) in [
-            ("kind = \"unreal\"\nlevel = \"/Game/A\"", Some(true)),
-            ("kind = \"other\"", Some(false)),
-            ("kind =", None),
-        ] {
-            std::fs::write(folder.path().join("devkit.toml"), text).unwrap();
-            assert_eq!(is_project(folder.path()).ok(), expected);
-        }
+        assert!(project_file(folder.path()).is_none() && !is_open(folder.path()));
+        std::fs::write(folder.path().join("a.uproject"), "").unwrap();
+        assert!(project_file(folder.path()).unwrap().ends_with("a.uproject"));
     }
 }

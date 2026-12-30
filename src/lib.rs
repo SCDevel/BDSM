@@ -1047,13 +1047,16 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 projects::package(&folder, &places)
             })));
         }
-        Request::OpenProject { id, code } => {
+        Request::OpenProject { id, code, from } => {
             let folder = running.layout.places().folder(&id)?;
-            if !code && unreal::is_project(&folder)? {
-                let (root, exchange) =
-                    (running.layout.root.clone(), running.layout.open_requests());
+            if !code && unreal::project_file(&folder).is_some() {
+                let exchange = running.layout.open_requests();
+                let source = from.map(|from| running.layout.mods().join(from.as_str()));
                 return Ok(Answer::Later(Box::new(move || {
-                    unreal::open(&root, &id, &exchange)?;
+                    if let Some(source) = source.filter(|_| !unreal::is_open(&folder)) {
+                        unreal::update_plugins(&source, &folder)?;
+                    }
+                    unreal::open(&folder, &id, &exchange)?;
                     Ok(format!(
                         "{id} opens in Unreal. Starting Unreal can take a few minutes."
                     ))

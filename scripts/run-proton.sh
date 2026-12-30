@@ -92,27 +92,34 @@ editor_command() {
     return 1
 }
 
-# Opens a project in Unreal, which may run already. src/unreal.rs does the same on Windows.
-unreal_started=
+# Prints the program of an installed Unreal 5.7. Unreal keeps this list itself.
+unreal_program() {
+    local folder
+    while IFS== read -r _ folder; do
+        [[ -x $folder/Engine/Binaries/Linux/UnrealEditor ]] || continue
+        [[ $(tr -d '[:space:]' <"$folder/Engine/Build/Build.version") == *'"MajorVersion":5,"MinorVersion":7,'* ]] &&
+            { echo "$folder/Engine/Binaries/Linux/UnrealEditor"; return; }
+    done <"$HOME/.config/Epic/UnrealEngine/Install.ini"
+    return 1
+} 2>/dev/null
+
+# Opens a project in Unreal, if it isn't. src/unreal.rs does the same on Windows.
+declare -A unreal_started
 open_unreal() {
-    # The plugin of BDSM DevKit writes places.txt there, and holds the file "running".
-    local link=$HOME/.config/Epic/BDSMDevKit program='' uproject=''
-    mkdir -p "$link"
-    if ! { [[ -n $unreal_started ]] && runs "$unreal_started"; } &&
-        ! { [[ -f $link/running ]] && ! flock -n "$link/running" true; }; then
-        [[ -f $link/places.txt ]] && { read -r program && read -r uproject; } <"$link/places.txt" || true
-        [[ -f $uproject ]] || uproject=$here/unreal/BDSMDevKit.uproject
-        [[ -f $uproject && $uproject == */BDSMDevKit.uproject ]] ||
-            { echo "BDSM DevKit's Unreal project was not found. Open BDSMDevKit.uproject in Unreal once"; return; }
-        [[ -x $program ]] || program=$(sed -n 's/^UE_5\.7=//p' "$HOME/.config/Epic/UnrealEngine/Install.ini" 2>/dev/null |
-            head -1)/Engine/Binaries/Linux/UnrealEditor
-        [[ -x $program && $program == */UnrealEditor ]] ||
-            { echo "Unreal was not found. Open BDSMDevKit.uproject in Unreal once"; return; }
-        setsid "$program" "$uproject" </dev/null >/dev/null 2>&1 &
-        unreal_started=$!
+    local folder=$here/projects/$1 program file
+    file=$(printf '%s\n' "$folder"/*.uproject | head -1)
+    [[ -f $file ]] || { echo "this project is not for Unreal"; return; }
+    # The plugin of BDSM DevKit holds the file "running", but needs a while until it does.
+    if { [[ -n ${unreal_started[$1]:-} ]] && runs "${unreal_started[$1]}"; } ||
+        { [[ -f $folder/Saved/running ]] && ! flock -n "$folder/Saved/running" true; }; then
+        echo "$1 is open in Unreal already"
+        return
     fi
-    # Unreal takes it as soon as it is ready.
-    printf '%s\n' "$1" "$here" >"$link/open.new" && mv "$link/open.new" "$link/open.txt" && echo ok
+    program=$(unreal_program) || { echo "Unreal Engine 5.7 was not found. Open any project in it once"; return; }
+    # KDE closed the connection of Unreal as a Wayland program while it was used.
+    SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-x11} setsid "$program" "$file" </dev/null >/dev/null 2>&1 &
+    unreal_started[$1]=$!
+    echo ok
 }
 
 # Starts what a request asks for, or prints why it can't. The game can write requests too, so

@@ -15,7 +15,7 @@ local PROJECT_ATTEMPTS = 3000
 local PROJECT_REQUESTS = {
     ["list-projects"] = {}, ["create-project"] = { "id", "name", "from", "template" }, ["edit-project"] = { "id", "details" },
     ["install-project"] = { "id" },
-    ["package-project"] = { "id" }, ["open-project"] = { "id", "code" }, ["show-project"] = { "id" },
+    ["package-project"] = { "id" }, ["open-project"] = { "id", "code", "from" }, ["show-project"] = { "id" },
     ["set-editor"] = { "editor" },
 }
 

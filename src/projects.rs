@@ -6,7 +6,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, DocumentMut, Value};
 
@@ -23,6 +23,8 @@ const LARGE: u64 = 10_000_000;
 
 /// The ID that templates have, until a project is made of them.
 const PLACEHOLDER: &str = "project-id";
+/// In their scripts: the name.
+const NAME_PLACEHOLDER: &str = "project-name";
 /// The folder with templates, inside the mod that has them.
 const TEMPLATES: &str = "templates";
 /// In a project: the hash of the mod that was made of it last.
@@ -134,14 +136,13 @@ fn describe(
     places: &Places,
     is_enabled: impl Fn(&ModId) -> bool,
 ) -> Project {
-    let unreal = unreal::is_project(folder);
-    let loaded = mods::load_one(folder).map_err(anyhow::Error::new);
-    let (manifest, hash, problem) = match loaded.and_then(|item| {
-        unreal.as_ref().map_err(|error| anyhow!("{error:#}"))?;
-        Ok(item)
-    }) {
+    let (manifest, hash, problem) = match mods::load_one(folder) {
         Ok(item) => (Some(item.manifest), Some(item.hash), None),
-        Err(error) => (read_manifest(folder).ok(), None, Some(format!("{error:#}"))),
+        Err(error) => (
+            read_manifest(folder).ok(),
+            None,
+            Some(format!("{:#}", anyhow::Error::new(error))),
+        ),
     };
     let installed = places.mod_of(&id);
     let about = manifest.as_ref();
@@ -157,7 +158,7 @@ fn describe(
         current: installed.is_some() && installed.as_ref().map(|item| &item.hash) == hash.as_ref(),
         installed: installed.map(|item| item.manifest.version.as_str().to_owned()),
         enabled: is_enabled(&id),
-        unreal: unreal.unwrap_or_default(),
+        unreal: unreal::project_file(folder).is_some(),
         exported: folder.join("map/map.json").is_file(),
         problem,
         id,
@@ -231,7 +232,11 @@ pub fn create(
     };
     // Not a valid ID, so nothing takes a half-made one for a project.
     let unfinished = places.projects.join(format!(".new-{id}"));
-    let made = copy_template(&source, &unfinished, id)
+    let made = copy_template(&source, &unfinished, id, name)
+        .and_then(|()| match unreal::project_file(&unfinished) {
+            Some(_) => unreal::update_plugins(&mods.join(from.as_str()), &unfinished),
+            None => Ok(()),
+        })
         .and_then(|()| edit(&unfinished, &details))
         .and_then(|()| Ok(std::fs::rename(&unfinished, &folder)?));
     if made.is_err() {
@@ -240,20 +245,25 @@ pub fn create(
     made.context("could not make the project")
 }
 
-/// Copies a folder, and puts the ID into its texts.
-fn copy_template(source: &Path, target: &Path, id: &ModId) -> Result<()> {
+/// Copies a folder, and puts the ID and the name into its texts.
+fn copy_template(source: &Path, target: &Path, id: &ModId, name: &str) -> Result<()> {
     std::fs::create_dir_all(target)?;
     for entry in std::fs::read_dir(source)? {
         let from = entry?.path();
-        let to = target.join(from.file_name().unwrap_or_default());
+        let ends = |ending| from.extension().is_some_and(|other| other == ending);
+        let to = if ends("uproject") {
+            target.join(format!("{}.uproject", unreal::file_name(id)))
+        } else {
+            target.join(from.file_name().unwrap_or_default())
+        };
         if from.is_dir() {
-            copy_template(&from, &to, id)?;
-        } else if from
-            .extension()
-            .is_some_and(|ending| ending == "lua" || ending == "toml")
-        {
+            copy_template(&from, &to, id, name)?;
+        } else if ends("lua") || ends("toml") {
             let text = std::fs::read_to_string(&from)?;
-            std::fs::write(to, text.replace(PLACEHOLDER, id.as_str()))?;
+            // The name is inside of "..." there.
+            let safe = name.replace('\\', "\\\\").replace('"', "\\\"");
+            let text = text.replace(PLACEHOLDER, id.as_str());
+            std::fs::write(to, text.replace(NAME_PLACEHOLDER, &safe))?;
         } else {
             std::fs::copy(from, to)?;
         }
@@ -407,7 +417,10 @@ mod tests {
                 MANIFEST,
                 "# about\nid = \"project-id\" # the folder\nname = \"x\"\nversion = \"0.1.0\" # first\nside = \"client\"\n[options.a]\nname = \"A\"\ntype = \"toggle\"\ndefault = true\n",
             ),
-            ("Scripts/main.lua", "print(\"project-id\")\n"),
+            (
+                "Scripts/main.lua",
+                "print(\"project-id\", \"project-name\")\n",
+            ),
             ("Scripts/more/data.bin", "project-id"),
         ];
         for (name, text) in files {
@@ -449,7 +462,10 @@ mod tests {
             mods::load_one(&folder).unwrap().manifest.name,
             "Say \"hi\" \\ ü"
         );
-        assert_eq!(read("Scripts/main.lua"), "print(\"hud\")\n");
+        assert_eq!(
+            read("Scripts/main.lua"),
+            "print(\"hud\", \"Say \\\"hi\\\" \\\\ ü\")\n"
+        );
         assert_eq!(read("Scripts/more/data.bin"), "project-id");
         let listed = list(&places, |_| true).unwrap();
         assert_eq!(listed.len(), 1);
@@ -588,13 +604,35 @@ mod tests {
             (listed.unreal, listed.exported, listed.problem.is_some())
         };
         assert_eq!(state(), (false, false, false));
-        std::fs::write(folder.join("devkit.toml"), "kind = \"unreal\"").unwrap();
+        std::fs::write(folder.join("bunker.uproject"), "{}").unwrap();
         assert_eq!(state(), (true, false, false));
         std::fs::create_dir_all(folder.join("map")).unwrap();
         std::fs::write(folder.join("map/map.json"), "{}").unwrap();
         assert_eq!(state(), (true, true, false));
-        std::fs::write(folder.join("devkit.toml"), "kind =").unwrap();
-        assert_eq!(state(), (false, true, true));
+    }
+
+    #[test]
+    fn a_template_for_unreal_becomes_a_complete_project() {
+        let (_root, places) = places();
+        let kit = places.installed.mods.join("kit");
+        for (name, text) in [
+            ("templates/lua/project-id.uproject", "{}"),
+            ("templates/lua/Content/Map.umap", "level"),
+            ("plugins/Kit/Kit.uplugin", "{}"),
+        ] {
+            let path = kit.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let folder = make(&places, "my-bunker").unwrap();
+        for name in [
+            "my_bunker.uproject",
+            "Content/Map.umap",
+            "Plugins/Kit/Kit.uplugin",
+        ] {
+            assert!(folder.join(name).is_file(), "{name}");
+        }
+        assert!(!folder.join("project-id.uproject").exists());
     }
 
     #[test]
