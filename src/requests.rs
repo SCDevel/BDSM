@@ -11,12 +11,14 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::config::HostPort;
+use crate::editors::Editor;
 use crate::fetch::FileHash;
 use crate::keys::KeyName;
 use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
 use crate::players::PlayerId;
 use crate::presets::Values;
+use crate::projects::Details;
 use crate::update::Channel;
 
 /// Larger than any real request.
@@ -197,6 +199,51 @@ pub enum Request {
     OpenFolder {
         /// The folder.
         folder: Folder,
+    },
+    /// List the projects, as they are in the folder now. The answer is JSON.
+    ListProjects,
+    /// Make a new project.
+    CreateProject {
+        /// The project.
+        id: ModId,
+        /// Its name.
+        name: String,
+        /// The mod that has the template.
+        from: ModId,
+        /// The name of the template's folder.
+        template: ModId,
+    },
+    /// Change details of a project.
+    EditProject {
+        /// The project.
+        id: ModId,
+        /// The changes.
+        details: Details,
+    },
+    /// Put a project into the mods folder, for the next start.
+    InstallProject {
+        /// The project.
+        id: ModId,
+    },
+    /// Write the mod of a project to a ZIP file.
+    PackageProject {
+        /// The project.
+        id: ModId,
+    },
+    /// Open a project in the editor that the player chose.
+    OpenProject {
+        /// The project.
+        id: ModId,
+    },
+    /// Show the folder of a project in the computer's file manager.
+    ShowProject {
+        /// The project.
+        id: ModId,
+    },
+    /// Save which editor opens projects.
+    SetEditor {
+        /// The editor.
+        editor: Editor,
     },
     /// Collect the logs in one file, for a problem report.
     CollectLogs,

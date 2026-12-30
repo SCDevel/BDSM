@@ -8,6 +8,7 @@ pub mod cli;
 pub mod config;
 pub mod crashes;
 pub mod dialog;
+pub mod editors;
 pub mod fetch;
 pub mod files;
 pub mod folders;
@@ -23,6 +24,7 @@ pub mod players;
 pub mod ports;
 pub mod presets;
 pub mod profile;
+pub mod projects;
 pub mod renames;
 pub mod requests;
 pub mod session;
@@ -57,6 +59,7 @@ use crate::players::PlayerId;
 use crate::ports::Outside;
 use crate::presets::Preset;
 use crate::profile::Prepared;
+use crate::projects::Places;
 use crate::requests::{Answer, Folder, Request, Requests, SteamId};
 use crate::session::Extras;
 use crate::share::{Backup, Contents, Folders, Offer, OldCopy, Replacement};
@@ -169,6 +172,20 @@ impl Layout {
     /// The mods that come with BDSM, as they were made.
     fn original_mods(&self) -> PathBuf {
         self.data().join(bundle::SHIPPED_MODS)
+    }
+
+    /// Requests for `run-proton.sh`.
+    fn open_requests(&self) -> PathBuf {
+        self.run().join("open")
+    }
+
+    fn places(&self) -> Places {
+        Places {
+            projects: self.root.join("projects"),
+            originals: self.original_mods(),
+            installed: self.share_folders(),
+            packages: self.root.join("packages"),
+        }
     }
 
     fn mods_backup(&self) -> PathBuf {
@@ -743,11 +760,7 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             // Mods that wait for the next start count too.
             let name = match find(&id) {
                 Ok(item) => item.manifest.name.clone(),
-                Err(_) => {
-                    share::load_pending(&id, &running.layout.share_folders())?
-                        .manifest
-                        .name
-                }
+                Err(_) => newest_manifest(&id, running)?.name,
             };
             let state = if enabled { "on" } else { "off" };
             let message = format!("{name} is {state} from the next start");
@@ -1003,6 +1016,59 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 "The {name} folder is open in another window."
             )));
         }
+        Request::ListProjects => return list_projects(running.layout),
+        Request::CreateProject {
+            id,
+            name,
+            from,
+            template,
+        } => {
+            projects::create(&running.layout.places(), &id, &name, &from, &template)?;
+            return Ok(Answer::Now(format!("Created projects/{id}.")));
+        }
+        Request::EditProject { id, details } => {
+            projects::edit(&running.layout.places().folder(&id)?, &details)?;
+            return Ok(Answer::Now(format!("Saved projects/{id}/mod.toml.")));
+        }
+        Request::InstallProject { id } => {
+            stay_off_if_new(&id, running, config)?;
+            let places = running.layout.places();
+            let folder = places.folder(&id)?;
+            return Ok(Answer::Later(Box::new(move || {
+                let item = projects::install(&folder, &places)?;
+                Ok(installed_text(&item))
+            })));
+        }
+        Request::PackageProject { id } => {
+            let places = running.layout.places();
+            let folder = places.folder(&id)?;
+            return Ok(Answer::Later(Box::new(move || {
+                projects::package(&folder, &places)
+            })));
+        }
+        Request::OpenProject { id } => {
+            let folder = running.layout.places().folder(&id)?;
+            let editor = Config::load(config)?
+                .editor
+                .context("choose an editor first")?;
+            let exchange = running.layout.open_requests();
+            return Ok(Answer::Later(Box::new(move || {
+                editors::open(editor, &folder, &id, &exchange)?;
+                Ok(format!("{id} is open in {}.", editor.title()))
+            })));
+        }
+        Request::ShowProject { id } => {
+            let folder = running.layout.places().folder(&id)?;
+            folders::show(&folder)
+                .with_context(|| format!("could not open {}", folder.display()))?;
+            return Ok(Answer::Now(format!(
+                "The folder of {id} is open in another window."
+            )));
+        }
+        Request::SetEditor { editor } => {
+            let message = format!("Projects open in {}.", editor.title());
+            (Change::Editor(editor), message)
+        }
         Request::CollectLogs => {
             collect_logs(running.layout)?;
             let message = format!("Saved logs.zip in the BDSM folder. {REVIEW_NOTE}");
@@ -1011,6 +1077,37 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
     };
     config::save(config, &change)?;
     Ok(Answer::Now(message))
+}
+
+/// Version, hash, name and the mods that it needs, separated by tabs.
+fn installed_text(item: &InstalledMod) -> String {
+    let about = &item.manifest;
+    let needs: Vec<_> = about.needs.iter().map(ModId::as_str).collect();
+    format!(
+        "{}\t{}\t{}\t{}",
+        about.version.as_str(),
+        item.hash,
+        about.name,
+        needs.join(" ")
+    )
+}
+
+/// The projects and editors for the DEVKIT page, as JSON.
+fn list_projects(layout: &Layout) -> Result<Answer> {
+    let settings = Config::load(&layout.config())?;
+    let projects = projects::list(&layout.places(), |id| {
+        projects::is_enabled(settings.mods.get(id))
+    })?;
+    let editors: Vec<_> = editors::available()
+        .into_iter()
+        .map(|editor| serde_json::json!({ "id": editor.as_str(), "name": editor.title() }))
+        .collect();
+    let answer = serde_json::json!({
+        "projects": projects,
+        "editors": editors,
+        "editor": settings.editor.map(editors::Editor::as_str),
+    });
+    Ok(Answer::Quietly(answer.to_string()))
 }
 
 /// Returns the manifest that the next start uses: that of a copy which waits for it, or

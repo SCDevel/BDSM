@@ -26,7 +26,7 @@ local function ask(state, open, question)
     question.number, question.drawing, question.tab = number, open.drawing or 0, question.tab or open.tab
     question.inputs = {}
     for _, row in ipairs(open.rows or {}) do
-        if row.input then question.inputs[row.input] = state[input_name(open, row.input)] end
+        if row.input then question.inputs[row.input] = state[input_name(open, row.input)] or "" end
     end
     open.waiting, open.waited, open.changes = number, 0, menu_side.page_changes(open.key)
     menu_side.ask_page(open.key, question)

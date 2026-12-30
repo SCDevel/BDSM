@@ -1,6 +1,6 @@
 //! Shows folders in the computer's file manager.
 
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Command;
 
 /// Opens the folder in a new window, without waiting for it.
@@ -12,21 +12,33 @@ pub fn show(folder: &Path) -> std::io::Result<()> {
     if !folder.is_dir() {
         return Err(std::io::ErrorKind::NotADirectory.into());
     }
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let windows = Path::new(&windows);
-    // Only Wine has this program. It uses the Linux desktop's own file manager.
-    let browser = windows.join("system32").join("winebrowser.exe");
-    let mut command = if browser.is_file() {
-        let mut command = Command::new(browser);
+    let mut command = if is_wine() {
+        // It uses the Linux desktop's own file manager.
+        let mut command = Command::new(wine_browser());
         command.arg(url(folder));
         command
     } else {
-        let mut command = Command::new(windows.join("explorer.exe"));
+        let mut command = Command::new(windows().join("explorer.exe"));
         // Explorer opens the wrong folder if there is a `/` in the path.
-        command.arg(folder.components().collect::<std::path::PathBuf>());
+        command.arg(folder.components().collect::<PathBuf>());
         command
     };
     command.spawn().map(drop)
+}
+
+/// Whether this runs on Linux, through Proton.
+#[must_use]
+pub fn is_wine() -> bool {
+    wine_browser().is_file()
+}
+
+/// Only Wine has this program.
+fn wine_browser() -> PathBuf {
+    windows().join("system32").join("winebrowser.exe")
+}
+
+fn windows() -> PathBuf {
+    std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), PathBuf::from)
 }
 
 /// Returns the folder as a `file://` address.

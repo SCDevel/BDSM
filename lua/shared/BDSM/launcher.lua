@@ -12,11 +12,16 @@ local function quote(text)
     return '"' .. text:gsub('[%c"\\\127]', function(char) return ("\\u%04X"):format(char:byte()) end) .. '"'
 end
 
+local LIST = {}
+
+-- An empty table is written as one with keys, unless it went through this.
+function launcher.list(items) return setmetatable(items, LIST) end
+
 local function encode_value(value)
     if type(value) == "string" then return quote(value) end
     if type(value) ~= "table" then return tostring(value) end
     local parts = {}
-    if #value > 0 then
+    if #value > 0 or getmetatable(value) == LIST then
         for index, part in ipairs(value) do parts[index] = encode_value(part) end
         return "[" .. table.concat(parts, ", ") .. "]"
     end

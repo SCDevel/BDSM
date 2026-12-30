@@ -317,9 +317,14 @@ shows("Speed")
 -- A page that a mod adds to the menu.
 mod_answers, mod.running = true, true
 local typed, done, moved, turned = nil, nil, 0.25, 0
+local inside, seen = false, nil
 local redraw
 redraw = BDSM.menu_page("hud", "Radar", function(page)
     if pcall(page.tab, page, "x") then error("no tabs here") end
+    if inside then
+        return page:button("One result", "RETURN", function() inside = false end)
+    end
+    page:button("Results", "INSIDE", function() inside = true end)
     page:group("Ann", 3)
     page:buttons("Choose", {
         { text = "ONE", run = function() done = 1 end },
@@ -327,6 +332,7 @@ redraw = BDSM.menu_page("hud", "Radar", function(page)
     }, "FREE")
     page:heading("More")
     typed = page:input("word", "Word", "a hint")
+    seen = seen or typed
     page:input("code", "Code", nil, true)
     page:button("Slow", "WAIT", function() end)
     page:text("first\nsecond")
@@ -354,6 +360,19 @@ steps()
 same(typed, "hello")
 same(menu.inputs["hud/RADAR/word"].text, "hello")
 same(menu.message.text, "")
+-- It is still there after another view of the page without the field, from the start.
+press("INSIDE")
+steps()
+shows("One result")
+seen = nil
+press("RETURN")
+steps()
+same(seen, "hello")
+same(menu.inputs["hud/RADAR/word"].text, "hello")
+menu.inputs["hud/RADAR/word"].text = ""
+press("WAIT")
+steps()
+same(typed, "")
 redraw("Finished later.")
 steps(15)
 same(menu.message.text, "Finished later.")

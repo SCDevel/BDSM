@@ -9,6 +9,7 @@ use serde::Deserialize;
 use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
+use crate::editors::Editor;
 use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
@@ -67,6 +68,8 @@ pub struct Config {
     pub updates: Channel,
     /// Whether friends who join can download the mods they need.
     pub share_mods: bool,
+    /// The editor that opens projects. Unset until the player chooses one.
+    pub editor: Option<Editor>,
     /// Players who can't join this player's games, with the name they had.
     pub blocked: BTreeMap<PlayerId, String>,
     /// What the player chose for each mod.
@@ -102,6 +105,8 @@ pub enum Change {
     Updates(Channel),
     /// Sets whether friends can download mods.
     ShareMods(bool),
+    /// Sets the editor that opens projects.
+    Editor(Editor),
     /// Keeps a player out.
     Block(PlayerId, String),
     /// Lets a player in again.
@@ -118,6 +123,7 @@ struct RawConfig {
     host_port: Option<HostPort>,
     updates: Option<Channel>,
     share_mods: Option<bool>,
+    editor: Option<Editor>,
     blocked: BTreeMap<PlayerId, String>,
     mods: BTreeMap<ModId, ModSettings>,
 }
@@ -144,6 +150,7 @@ impl TryFrom<RawConfig> for Config {
             host_port: raw.host_port.unwrap_or_default(),
             updates: raw.updates.unwrap_or_default(),
             share_mods: raw.share_mods.unwrap_or(true),
+            editor: raw.editor,
             blocked: raw.blocked,
             mods: raw.mods,
         })
@@ -231,6 +238,7 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
         Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
         Change::Updates(channel) => set(root, "updates", channel.as_str()),
+        Change::Editor(editor) => set(root, "editor", editor.as_str()),
         Change::ShareMods(on) => set(root, "share_mods", *on),
         Change::Block(id, name) => {
             table(root, "blocked")?.insert(id.as_str(), value(name));
@@ -255,7 +263,7 @@ fn option_item(new: &OptionValue) -> Item {
 }
 
 /// Sets a value, and keeps a comment behind the old one.
-fn set(root: &mut Table, key: &str, new: impl Into<toml_edit::Value>) {
+pub(crate) fn set(root: &mut Table, key: &str, new: impl Into<toml_edit::Value>) {
     let mut new = new.into();
     if let Some(old) = root.get(key).and_then(Item::as_value) {
         *new.decor_mut() = old.decor().clone();

@@ -322,7 +322,8 @@ pub fn make(folder: &Path, id: &ModId, own: &[ModId], target: &Path) -> Result<S
     Ok(message)
 }
 
-fn write_zip(files: &[(String, PathBuf)], target: &Path) -> Result<()> {
+/// Writes files into a new ZIP file, under the names that they have there.
+pub(crate) fn write_zip(files: &[(String, PathBuf)], target: &Path) -> Result<()> {
     let mut archive =
         ZipWriter::new(File::create(target).context("could not create the ZIP file")?);
     for (name, path) in files {

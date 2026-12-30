@@ -7,6 +7,8 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 | `bdsm.toml` | settings; the menu changes most of them |
 | `mods/` | your mods |
 | `mods-backup/` | copies of mods that were replaced |
+| `projects/` | mods that you make with BDSM DevKit |
+| `packages/` | ZIP files of your projects, for others |
 | `presets/` | presets you saved |
 | `data/downloads/` | the files that `BDSM.exe` downloaded for itself |
 | `data/assets/` | files that mods had downloaded |

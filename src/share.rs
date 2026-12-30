@@ -288,6 +288,41 @@ pub fn install(
     result
 }
 
+/// Copies a mod from another folder, for the next start. Only the files that belong to it.
+///
+/// # Errors
+///
+/// Returns an error if the mod can't be used or a file can't be written. Nothing changes then.
+pub fn install_copy(folder: &Path, old: OldCopy, folders: &Folders) -> Result<InstalledMod> {
+    let _work = work();
+    let manifest = mods::load_one(folder)?.manifest;
+    let id = &manifest.id;
+    ensure!(
+        !is_reserved(id, &folders.reserved)?,
+        "`{id}` is the name of one of UE4SS's own mods"
+    );
+    remove(&folders.incoming)?;
+    let new = folders.incoming.join(id.as_str());
+    let result = mods::files_of(folder, &manifest)
+        .map_err(anyhow::Error::new)
+        .and_then(|files| {
+            check_names(files.iter().map(|(name, _)| name.as_str()))?;
+            for (name, path) in files {
+                let target = new.join(&name);
+                std::fs::create_dir_all(target.parent().unwrap_or(&new))
+                    .and_then(|()| std::fs::copy(&path, &target))
+                    .with_context(|| format!("could not copy {name}"))?;
+            }
+            let item = mods::load_one(&new)?;
+            wait_for_start(&new, id, old, folders)?;
+            Ok(item)
+        });
+    if let Err(error) = remove(&folders.incoming) {
+        tracing::warn!("could not clean up: {error:#}");
+    }
+    result
+}
+
 /// Unpacks mods from a website, for the next start. The player's copies are kept as
 /// backups. `chosen` are those to install, of all in the package. In the ZIP, each mod is a
 /// folder named like its ID; a single one can also be the whole ZIP. The main file of a
@@ -726,7 +761,7 @@ fn remove(path: &Path) -> Result<()> {
 }
 
 /// Whether UE4SS would mistake the mod for one of its own.
-fn is_reserved(id: &ModId, reserved: &Path) -> Result<bool> {
+pub(crate) fn is_reserved(id: &ModId, reserved: &Path) -> Result<bool> {
     if !reserved.exists() {
         return Ok(false);
     }

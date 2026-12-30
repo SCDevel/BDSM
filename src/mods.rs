@@ -199,6 +199,17 @@ pub enum Side {
     Client,
 }
 
+impl Side {
+    /// Returns the name used in manifests.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Required => "required",
+            Self::Client => "client",
+        }
+    }
+}
+
 /// Name of a file or folder directly inside the mod's folder.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]

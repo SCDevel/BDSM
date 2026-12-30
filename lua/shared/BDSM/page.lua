@@ -260,16 +260,20 @@ function page.serve(key, mod, draw, has_tabs)
         end)
     end
 
+    -- Only the fields that the player sees are in a question. The others keep their texts,
+    -- such as the search while one of its results is shown.
+    local function remember(typed)
+        for name, text in pairs(typed) do inputs[name] = text end
+    end
+
     -- Returns what a press does, or nil, and a message if the player has to press again.
     local function pressed(question, typed)
         -- A press on an older drawing could mean another row by now.
         if not current or question.drawing ~= drawings then return end
         local row = current.rows[question.row]
         local same = true
-        for _, texts in ipairs({ inputs, typed }) do
-            for name in pairs(texts) do same = same and (inputs[name] or "") == (typed[name] or "") end
-        end
-        inputs = typed
+        for name, text in pairs(typed) do same = same and (inputs[name] or "") == text end
+        remember(typed)
         if not same then
             -- What the button does can depend on the new text.
             local new, broken = safely("page", draw_page, current.shown or "")
@@ -300,7 +304,7 @@ function page.serve(key, mod, draw, has_tabs)
         options.update()
         local typed = question.inputs or {}
         local action, refused = pressed(question, typed)
-        inputs = typed
+        remember(typed)
         if action then
             message, failed = safely("page, " .. question.action, action)
             options.update()

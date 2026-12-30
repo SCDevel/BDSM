@@ -77,6 +77,59 @@ if [[ -n $runtime_id ]]; then
     command=("$runtime/_v2-entry-point" --verb="$runtime_verb" -- "${command[@]}")
 fi
 
+# The commands of editors that BDSM can open a project with, by the names it uses for them.
+editor_command() {
+    local names name
+    case $1 in
+        vscode) names="code code-oss" ;;
+        vscodium) names="codium vscodium" ;;
+        zed) names="zeditor zed zedit" ;;
+        kate) names="kate" ;;
+        sublime) names="subl sublime_text" ;;
+        *) return 1 ;;
+    esac
+    for name in $names; do command -v "$name" && return; done
+    return 1
+}
+
+# Starts what a request asks for, or prints why it can't. The game can write requests too, so
+# they only have the name of an editor and the ID of a project, never a command or a path.
+open_project() {
+    local editor=$1 project=$2 program
+    [[ $project =~ ^[a-z0-9_-]+$ && -d $here/projects/$project ]] || { echo "there is no such project"; return; }
+    program=$(editor_command "$editor") || { echo "this editor was not found"; return; }
+    setsid "$program" "$here/projects/$project" </dev/null >/dev/null 2>&1 &
+    echo ok
+}
+
+# Programs of the desktop can't be started from Steam's runtime, so this part of the script
+# stays outside, until the game (the process $1) has closed.
+serve_requests() {
+    local folder=$here/data/run/open file name editor project
+    rm -f "$folder"/* # of an earlier start
+    while kill -0 "$1" 2>/dev/null; do
+        for file in "$folder"/*.open; do
+            [[ -f $file ]] || continue
+            name=${file%.open} editor='' project=''
+            read -r editor project <"$file" || true
+            rm -f "$file"
+            open_project "$editor" "$project" >"$name.new"
+            mv "$name.new" "$name.done"
+        done
+        sleep 0.5
+    done
+}
+
+if [[ $proton_verb == waitforexitandrun ]]; then
+    BDSM_EDITORS=
+    for name in vscode vscodium zed kate sublime; do
+        editor_command "$name" >/dev/null && BDSM_EDITORS+="$name "
+    done
+    serve_requests $$ </dev/null >/dev/null 2>&1 &
+    # Tells BDSM.exe that this script answers, and what it found.
+    export BDSM_EDITORS
+fi
+
 mkdir -p "$here/data/proton"
 export STEAM_COMPAT_DATA_PATH=$here/data/proton
 export STEAM_COMPAT_CLIENT_INSTALL_PATH=$steam
