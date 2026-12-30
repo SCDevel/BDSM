@@ -1,8 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.2.0
 
-It needs a BDSM that is newer than 9.4.1-beta.3.
+It needs BDSM 9.4.1-beta.4 or newer.
 
 - **Export And Install** in the **BDSM** menu of Unreal exports the map and updates the mod in one step.
 - New template **Unreal: zombies map**: a facility with two floors, an elevator with a button inside, six generators and a courtyard, made of Bodycam's own assets. Its Level Blueprint has comments.

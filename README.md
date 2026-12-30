@@ -13,7 +13,7 @@ The DevKit has no files from Bodycam, and doesn't take models or textures out of
 2. For maps, install Unreal Engine **5.7.4**. Other versions are incompatible with the game. Then compile the plugin:
    - Linux: `unreal/build.sh`. If Unreal is not in `~/UnrealEngine/5.7.4`, use `UE=/path/to/unreal unreal/build.sh`
    - Windows: Unreal compiles it when you open a project. This requires Visual Studio with C++ support. The Windows build has not been tested yet.
-3. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs BDSM 9.4.1-beta.3 or newer.
+3. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs BDSM 9.4.1-beta.4 or newer.
 
 The first start of Unreal took about 6 minutes on our computer, because it compiles shaders. Later starts took less than 40 seconds.
 
