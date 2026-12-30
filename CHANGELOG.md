@@ -2,10 +2,13 @@
 
 ## Put new changes below this line (for next release).
 
+## 9.4.1-beta.3
+
+For Bodycam 0.9.4 (build 27627648).
+
 - Added spacing and dividers to organize the in-game menu and mod pages. You can type into text fields directly on the tablet, and the text is easier to read.
 - Removed the CONTROLS and NETWORK pages, and BDSM's shortcuts F7 and F10. The menu opens with the BDSM tab in the tablet, and the console with the key to the left of 1. `menu_key` and `console_key` in `bdsm.toml` no longer have an effect. Keys of mods are still set on the MODS page.
 - For authors: `page:id_input` shows a mod ID generated from another field and supports manual overrides.
-
 - For authors: mods can add [maps and game modes](docs/api/maps-and-modes.md) with `BDSM.add_map` and `BDSM.add_mode`. They appear on the PLAY page and in `bdsm maps`, and work with `bdsm host`. Mods can place zombie spawns and walkable ground, and start events for all players.
 - For authors: a script can hide and show objects of an imported map, switch its zombie zones on and off, take players to its markers, and ask whether a gate is open. Events of triggers and buttons tell the host which player started them. See [Maps and modes](docs/api/maps-and-modes.md).
 - For authors: mods can include maps created in other programs. A `.glb` file supplies the geometry, and `map.json` defines lights, player and zombie spawn points, triggers, buttons, gates, and the game's own doors and weapon boxes. See [Map files](docs/modding/map-files.md).
