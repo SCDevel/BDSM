@@ -115,7 +115,7 @@ def template():
 
 
 LEVELS = {"Example": (example, "/Game/Example/Example", "/Game/Example", "example-map", "Example Map"),
-          "Template": (template, "/Game/Map", "/Game/Materials", "my-map", "My Map")}
+          "Template": (template, "/Game/Levels/Map", "/Game/Materials", "my-map", "My Map")}
 build, path, materials_in, map_id, title = LEVELS[sys.argv[1]]
 if assets.does_asset_exist(path):
     assets.delete_asset(path)

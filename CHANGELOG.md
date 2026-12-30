@@ -8,5 +8,5 @@ First version, for Unreal Engine 5.7.4. It needs a version of BDSM newer than 9.
 - Each map is an Unreal project of its own in `projects/<id>`, with a small example level, a script and the DevKit's plugin. It opens from the DEVKIT page, and you install or pack it like any other project.
 - The same page shows the game's assets: search Bodycam's meshes and materials, view them as live pictures, keep favourites, and make previews for Unreal.
 - Bodycam's meshes and materials appear in Unreal's Content Browser with their previews. Drag them into the level or onto your own meshes.
-- Place players, zombies, triggers, buttons, gates, doors and weapon boxes in a level.
-- Check a map and export it from the BDSM menu in Unreal's toolbar.
+- Place players, zombies, triggers, buttons, gates, doors and weapon boxes in a level: right-click in it and choose **Add BDSM Item**, or use the category **BDSM** in Place Actors.
+- Check a map and export it from the **BDSM** menu in Unreal's menu bar or toolbar.

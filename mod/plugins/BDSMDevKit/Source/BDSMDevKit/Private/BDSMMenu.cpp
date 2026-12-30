@@ -1,19 +1,25 @@
 #include "BDSMMenu.h"
 
+#include "ActorFactories/ActorFactoryClass.h"
+#include "BDSMActors.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
 #include "BDSMMapLibrary.h"
 #include "ContentBrowserModule.h"
+#include "Editor.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "IContentBrowserSingleton.h"
+#include "IPlacementModeModule.h"
 #include "ISettingsModule.h"
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
 #include "MessageLogInitializationOptions.h"
 #include "MessageLogModule.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/UObjectToken.h"
 #include "Modules/ModuleManager.h"
 #include "Styling/AppStyle.h"
+#include "Styling/SlateIconFinder.h"
 #include "ToolMenus.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
@@ -85,8 +91,41 @@ static void Fill(UToolMenu* Menu)
 	Add(TEXT("Settings"), LOCTEXT("Settings", "Settings"), LOCTEXT("SettingsHelp", "Opens the settings of BDSM DevKit"), TEXT("Icons.Settings"), &ShowSettings);
 }
 
+/** What can be placed in a level, in the order of the menus. */
+static TArray<UClass*> GetItems()
+{
+	return { ABDSMPlayerStart::StaticClass(), ABDSMZombieZone::StaticClass(), ABDSMZombieSpawn::StaticClass(), ABDSMTrigger::StaticClass(),
+		ABDSMButton::StaticClass(), ABDSMMarker::StaticClass(), ABDSMDoor::StaticClass(), ABDSMWeaponBox::StaticClass(),
+		ABDSMWalkable::StaticClass(), ABDSMGameAsset::StaticClass(), ABDSMMapSettings::StaticClass() };
+}
+
+/** The right-click menu of the level: places an item where the player clicked. */
+static void FillItems(UToolMenu* Menu)
+{
+	FToolMenuSection& Section = Menu->AddSection("BDSMItems");
+	for (UClass* Class : GetItems())
+	{
+		Section.AddMenuEntry(Class->GetFName(), Class->GetDisplayNameText(), Class->GetToolTipText(), FSlateIconFinder::FindIconForClass(Class),
+			FUIAction(FExecuteAction::CreateLambda([Class]
+			{
+				if (UActorFactory* Factory = GEditor->FindActorFactoryByClass(UActorFactoryClass::StaticClass())) GEditor->UseActorFactory(Factory, FAssetData(Class), nullptr);
+			})));
+	}
+}
+
+/** The category BDSM in Place Actors, and in the button Add of the toolbar. */
+static void AddCategory()
+{
+	IPlacementModeModule& Placement = IPlacementModeModule::Get();
+	Placement.RegisterPlacementCategory(FPlacementCategoryInfo(LOCTEXT("Category", "BDSM"), FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.Tabs.Levels"), Name, TEXT("BDSM"), 5, false));
+	UActorFactory* Factory = GEditor->FindActorFactoryByClass(UActorFactoryClass::StaticClass());
+	int32 Order = 0;
+	for (UClass* Class : GetItems()) Placement.RegisterPlaceableItem(Name, MakeShared<FPlaceableItem>(Factory, FAssetData(Class), Order++));
+}
+
 void BDSMMenu::Add()
 {
+	FCoreDelegates::OnPostEngineInit.AddStatic(&AddCategory);
 	FMessageLogInitializationOptions Options;
 	Options.bShowPages = true;
 	FModuleManager::LoadModuleChecked<FMessageLogModule>("MessageLog").RegisterLogListing(Name, LOCTEXT("Log", "BDSM DevKit"), Options);
@@ -98,11 +137,23 @@ void BDSMMenu::Add()
 			LOCTEXT("Button", "BDSM"), LOCTEXT("ButtonHelp", "Check and export maps for Bodycam"), FSlateIcon(FAppStyle::GetAppStyleSetName(), "LevelEditor.Tabs.Levels"));
 		Entry.StyleNameOverride = "CalloutToolbar"; // with its name
 		Section.AddEntry(Entry);
+
+		FToolMenuEntry& Bar = UToolMenus::Get()->ExtendMenu("LevelEditor.MainMenu")->FindOrAddSection(NAME_None)
+			.AddSubMenu("BDSM", LOCTEXT("Button", "BDSM"), LOCTEXT("ButtonHelp", "Check and export maps for Bodycam"), FNewToolMenuDelegate::CreateStatic(&Fill));
+		Bar.InsertPosition = FToolMenuInsert("Help", EToolMenuInsertType::Before);
+
+		for (const TCHAR* Menu : { TEXT("LevelEditor.ActorContextMenu"), TEXT("LevelEditor.EmptySelectionContextMenu") })
+		{
+			FToolMenuSection& Items = UToolMenus::Get()->ExtendMenu(Menu)->FindOrAddSection("BDSM", LOCTEXT("Items", "BDSM"), FToolMenuInsert(NAME_None, EToolMenuInsertType::First));
+			Items.AddSubMenu("BDSMItems", LOCTEXT("AddItem", "Add BDSM Item"), LOCTEXT("AddItemHelp", "Places a BDSM item where you clicked"), FNewToolMenuDelegate::CreateStatic(&FillItems),
+				false, FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Plus"));
+		}
 	}));
 }
 
 void BDSMMenu::Remove()
 {
+	if (IPlacementModeModule::IsAvailable()) IPlacementModeModule::Get().UnregisterPlacementCategory(Name);
 	if (UObjectInitialized()) UToolMenus::UnregisterOwner(Name);
 	if (FMessageLogModule* Log = FModuleManager::GetModulePtr<FMessageLogModule>("MessageLog")) Log->UnregisterLogListing(Name);
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # export.sh <level> <mod folder>   checks a level of the development project and exports it, without a window
 # export.sh <level>                only checks it
-# export.sh <project folder>       exports the level Map of a project from BDSM
+# export.sh <project folder>       exports the level Levels/Map of a project from BDSM
 # Example: ./export.sh /Game/Example/Example ../BDSM/mods/example-map
 [ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,5s/^# //p' "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,7 +13,7 @@ case $1 in
         project=$here/Development.uproject level=$1
         # Materials are drawn onto textures. A check alone doesn't need the graphics card.
         if [ -n "$2" ]; then args=("${export[@]}" "-Mod=$(realpath -m "$2")"); else args=(-nullrhi); fi ;;
-    *) project=$(realpath "$1"/*.uproject) level=/Game/Map args=("${export[@]}" -Export) ;;
+    *) project=$(realpath "$1"/*.uproject) level=/Game/Levels/Map args=("${export[@]}" -Export) ;;
 esac
 "$UE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$project" -run=BDSMMap "-Map=$level" "${args[@]}" \
     -unattended -nosplash -nosound "-abslog=$log" >/dev/null 2>&1

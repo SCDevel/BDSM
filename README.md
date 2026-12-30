@@ -49,8 +49,8 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 ## Make a map
 
-1. Make a project with the template **Unreal: map**, and select **UNREAL**. Its level `Map` is a small example with walls, lights, player and zombie spawns, a button and a gate.
-2. Change it as you like. Add meshes, materials and lights. Search for `BDSM` in **Place Actors**, and add these:
+1. Make a project with the template **Unreal: map**, and select **UNREAL**. Its level `Content/Levels/Map` is a small example with walls, lights, player and zombie spawns, a button and a gate.
+2. Change it as you like. Add meshes, materials and lights. Right-click the place in the level and choose **Add BDSM Item**, or drag an item from the category **BDSM** in **Place Actors** (**Window** > **Place Actors**):
 
 | Actor | |
 |---|---|

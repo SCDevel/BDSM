@@ -9,6 +9,6 @@ public class BDSMDevKit : ModuleRules
 		bUseUnity = false;
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "DeveloperSettings", "UnrealEd", "AssetDefinition" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "MaterialEditor", "MeshDescription", "StaticMeshDescription", "GLTFExporter", "Json", "ImageWrapper", "ImageCore",
-			"Landscape", "Slate", "SlateCore", "InputCore", "ToolMenus", "MessageLog", "ContentBrowser", "Settings" });
+			"Landscape", "Slate", "SlateCore", "InputCore", "ToolMenus", "MessageLog", "ContentBrowser", "Settings", "PlacementMode" });
 	}
 }
