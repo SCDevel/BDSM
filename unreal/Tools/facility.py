@@ -30,6 +30,8 @@ GROUND = 400  # how high the ground floor is above the basement
 # A wall can only be seen from its front, so each room has walls of its own. They look into the room, and their
 # thickness is outside of it. Between two rooms they stand back to back.
 THICK = 20
+# How far the large lights reach. They cost the most of all here: with 1,500 instead of 900, a picture takes a quarter longer.
+REACH, DIM_REACH = 900, 800
 SLOT = 30  # behind the wall at the elevator, for its doors
 FACING = {"north": -90, "east": 0, "south": 90, "west": 180}
 OUTWARD = {"north": -1, "east": 1, "south": 1, "west": -1}
@@ -124,7 +126,7 @@ class Facility:
         else:
             self.hanging(f"Generator_{number}_Lamp", CHANDELIER, light_x, light_y, z + 397)
             height = z + 300
-        self.make.light(f"light_{number}", (light_x, light_y, height), 14, 1500, (255, 205, 150))
+        self.make.light(f"light_{number}", (light_x, light_y, height), 14, REACH, (255, 205, 150))
 
     def screen(self, name, side, line, along, z):
         """A screen with the number of the wave on a wall that ends at `line`, with its middle at the height z."""
@@ -132,11 +134,12 @@ class Facility:
 
         def off(distance):
             return (line + in_x * distance, along + in_y * distance) if in_x else (along, line + in_y * distance)
-        yaw = {"north": 0, "south": 180, "west": -90, "east": 90}[side]
-        self.make.asset(f"Screen_{name}", SCREEN, (*off(8), z - 49), yaw, solid=False)
-        self.make.text(f"screen_{name.lower()}", (*off(14), z), yaw + 90, "GET READY", 27, (255, 170, 60))
-        # Its glow, which also lights the words.
-        self.make.light(f"Screen_{name}_Glow", (*off(70), z), 0.6, 260, (170, 205, 255), shadows=False)
+        yaw = {"north": 90, "south": -90, "west": 0, "east": 180}[side]
+        # Its picture is a test pattern, so that side faces the wall: the back is plain and dark.
+        self.make.asset(f"Screen_{name}", SCREEN, (*off(5), z - 49), yaw + 90, solid=False)
+        self.make.text(f"screen_{name.lower()}", (*off(14), z), yaw, "GET READY", 27, (255, 110, 10))
+        # Lights the words from above, without a reflection for those who look at it.
+        self.make.light(f"Screen_{name}_Glow", (*off(60), z + 75), 0.25, 220, (255, 225, 190), shadows=False)
 
     # The level -----------------------------------------------------------------
 
@@ -194,8 +197,8 @@ class Facility:
         for name, z in (("basement", 0), ("ground", GROUND)):
             # Each floor has a door with two halves that slide into the wall, and a frame around the opening of 142 by 237.
             slot = 200 + THICK + SLOT / 2
-            self.make.asset(f"door_{name}_left", DOOR, (slot, 0, z + 3), 180, scale=(1, 0.72, 1.1))
-            self.make.asset(f"door_{name}_right", DOOR, (slot, 0, z + 3), scale=(1, 0.72, 1.1))
+            self.make.asset(f"door_{name}_left", DOOR, (slot, 0, z - 3), 180, scale=(1, 0.8, 1.14))
+            self.make.asset(f"door_{name}_right", DOOR, (slot, 0, z - 3), scale=(1, 0.8, 1.14))
             self.make.asset(f"Door_Frame_{name}", DOOR_FRAME, (front + 3, 70 * 1.18, z), scale=(1, 1.18, 1.06), solid=False)
             self.make.asset(f"Call_Panel_{name}", PANEL, (front, -140, z + 130), solid=False)
             self.make.button("call_" + name, (front + 12, -140, z + 130), "ELEVATOR: NO POWER", once=False)
@@ -226,11 +229,11 @@ class Facility:
         self.make.weapons("Weapons_2", (-1200, 955, 1), 180)
         self.make.weapons("Weapons_3", (1755, 0, 1), 90)
         for name, place in (("West", (-450, 0, 250)), ("East", (700, 0, 250))):
-            self.make.light("Emergency_Light_" + name, place, 6, 1300, (255, 70, 45))
+            self.make.light("Emergency_Light_" + name, place, 6, DIM_REACH, (255, 70, 45))
             self.hanging("Emergency_Lamp_" + name, LAMP, place[0], place[1], 397)
 
-        self.screen("Basement_West", "east", -THICK, 400, 215)
-        self.screen("Basement_East", "west", THICK, -400, 215)
+        self.screen("Basement_West", "east", -THICK, 620, 215)
+        self.screen("Basement_East", "west", THICK, -500, 215)
         self.prop("Workbench_West", WAREHOUSE + "Workbench_01/sm_Workbench_01_01", -75, 650, 0, 90)
         self.prop("Workbench_East", WAREHOUSE + "WorkBench_02/sm_WorkBench_02_02", 80, 700, 0, 90)
         shelf = "/Game/AtmosphericHouse/Meshes/Meshes_props/Furniture/SM_Shelf_metal_standing"
@@ -257,7 +260,7 @@ class Facility:
         self.make.weapons("Weapons_4", (-1300, -955, z + 6))
         self.make.weapons("Weapons_5", (1600, 955, z + 6), 180)
         for name, place in (("Lounge", (-450, 0, z + 250)), ("Reception", (700, 250, z + 250))):
-            self.make.light("Emergency_Light_" + name, place, 6, 1300, (255, 70, 45))
+            self.make.light("Emergency_Light_" + name, place, 6, DIM_REACH, (255, 70, 45))
             self.hanging("Emergency_Lamp_" + name, LAMP, place[0], place[1], z + 397)
 
         self.screen("Lounge", "east", -THICK, 800, z + 230)
