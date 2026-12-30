@@ -6,7 +6,7 @@
 - For authors: mods can include maps created in other programs. A `.glb` file supplies the geometry, and `map.json` defines lights, player and zombie spawn points, triggers, buttons, gates, and the game's own doors and weapon boxes. See [Map files](docs/modding/map-files.md).
 - For authors: imported maps can also use Bodycam's built-in meshes and materials. Nothing is copied from the game.
 - For authors: mods can load Bodycam's own assets with [`BDSM.game_asset`](docs/api/game-assets.md) and place its meshes with `BDSM.place_asset`.
-- Prepared for BDSM DevKit, a separate mod for authors: `BDSM.exe` can create projects in `projects/`, install them as mods and pack them as ZIP files. On Linux, `run-proton.sh` opens them in your code editor. Replace your `run-proton.sh` with the one from this version.
+- Prepared for BDSM DevKit, a separate mod for authors: `BDSM.exe` can create projects in `projects/`, install them as mods and pack them as ZIP files. They open in your code editor or in Unreal; on Linux, `run-proton.sh` does that. Replace your `run-proton.sh` with the one from this version.
 - For authors: a page keeps what the player typed in a field while it shows something else.
 - For authors: pages of mods can show [pictures](docs/api/settings-page.md#pictures): a grid to choose from with `page:tiles`, and a large one with `page:picture`, which a mod can draw itself. `page:copy` shows a text to copy.
 

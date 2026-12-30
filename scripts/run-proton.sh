@@ -92,22 +92,58 @@ editor_command() {
     return 1
 }
 
+# Opens a project in Unreal, which may run already. src/unreal.rs does the same on Windows.
+unreal_started=
+open_unreal() {
+    # The plugin of BDSM DevKit writes places.txt there, and holds the file "running".
+    local link=$HOME/.config/Epic/BDSMDevKit program='' uproject=''
+    mkdir -p "$link"
+    if ! { [[ -n $unreal_started ]] && runs "$unreal_started"; } &&
+        ! { [[ -f $link/running ]] && ! flock -n "$link/running" true; }; then
+        [[ -f $link/places.txt ]] && { read -r program && read -r uproject; } <"$link/places.txt" || true
+        [[ -f $uproject ]] || uproject=$here/unreal/BDSMDevKit.uproject
+        [[ -f $uproject && $uproject == */BDSMDevKit.uproject ]] ||
+            { echo "BDSM DevKit's Unreal project was not found. Open BDSMDevKit.uproject in Unreal once"; return; }
+        [[ -x $program ]] || program=$(sed -n 's/^UE_5\.7=//p' "$HOME/.config/Epic/UnrealEngine/Install.ini" 2>/dev/null |
+            head -1)/Engine/Binaries/Linux/UnrealEditor
+        [[ -x $program && $program == */UnrealEditor ]] ||
+            { echo "Unreal was not found. Open BDSMDevKit.uproject in Unreal once"; return; }
+        setsid "$program" "$uproject" </dev/null >/dev/null 2>&1 &
+        unreal_started=$!
+    fi
+    # Unreal takes it as soon as it is ready.
+    printf '%s\n' "$1" "$here" >"$link/open.new" && mv "$link/open.new" "$link/open.txt" && echo ok
+}
+
 # Starts what a request asks for, or prints why it can't. The game can write requests too, so
 # they only have the name of an editor and the ID of a project, never a command or a path.
 open_project() {
     local editor=$1 project=$2 program
     [[ $project =~ ^[a-z0-9_-]+$ && -d $here/projects/$project ]] || { echo "there is no such project"; return; }
+    [[ $editor == unreal ]] && { open_unreal "$project"; return; }
     program=$(editor_command "$editor") || { echo "this editor was not found"; return; }
     setsid "$program" "$here/projects/$project" </dev/null >/dev/null 2>&1 &
     echo ok
+}
+
+# Whether a process still runs. One that ended can stay in the list until its parent has looked.
+runs() {
+    local state
+    state=$(sed -nE 's/^State:[[:space:]]*(.).*/\1/p' "/proc/$1/status" 2>/dev/null) || return 1
+    [[ -n $state && $state != Z ]]
 }
 
 # Programs of the desktop can't be started from Steam's runtime, so this part of the script
 # stays outside, until the game (the process $1) has closed.
 serve_requests() {
     local folder=$here/data/run/open file name editor project
+    # What started this script may wait until all its programs have closed what they got from it.
+    for file in "/proc/$BASHPID/fd/"*; do
+        name=${file##*/}
+        ((name > 2 && name != 255)) && eval "exec $name>&-"
+    done
     rm -f "$folder"/* # of an earlier start
-    while kill -0 "$1" 2>/dev/null; do
+    while runs "$1"; do
         for file in "$folder"/*.open; do
             [[ -f $file ]] || continue
             name=${file%.open} editor='' project=''

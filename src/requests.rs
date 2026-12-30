@@ -230,10 +230,13 @@ pub enum Request {
         /// The project.
         id: ModId,
     },
-    /// Open a project in the editor that the player chose.
+    /// Open a project in the editor that the player chose, or in Unreal if it is for that.
     OpenProject {
         /// The project.
         id: ModId,
+        /// Whether to open the code editor in any case.
+        #[serde(default)]
+        code: bool,
     },
     /// Show the folder of a project in the computer's file manager.
     ShowProject {

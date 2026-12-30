@@ -114,13 +114,9 @@ pub fn available() -> Vec<Editor> {
 ///
 /// Returns an error if the editor can't be started.
 pub fn open(editor: Editor, folder: &Path, id: &ModId, exchange: &Path) -> Result<()> {
-    if std::env::var_os(FOUND).is_some() {
+    if script_answers()? {
         return ask_script(&format!("{} {id}", editor.as_str()), exchange);
     }
-    ensure!(
-        !folders::is_wine(),
-        "start BDSM with run-proton.sh to open editors on Linux"
-    );
     let program = editor
         .windows_program()
         .with_context(|| format!("{} was not found", editor.title()))?;
@@ -131,8 +127,18 @@ pub fn open(editor: Editor, folder: &Path, id: &ModId, exchange: &Path) -> Resul
         .with_context(|| format!("could not start {}", editor.title()))
 }
 
+/// Whether `run-proton.sh` has to start programs, and is there to do it.
+pub(crate) fn script_answers() -> Result<bool> {
+    let answers = std::env::var_os(FOUND).is_some();
+    ensure!(
+        answers || !folders::is_wine(),
+        "start BDSM with run-proton.sh to open projects on Linux"
+    );
+    Ok(answers)
+}
+
 /// Asks `run-proton.sh` for something, and waits for its answer.
-fn ask_script(request: &str, exchange: &Path) -> Result<()> {
+pub(crate) fn ask_script(request: &str, exchange: &Path) -> Result<()> {
     std::fs::create_dir_all(exchange)?;
     let number = std::time::UNIX_EPOCH.elapsed()?.as_nanos();
     let path = |ending| exchange.join(format!("{number}.{ending}"));

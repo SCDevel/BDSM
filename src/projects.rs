@@ -6,7 +6,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use toml_edit::{Array, DocumentMut, Value};
 
@@ -14,6 +14,7 @@ use crate::config::{ModSettings, set};
 use crate::modpacks;
 use crate::mods::{self, InstalledMod, MANIFEST, Manifest, ModId, ModVersion, Mode, Side};
 use crate::share::{self, Folders, OldCopy};
+use crate::unreal;
 
 /// The longest name of a mod that can be given here.
 const MAX_NAME: usize = 60;
@@ -57,6 +58,10 @@ pub struct Project {
     live_start: bool,
     /// The version in the mods folder, from the next start.
     installed: Option<String>,
+    /// Whether it is made in Unreal.
+    unreal: bool,
+    /// Whether its map was exported from Unreal.
+    exported: bool,
     /// Whether that one is the same as the project now.
     current: bool,
     /// Whether it is started then.
@@ -129,13 +134,14 @@ fn describe(
     places: &Places,
     is_enabled: impl Fn(&ModId) -> bool,
 ) -> Project {
-    let (manifest, hash, problem) = match mods::load_one(folder) {
+    let unreal = unreal::is_project(folder);
+    let loaded = mods::load_one(folder).map_err(anyhow::Error::new);
+    let (manifest, hash, problem) = match loaded.and_then(|item| {
+        unreal.as_ref().map_err(|error| anyhow!("{error:#}"))?;
+        Ok(item)
+    }) {
         Ok(item) => (Some(item.manifest), Some(item.hash), None),
-        Err(error) => (
-            read_manifest(folder).ok(),
-            None,
-            Some(format!("{:#}", anyhow::Error::new(error))),
-        ),
+        Err(error) => (read_manifest(folder).ok(), None, Some(format!("{error:#}"))),
     };
     let installed = places.mod_of(&id);
     let about = manifest.as_ref();
@@ -151,6 +157,8 @@ fn describe(
         current: installed.is_some() && installed.as_ref().map(|item| &item.hash) == hash.as_ref(),
         installed: installed.map(|item| item.manifest.version.as_str().to_owned()),
         enabled: is_enabled(&id),
+        unreal: unreal.unwrap_or_default(),
+        exported: folder.join("map/map.json").is_file(),
         problem,
         id,
     }
@@ -569,6 +577,24 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "broken");
         assert!(listed[0].problem.as_ref().unwrap().contains("sied"));
+    }
+
+    #[test]
+    fn unreal_projects_are_recognized_before_and_after_the_export() {
+        let (_root, places) = places();
+        let folder = make(&places, "bunker").unwrap();
+        let state = || {
+            let listed = list(&places, |_| false).unwrap().remove(0);
+            (listed.unreal, listed.exported, listed.problem.is_some())
+        };
+        assert_eq!(state(), (false, false, false));
+        std::fs::write(folder.join("devkit.toml"), "kind = \"unreal\"").unwrap();
+        assert_eq!(state(), (true, false, false));
+        std::fs::create_dir_all(folder.join("map")).unwrap();
+        std::fs::write(folder.join("map/map.json"), "{}").unwrap();
+        assert_eq!(state(), (true, true, false));
+        std::fs::write(folder.join("devkit.toml"), "kind =").unwrap();
+        assert_eq!(state(), (false, true, true));
     }
 
     #[test]

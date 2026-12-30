@@ -29,6 +29,7 @@ pub mod renames;
 pub mod requests;
 pub mod session;
 pub mod share;
+pub mod unreal;
 pub mod update;
 pub mod web;
 
@@ -1046,8 +1047,18 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
                 projects::package(&folder, &places)
             })));
         }
-        Request::OpenProject { id } => {
+        Request::OpenProject { id, code } => {
             let folder = running.layout.places().folder(&id)?;
+            if !code && unreal::is_project(&folder)? {
+                let (root, exchange) =
+                    (running.layout.root.clone(), running.layout.open_requests());
+                return Ok(Answer::Later(Box::new(move || {
+                    unreal::open(&root, &id, &exchange)?;
+                    Ok(format!(
+                        "{id} opens in Unreal. Starting Unreal can take a few minutes."
+                    ))
+                })));
+            }
             let editor = Config::load(config)?
                 .editor
                 .context("choose an editor first")?;
