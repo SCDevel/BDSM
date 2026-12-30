@@ -67,16 +67,27 @@ package.loaded["BDSM.zones"] = { check_zone = function() end, check_box = functi
         running[options.place.X] = true
         return { remove = function() running[options.place.X] = nil end }
     end }
+local lift = object({ SetCollisionEnabled = function(self, kind) self.kind = kind end })
 local function at(x) return { X = x, Y = 0, Z = 0 } end
 local BIG = { X = 100, Y = 100, Z = 100 }
 package.loaded["BDSM.map_loader"] = { place = function(place) return { X = place.X, Y = place.Y, Z = place.Z } end, hide_base = function() end,
     build = function()
         return { low = at(-5000), high = at(5000), walkable = {}, starts = { { place = at(0), yaw = 0 } }, doors = {}, boxes = {},
             zones = { { name = "set", place = at(1), size = BIG, spawns = { at(1) } }, { name = "list", place = at(2), size = BIG, spawns = { at(2) } } },
-            markers = { roof = { place = at(3000), yaw = 45 } }, gates = { exit = { new_actor() }, Lamp = { new_actor() } },
+            markers = { roof = { place = at(3000), yaw = 45 } }, gates = { exit = { new_actor() }, Lamp = { new_actor() }, lift = { { ground = lift } } }, pivots = { lift = {} },
             triggers = { { event = "crossed", place = at(1000), size = BIG, once = false } },
             buttons = { { event = "pressed", text = "A", place = at(0), once = false } } }
     end }
+
+local moved = {}
+package.loaded["BDSM.map_moves"] = { start = function(_, _, changed)
+    return { state = function() return { "first", "second" } end, is_moving = function() return true end, stop = function() return true end,
+        apply = function(_, text) moved[#moved + 1] = text end,
+        move = function(_, name, to, seconds, smooth)
+            changed(("%s %g %g %g %s"):format(name, to.Z, to.Yaw, seconds, smooth))
+            return name == "lift"
+        end }
+end }
 
 local core = require("BDSM.core")
 function core.session() return { mods = { { id = "my-mod", name = "My Mod", status = "on", required = true } } } end
@@ -124,6 +135,21 @@ same(match.built.gates.Lamp[1].hidden, false)
 same(match:hide("nope"), false)
 match:hide("Lamp")
 
+match:hide("lift")
+same(lift.kind, 0)
+match:show("lift")
+same(lift.kind, 3)
+sent = {}
+same(match:move("lift", { by = { Z = 300 }, seconds = 2 }), true)
+same(match:move("lift", { turn = { Yaw = 90 }, smooth = false }), true)
+same(match:move("nope", {}), false)
+same(table.concat(sent, ","), "my-mod/moves lift 300 0 2 true,my-mod/moves lift 0 90 1 false,my-mod/moves nope 0 0 1 true")
+same(match:is_moving("lift"), true)
+same(match:stop("lift"), true)
+fails("needs a table", match.move, match, "lift")
+fails("by.Z must be a number", match.move, match, "lift", { by = { Z = "up" } })
+fails("`seconds` must be", match.move, match, "lift", { seconds = -1 })
+
 local player = package.loaded["BDSM.players"].players()[2]
 same(match:teleport(player, "roof"), true)
 same(friend.controller.Pawn.at.X, 3000)
@@ -146,7 +172,7 @@ fails("a zone has a name", match.zone, match, nil, true)
 -- A guest who comes later gets everything as it is.
 sent = {}
 topics["my-mod/ready"]("built", friend.controller)
-same(sent[1], "my-mod/things Lamp,exit;")
+same(table.concat(sent, ","), "my-mod/things Lamp,exit;,my-mod/moves first,my-mod/moves second")
 
 local old = match
 world.GetAddress = function() return 8 end
@@ -162,6 +188,10 @@ topics["my-mod/things"]("Lamp,exit;")
 same(match:is_gate_open("exit"), true)
 same(match.built.gates.Lamp[1].hidden, true)
 same(match:show("Lamp"), false)
+same(match:move("lift", {}), false)
+same(match:stop("lift"), false)
+topics["my-mod/moves"]("there")
+same(moved[1], "there")
 same(match:teleport(player, "roof"), false)
 same(match:zone("set", false), false)
 topics["my-mod/event"]("crossed")

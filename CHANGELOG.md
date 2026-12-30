@@ -2,6 +2,8 @@
 
 ## Put new changes below this line (for next release).
 
+- For authors: objects of an imported map can move and turn for all players, such as doors, lifts and platforms, with `match:move`. Players can stand on them. See [Moving objects](docs/api/maps-and-modes.md#moving-objects).
+
 ## 9.4.1-beta.3
 
 For Bodycam 0.9.4 (build 27627648).

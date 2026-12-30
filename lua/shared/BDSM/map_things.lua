@@ -15,6 +15,7 @@ local CLASSES = { door = ZOMBIES .. "Door/BP_Door", box = ZOMBIES .. "WeaponsBox
     loadout = ZOMBIES .. "WeaponsBox/BP_WeaponsBoxLoadout" }
 -- The game offers a button from about 2 metres. The player can have moved on since then.
 local REACH = 500 -- centimetres
+local QUERY_AND_PHYSICS = 3 -- ECollisionEnabled
 
 local Things = {}
 Things.__index = Things
@@ -29,14 +30,21 @@ function Things:state()
     return table.concat(open, ",") .. ";" .. table.concat(used, ",")
 end
 
+-- Shows or hides a thing of a gate, with its collision: an actor, or a table with the `ground` of
+-- something that moves.
+local function show(thing, visible)
+    local ground = type(thing) == "table" and thing.ground
+    if ground then
+        if core.valid(ground) then ground:SetCollisionEnabled(visible and QUERY_AND_PHYSICS or 0) end
+    elseif core.valid(thing) then
+        thing:SetActorHiddenInGame(not visible)
+        thing:SetActorEnableCollision(visible)
+    end
+end
+
 local function show_gate(self, name)
     local open = self.open[name] == true
-    for _, actor in ipairs(self.map.gates[name]) do
-        if core.valid(actor) then
-            actor:SetActorHiddenInGame(open)
-            actor:SetActorEnableCollision(not open)
-        end
-    end
+    for _, thing in ipairs(self.map.gates[name]) do show(thing, not open) end
 end
 
 -- For guests: makes everything as the host says.

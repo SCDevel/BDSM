@@ -106,6 +106,7 @@ An open gate can't be seen, and everyone can walk through. Players who join late
 - `opens` is the name of a gate that opens at the same time. Triggers can have it too.
 - Your mod can use [`match:open_gate` and `match:close_gate`](../api/maps-and-modes.md#the-match).
 - Objects that your mod hides and shows with `match:hide` and `match:show` are written in the same way, and count as gates.
+- With a `pivot`, the gate can also move: `{ "name": "lift", "pieces": ["Platform"], "pivot": [0, 0, 100] }`. It is the place that the pieces turn around, for example the hinge of a door. Your mod moves them with [`match:move`](../api/maps-and-modes.md#moving-objects). Players can stand on them.
 
 A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
 

@@ -9,6 +9,7 @@ local core = require("BDSM.core")
 local game = require("BDSM.game")
 local map_host = require("BDSM.map_host")
 local map_loader = require("BDSM.map_loader")
+local map_moves = require("BDSM.map_moves")
 local map_things = require("BDSM.map_things")
 local maps = require("BDSM.maps")
 local messages = require("BDSM.messages")
@@ -160,6 +161,52 @@ function Match:hide(name) return set_gate(self, name, true) end
 ---@return boolean found
 function Match:show(name) return set_gate(self, name, false) end
 
+local function spot(options)
+    local read = {}
+    for key, axes in pairs({ by = { "X", "Y", "Z" }, turn = { "Pitch", "Yaw", "Roll" } }) do
+        local value = options[key] or {}
+        if type(value) ~= "table" then error("`" .. key .. "` must be a table", 3) end
+        for _, axis in ipairs(axes) do
+            local number = value[axis] or 0
+            if type(number) ~= "number" or not (math.abs(number) <= 200000) then
+                error(("%s.%s must be a number up to 200000"):format(key, axis), 3)
+            end
+            read[axis] = number + 0.0
+        end
+    end
+    return read
+end
+
+---Moves an object of the exported map for all players, who can stand on it. In map.json, such an
+---object is a gate with a `pivot`. `by` and `turn` count from its place in the map, not from where it is
+---now: without them it goes back.
+---@param name string
+---@param options { by: { X: number?, Y: number?, Z: number? }?, turn: { Pitch: number?, Yaw: number?, Roll: number? }?, seconds: number?, smooth: boolean? }
+---`by` in centimetres, `turn` in degrees around the pivot, always the shorter way. `seconds` is 1 if left
+---out, 0 is at once. With `smooth = false` it moves at the same speed all the way.
+---@return boolean found false for guests, and if there is no such object or it can't move
+function Match:move(name, options)
+    if type(name) ~= "string" then error("an object has a name", 2) end
+    if type(options) ~= "table" then error("`move` needs a table that says where to", 2) end
+    local seconds = options.seconds or 1
+    if type(seconds) ~= "number" or not (seconds >= 0 and seconds <= 3600) then error("`seconds` must be from 0 to 3600", 2) end
+    local to = spot(options)
+    return rules(self) ~= nil and self.moves ~= nil and self.moves:move(name, to, seconds + 0.0, options.smooth ~= false)
+end
+
+---Stops an object that moves, where it is now.
+---@param name string
+---@return boolean found
+function Match:stop(name)
+    if type(name) ~= "string" then error("an object has a name", 2) end
+    return rules(self) ~= nil and self.moves ~= nil and self.moves:stop(name)
+end
+
+---Whether an object of the exported map moves now. Guests can ask too.
+---@param name string
+---@return boolean
+function Match:is_moving(name) return world_of(self) ~= nil and self.moves ~= nil and self.moves:is_moving(name) end
+
 ---Switches a zombie zone of the exported map on or off. Zombies that are already there stay.
 ---@param name string
 ---@param on boolean
@@ -208,6 +255,7 @@ local function build(map)
     end
     match.built = built
     local host = match.role ~= "guest"
+    match.moves = map_moves.start(world, built, function(text) channel.tell(owner .. "/moves", text) end)
     match.things = map_things.start(world, built, host, {
         fire = act,
         changed = function() channel.tell(owner .. "/things", match.things:state()) end,
@@ -304,6 +352,12 @@ local function watch(id)
         if not controller then return end
         ready[controller:GetFullName()] = true
         if match and match.things then channel.tell(id .. "/things", match.things:state(), controller) end
+        if match and match.moves then
+            for _, text in ipairs(match.moves:state()) do channel.tell(id .. "/moves", text, controller) end
+        end
+    end)
+    channel.listen(id .. "/moves", function(text, controller)
+        if not controller and match and match.moves and match.role == "guest" then match.moves:apply(text) end
     end)
     channel.listen(id .. "/things", function(text, controller)
         if not controller and match and match.things and match.role == "guest" then match.things:apply(text) end

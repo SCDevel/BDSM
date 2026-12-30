@@ -110,7 +110,8 @@ local function read_asset(one, what)
 end
 
 local function read_gate(one, what)
-    local gate = { name = name(one.name, what .. ".name"), pieces = one.pieces or {} }
+    local gate = { name = name(one.name, what .. ".name"), pieces = one.pieces or {},
+        pivot = one.pivot and triple(one.pivot, what .. ".pivot", -FARTHEST, FARTHEST) }
     if type(gate.pieces) ~= "table" or #gate.pieces > MOST_GATE_PIECES then
         fail(("%s.pieces must be a list with up to %d names"):format(what, MOST_GATE_PIECES))
     end
@@ -201,8 +202,11 @@ function map_file.read(text)
     map.boxes = each(data, "boxes", function(one, what)
         return { place = place(one.place, what), yaw = yaw(one.yaw, what), loadout = flag(one.loadout, what .. ".loadout", false) }
     end, MOST_THINGS)
-    -- `gates` are the actors of each gate, once the map is built. `gate_of` says to which one a piece belongs.
-    map.gates, map.gate_of = {}, {}
+    -- `gates` are the things of each gate, once the map is built. `gate_of` says to which one a piece belongs,
+    -- `pivots` where those are that can move, and
+    -- `number_of` gives each piece of a gate a number.
+    map.gates, map.gate_of, map.pivots, map.number_of = {}, {}, {}, {}
+    local numbers = 0
     local count = 0
     local function add_gate(gate)
         if map.gates[gate] then return end
@@ -213,7 +217,11 @@ function map_file.read(text)
     unique(gates, "gates")
     for _, gate in ipairs(gates) do
         add_gate(gate.name)
-        for _, piece in ipairs(gate.pieces) do map.gate_of[piece:lower()] = gate.name end
+        if gate.pivot then map.pivots[gate.name] = { place = gate.pivot } end
+        for _, piece in ipairs(gate.pieces) do
+            numbers = numbers + 1
+            map.gate_of[piece:lower()], map.number_of[piece:lower()] = gate.name, numbers
+        end
     end
     for _, one in ipairs(map.assets) do
         if one.gate then add_gate(one.gate) end

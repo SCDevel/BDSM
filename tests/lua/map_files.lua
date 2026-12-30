@@ -27,7 +27,7 @@ local map = read([=["hide_base":false,
     "assets":[{"asset":"/Game/Some-Folder/SM_Chair","place":[1,2,3],"rotation":[10,20,30],"scale":[1,-1,2],"solid":false,"gate":"cage"},
         {"asset":"/Game/SM_Desk","place":[0,0,0]}],
     "materials":[{"name":"M_Wall","asset":"/Game/M/MI_Brick"}],
-    "gates":[{"name":"exit","pieces":["Gate_1","COL_Gate"]}],
+    "gates":[{"name":"exit","pieces":["Gate_1","COL_Gate"],"pivot":[1,2,3]}],
     "buttons":[{"event":"power","text":"TURN ON","place":[0,0,0],"opens":"exit"}],
     "doors":[{"place":[1,2,3],"yaw":90}],
     "boxes":[{"place":[1,2,3]},{"place":[1,2,3],"loadout":true}],
@@ -39,6 +39,9 @@ same(map.assets[1].solid, false)
 same(map.assets[2].solid, true)
 same(map.assets[2].scale.Z, 1.0)
 same(map.gate_of.col_gate, "exit")
+same(map.number_of.col_gate, 2)
+same(map.pivots.exit.place.Z, 3.0)
+same(map.pivots.cage, nil)
 same(#map.gates.exit, 0)
 same(#map.gates.cage, 0)
 same(map.buttons[1].opens, "exit")
@@ -87,6 +90,7 @@ for part, text in pairs({
     ["triggers[1].opens: there is no gate"] = '"triggers":[{"event":"x","place":[0,0,0],"size":[1,1,1],"opens":"a"}]',
     ["buttons[1].text must have"] = '"buttons":[{"event":"x","text":" ","place":[0,0,0]}]',
     ["gates[1].pieces must be a list"] = '"gates":[{"name":"a","pieces":5}]',
+    ["gates[1].pivot must be a list"] = '"gates":[{"name":"a","pivot":5}]',
     ["gates[1].pieces must have names"] = '"gates":[{"name":"a","pieces":[5]}]',
     ["gates has two entries"] = '"gates":[{"name":"a"},{"name":"a"}]',
     ["triggers[1] must be an object"] = '"triggers":[5]',

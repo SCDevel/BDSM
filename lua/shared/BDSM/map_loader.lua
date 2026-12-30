@@ -43,6 +43,36 @@ local function spawn(world, class, place)
     return actor
 end
 
+-- What moves is attached to an actor that can't be seen, at its pivot.
+local function add_pivots(world, map)
+    for _, pivot in pairs(map.pivots) do
+        pivot.actor = spawn(world, "/Script/Engine.StaticMeshActor", map_loader.place(pivot.place))
+        pivot.actor.StaticMeshComponent:SetMobility(MOVABLE)
+    end
+end
+
+local KEEP_WORLD = 1
+local function attach(component, pivot)
+    component:K2_AttachToComponent(pivot.actor.StaticMeshComponent, FName("None"), KEEP_WORLD, KEEP_WORLD, KEEP_WORLD, false)
+end
+
+-- Makes a component that players can stand on while it moves. The place of a guest who stands on it goes
+-- over the network as seen from the component, so all computers must know it by the same name. That works
+-- for what belongs to an actor of the game's own map.
+local function add_moving_ground(world, class, name, place, pivot, fill)
+    local owner = world.PersistentLevel.WorldSettings
+    local component = StaticConstructObject(object(class), owner, FName(name))
+    if not core.valid(component) then error("the game could not make a moving piece", 0) end
+    component.bNetAddressable = true
+    component:SetMobility(MOVABLE)
+    owner:FinishAddComponent(component, true, { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = place,
+        Scale3D = { X = 1, Y = 1, Z = 1 } })
+    component:SetVisibility(false, false)
+    fill(component)
+    attach(component, pivot)
+    return { ground = component }
+end
+
 -- Returns the meshes of the pieces. They are only kept as long as something uses them.
 local function import(path)
     local manager = object("/Script/InterchangeEngine.Default__InterchangeManager"):GetInterchangeManagerScripted()
@@ -58,7 +88,7 @@ local function import(path)
 end
 
 -- `materials`: the game's own ones that are shown instead, by the name in map.glb.
-local function show(world, mesh, materials)
+local function show(world, mesh, materials, pivot)
     local actor = spawn(world, "/Script/Engine.StaticMeshActor")
     local component = actor.StaticMeshComponent
     component:SetMobility(MOVABLE) -- the mesh can't be set otherwise
@@ -71,7 +101,7 @@ local function show(world, mesh, materials)
         end
     end
     component:SetCollisionEnabled(0)
-    component:SetMobility(STATIC)
+    if pivot then attach(component, pivot) else component:SetMobility(STATIC) end
     return actor
 end
 
@@ -80,12 +110,13 @@ end
 local function add_assets(world, map)
     local assets, low, high = map.assets, map.low, map.high
     local meshes, count = {}, 0
-    for _, one in ipairs(assets) do
+    for index, one in ipairs(assets) do
         if meshes[one.asset] == nil then meshes[one.asset] = from_game(one.asset, "/Script/Engine.StaticMesh") or false end
         local mesh = meshes[one.asset]
         if mesh then
-            local actor = game_assets.spawn(world, mesh, { place = map_loader.place(one.place),
-                rotation = one.rotation, scale = one.scale, solid = one.solid })
+            local place, pivot = map_loader.place(one.place), map.pivots[one.gate]
+            local actor = game_assets.spawn(world, mesh, { place = place, rotation = one.rotation, scale = one.scale,
+                solid = one.solid and not pivot, movable = pivot ~= nil })
             local middle, half = {}, {}
             actor:GetActorBounds(false, middle, half, false)
             for axis in pairs(low) do
@@ -93,6 +124,18 @@ local function add_assets(world, map)
                 high[axis] = math.max(high[axis], middle[axis] + half[axis] - ORIGIN[axis])
             end
             if one.gate then table.insert(map.gates[one.gate], actor) end
+            if pivot then
+                attach(actor.StaticMeshComponent, pivot)
+                if one.solid then
+                    table.insert(map.gates[one.gate], add_moving_ground(world, "/Script/Engine.StaticMeshComponent",
+                        "BDSM_asset_" .. index, place, pivot, function(component)
+                            component:SetStaticMesh(mesh)
+                            component:SetWorldScale3D(one.scale)
+                            component:K2_SetWorldRotation(one.rotation, false, {}, true)
+                            component:SetCollisionProfileName(FName("BlockAll"), true)
+                        end))
+                end
+            end
             count = count + 1
         end
     end
@@ -110,6 +153,14 @@ local function append(target, mesh, tell)
         { CombineMode = 0 }, CreateInvalidObject())
 end
 
+local function fill_ground(component, mesh)
+    -- In one go: the walking paths only see what the component was told about.
+    append(component:GetDynamicMesh(), mesh, true)
+    component:SetCollisionProfileName(FName("BlockAll"), true)
+    component:EnableComplexAsSimpleCollision()
+    component:UpdateCollision(false)
+end
+
 -- Makes something invisible to walk on.
 local function add_ground(world, mesh)
     local actor = spawn(world, "/Script/Engine.Actor")
@@ -117,11 +168,7 @@ local function add_ground(world, mesh)
         { Rotation = { X = 0, Y = 0, Z = 0, W = 1 }, Translation = ORIGIN, Scale3D = { X = 1, Y = 1, Z = 1 } }, false)
     if not core.valid(component) then error("the game could not make the ground", 0) end
     component:SetVisibility(false, false)
-    -- In one go: the walking paths only see what the component was told about.
-    append(component:GetDynamicMesh(), mesh, true)
-    component:SetCollisionProfileName(FName("BlockAll"), true)
-    component:EnableComplexAsSimpleCollision()
-    component:UpdateCollision(false)
+    fill_ground(component, mesh)
     component:SetMobility(STATIC)
     return actor
 end
@@ -133,9 +180,9 @@ local function build_pieces(world, meshes, materials, map)
     local grounds, total, part = {}, 0, nil
     for _, mesh in ipairs(meshes) do
         local name = mesh:GetFName():ToString():upper()
-        local gate = map.gates[map.gate_of[name:lower()]]
+        local gate, pivot = map.gates[map.gate_of[name:lower()]], map.pivots[map.gate_of[name:lower()]]
         if name:sub(1, #NOT_VISIBLE) ~= NOT_VISIBLE then
-            local actor = show(world, mesh, materials)
+            local actor = show(world, mesh, materials, pivot)
             if gate then gate[#gate + 1] = actor end
         end
         if name:sub(1, #NOT_SOLID) ~= NOT_SOLID then
@@ -146,6 +193,11 @@ local function build_pieces(world, meshes, materials, map)
             if count == 0 or count > MOST_SOLID then
                 print(("[BDSM] map: the piece %s is not solid, because it has %d triangles (1 to %d work)\n"):format(
                     name, count, MOST_SOLID))
+            elseif pivot then
+                gate[#gate + 1] = add_moving_ground(world, "/Script/GeometryFramework.DynamicMeshComponent",
+                    "BDSM_piece_" .. map.number_of[name:lower()], ORIGIN, pivot,
+                    function(component) fill_ground(component, part) end)
+                total = total + count
             elseif gate then
                 gate[#gate + 1] = add_ground(world, part)
                 total = total + count
@@ -245,6 +297,7 @@ function map_loader.build(world, folder)
     for name, asset in pairs(map.materials) do
         materials[name] = from_game(asset, "/Script/Engine.MaterialInterface")
     end
+    add_pivots(world, map)
     local solid = build_pieces(world, meshes, materials, map)
     local assets = add_assets(world, map)
     if #meshes + assets == 0 then error("the game has none of the map's assets", 0) end
