@@ -170,6 +170,11 @@ function B.used(event, node, id)
     B.start(event.match, node, id, function() return { Player = B.person(event.player) } end)
 end
 
+-- A wave of the game started.
+function B.wave(event, node, id)
+    B.start(event.match, node, id, function() return { Wave = math.tointeger(tonumber(event.value)) or 0 } end)
+end
+
 -- Somebody joined or left. `which` is what this is about.
 function B.on_players(which, node, id)
     BDSM.on_players(function(what, name, change)

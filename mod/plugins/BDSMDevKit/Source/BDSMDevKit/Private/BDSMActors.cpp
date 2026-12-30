@@ -7,6 +7,7 @@
 #include "Components/BillboardComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -140,14 +141,45 @@ ABDSMGameAsset::ABDSMGameAsset()
 	Shape->SetStaticMesh(Cube.Object);
 }
 
-FString ABDSMGameAsset::GetCaption() const { return Asset.IsEmpty() ? TEXT("no asset") : FPaths::GetCleanFilename(Asset); }
+FString ABDSMGameAsset::GetCaption() const
+{
+	if (Asset.IsEmpty()) return TEXT("no asset");
+	return FPaths::GetCleanFilename(Asset) + (GetCount() > 1 ? FString::Printf(TEXT("\n%d x %d x %d"), Repeat.X, Repeat.Y, Repeat.Z) : FString());
+}
+
+int64 ABDSMGameAsset::GetCount() const { return int64(FMath::Max(1, Repeat.X)) * FMath::Max(1, Repeat.Y) * FMath::Max(1, Repeat.Z); }
+
+FVector ABDSMGameAsset::GetStep() const
+{
+	// Many meshes are some millimetres larger than what they are made for.
+	const auto Side = [](double Own, double Full) { return Own != 0 ? Own : FMath::RoundToDouble(Full); };
+	return FVector(Side(Step.X, Size.X), Side(Step.Y, Size.Y), Side(Step.Z, Size.Z));
+}
+
+TArray<FVector> ABDSMGameAsset::GetPlaces() const
+{
+	// More than the game takes are not needed; the check reports them.
+	constexpr int32 Most = 5001;
+	const FVector Way = GetStep();
+	TArray<FVector> Places;
+	Places.Reserve(FMath::Min<int64>(GetCount(), Most));
+	for (int32 Z = 0; Z < FMath::Max(1, Repeat.Z); ++Z)
+		for (int32 Y = 0; Y < FMath::Max(1, Repeat.Y); ++Y)
+			for (int32 X = 0; X < FMath::Max(1, Repeat.X); ++X)
+			{
+				if (Places.Num() == Most) return Places;
+				Places.Add(Way * FVector(X, Y, Z));
+			}
+	return Places;
+}
 
 void ABDSMGameAsset::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
 	const FVector Shown = Size.ComponentMax(FVector(1));
-	Outline->SetRelativeLocation(Middle);
-	Outline->SetBoxExtent(Shown / 2, false);
+	const FVector Last = GetStep() * FVector(FMath::Max(1, Repeat.X) - 1, FMath::Max(1, Repeat.Y) - 1, FMath::Max(1, Repeat.Z) - 1);
+	Outline->SetRelativeLocation(Middle + Last / 2);
+	Outline->SetBoxExtent((Shown + Last.GetAbs()) / 2, false);
 	Shape->SetRelativeLocation(Middle);
 	Shape->SetRelativeScale3D(Shown / 100);
 	Shape->SetCollisionProfileName(bSolid ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
@@ -185,6 +217,27 @@ void ABDSMGameAsset::UpdatePreview()
 	}
 	Shape->SetVisibility(bShowBox && !Picture);
 	Caption->SetVisibility(!Picture);
+	UpdateCopies(Picture ? FBDSMGameContent::GetPreviewBox() : Shape->GetStaticMesh().Get(), Picture ? Preview->GetMaterial(0) : nullptr);
+}
+
+void ABDSMGameAsset::UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material)
+{
+	if (GetCount() == 1 && !Copies) return;
+	if (!Copies)
+	{
+		Copies = NewObject<UInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
+		Copies->SetupAttachment(RootComponent);
+		Copies->RegisterComponent();
+	}
+	Copies->ClearInstances();
+	Copies->SetStaticMesh(Mesh);
+	Copies->SetMaterial(0, Material);
+	Copies->SetCollisionProfileName(bSolid ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
+	Copies->SetVisibility(bShowBox);
+	TArray<FTransform> All;
+	for (const FVector& Place : GetPlaces()) All.Emplace(FQuat::Identity, Middle + Place, Size.ComponentMax(FVector(1)) / 100);
+	All.RemoveAt(0);
+	Copies->AddInstances(All, false);
 }
 
 void ABDSMGameAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)

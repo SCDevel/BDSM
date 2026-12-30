@@ -29,6 +29,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Policies/PrettyJsonPrintPolicy.h"
+#include "StaticMeshCompiler.h"
 #include "Serialization/JsonWriter.h"
 
 namespace
@@ -361,6 +362,8 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	if (Starts.IsEmpty()) Error(TEXT("The map has no BDSM Player Start"));
 	CheckCount(Starts.Num(), TEXT("player starts"));
 	CheckCount(GetGameMaterials(&Problems).Num(), TEXT("materials of the game"));
+	// Unreal prepares meshes in the background. Until then, nothing can hit them.
+	FStaticMeshCompilingManager::Get().FinishAllCompilation();
 	const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMCheck), true);
 	auto HasFloor = [&](const FVector& Feet)
 	{
@@ -433,10 +436,10 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	{
 		const AActor* Carrier = GetCarrier(*It);
 		if (!Carrier) continue;
-		const bool bFixed = It->IsA<ABDSMActor>() && !BDSMCanMove(*It);
+		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMButton>() && !BDSMCanMove(*It);
 		if (bFixed || GroupOf(*It) != GroupOf(Carrier))
 			Warning(FString::Printf(TEXT("is attached to %s, which moves, but does not move along: %s"), *Carrier->GetActorLabel(),
-				bFixed ? TEXT("only meshes, game assets, characters and lights do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
+				bFixed ? TEXT("only meshes, game assets, characters, lights and buttons do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
 	}
 	CheckCount(Sequences.Num(), TEXT("Level Sequences"), MaxGates);
 	TSet<FString> Titles;
@@ -505,10 +508,13 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	}
 	if (Total > MaxTriangles) Error(FString::Printf(TEXT("The map has %lld triangles; up to %lld work"), Total, MaxTriangles));
 
-	if (Assets.Num() > MaxAssets) Error(FString::Printf(TEXT("The map has %d game assets; up to %d work"), Assets.Num(), MaxAssets));
+	int64 Count = 0;
+	for (const ABDSMGameAsset* Asset : Assets) Count += Asset->GetCount();
+	if (Count > MaxAssets) Error(FString::Printf(TEXT("The map has %lld game assets; up to %d work"), Count, MaxAssets));
 	for (ABDSMGameAsset* Asset : Assets)
 	{
 		CheckPlace(Asset);
+		if (Asset->GetCount() > 1 && Asset->GetActorTransform().TransformPosition(Asset->GetPlaces().Last()).GetAbsMax() > Farthest) Error(TEXT("repeats to more than 2 km from the centre of the map"), Asset);
 		if (!BDSMIsGamePath(Asset->Asset)) Error(TEXT("has no asset; choose one in the BDSM DevKit window"), Asset);
 		else if (!FBDSMAssetList::Get().IsEmpty())
 		{
@@ -660,6 +666,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteValue(TEXT("text"), Button->Text);
 		Place(Button->GetActorLocation());
 		Json->WriteValue(TEXT("once"), Button->bOnce);
+		if (const AActor* Carrier = GetCarrier(Button)) Json->WriteValue(TEXT("gate"), GroupOf(Carrier));
 		if (!Button->OpensGate.IsEmpty()) Json->WriteValue(TEXT("opens"), Button->OpensGate);
 	});
 	auto Thing = [&](const AActor* One)
@@ -679,10 +686,14 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		if (!Gate.Value.IsEmpty()) Json->WriteValue(TEXT("pieces"), Gate.Value);
 		if (const AActor* const* Pivot = Pivots.Find(Gate.Key)) Json->WriteRawJSONValue(TEXT("pivot"), List((*Pivot)->GetActorLocation()));
 	});
-	Each(TEXT("assets"), Assets, [&](const ABDSMGameAsset* Asset)
+	TArray<TPair<const ABDSMGameAsset*, FVector>> Meshes;
+	for (const ABDSMGameAsset* Asset : Assets)
+		for (const FVector& One : Asset->GetPlaces()) Meshes.Emplace(Asset, Asset->GetActorTransform().TransformPosition(One));
+	Each(TEXT("assets"), Meshes, [&](const TPair<const ABDSMGameAsset*, FVector>& Mesh)
 	{
+		const ABDSMGameAsset* Asset = Mesh.Key;
 		Json->WriteValue(TEXT("asset"), Asset->Asset);
-		Place(Asset->GetActorLocation());
+		Place(Mesh.Value);
 		Json->WriteRawJSONValue(TEXT("rotation"), List(Asset->GetActorRotation()));
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);

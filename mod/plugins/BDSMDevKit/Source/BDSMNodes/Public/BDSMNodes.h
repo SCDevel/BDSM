@@ -84,6 +84,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Objects", meta = (BDSMLua = "match:animate({Character}, {Animation}, { loop = {bLoop} })", BDSMCharacter = "Character", BDSMAnimation = "Animation"))
 	static void PlayAnimation(AActor* Character, UPARAM(meta = (GetOptions = "/Script/BDSMDevKit.BDSMMapLibrary.GetGameAnimations")) const FString& Animation, bool bLoop = true) {}
 
+	/** Locks a BDSM Button for all players: nobody sees or can use it. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Buttons", meta = (BDSMLua = "match:lock_button({Button})", BDSMButton = "Button"))
+	static void LockButton(AActor* Button) {}
+
+	/** Unlocks it again. One with Once that was used can then be used again. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Buttons", meta = (BDSMLua = "match:unlock_button({Button})", BDSMButton = "Button"))
+	static void UnlockButton(AActor* Button) {}
+
+	/** Changes what a BDSM Button says, for all players: 1 to 40 characters, in one line. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Buttons", meta = (BDSMLua = "match:set_button_text({Button}, {Text})", BDSMButton = "Button"))
+	static void SetButtonText(AActor* Button, const FString& Text) {}
+
 	/** Turns a light of the level on for all players. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:show({Light})", BDSMLight = "Light"))
 	static void TurnLightOn(AActor* Light) {}
@@ -138,6 +150,10 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "B.sound_at({Sound}, {Marker}, {Distance})", BDSMSound = "Sound", BDSMMarker = "Marker"))
 	static void PlaySoundAtMarker(UPARAM(meta = (GetOptions = "GetSoundNames")) const FString& Sound, AActor* Marker, double Distance = 3000) {}
+
+	/** Which of the game's waves it is. 0 before the first one, and in modes without zombies. The BDSM Map Settings have the event On Wave Started. */
+	UFUNCTION(BlueprintPure, Category = "BDSM|Zombies", meta = (BDSMLua = "(match:wave() or 0)"))
+	static int32 GetCurrentWave() { return 0; }
 
 	/** Zombies appear in the zone again. Zones are on at first. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Zombies", meta = (BDSMLua = "match:zone({Zone}, true)", BDSMZone = "Zone"))

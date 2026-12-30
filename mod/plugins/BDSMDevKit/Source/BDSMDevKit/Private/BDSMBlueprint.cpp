@@ -435,6 +435,10 @@ void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node, const FScope* Scope)
 		{
 			Events.Add(FString::Printf(TEXT("    B.on_players(%s, N[%d], %d) -- %s"), bJoined ? TEXT("\"joined\"") : TEXT("\"left\""), Next, Own, *TitleOf(Node)));
 		}
+		else if (Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnWaveStarted))
+		{
+			Events.Add(FString::Printf(TEXT("    map:on_event(\"bdsm.wave\", function(event) B.wave(event, N[%d], %d) end) -- %s"), Next, Own, *TitleOf(Node)));
+		}
 		else Fail(Node, Scope, NotSupported);
 		return;
 	}
@@ -655,7 +659,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMSequence"), TEXT("BDSMCharacter"), TEXT("BDSMAnimation"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMButton"), TEXT("BDSMSequence"), TEXT("BDSMCharacter"), TEXT("BDSMAnimation"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -824,6 +828,7 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		Objects.Add(Actor);
 		return Quoted(Label);
 	}
+	if (Kind == TEXT("BDSMButton")) return Actor && Actor->IsA<ABDSMButton>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Button: drag one from the level into this graph, and connect it"));
 	if (Kind == TEXT("BDSMCharacter")) return Actor && Actor->IsA<ABDSMCharacter>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Character: drag one from the level into this graph, and connect it"));
 	if (Kind == TEXT("BDSMSequence"))
 	{

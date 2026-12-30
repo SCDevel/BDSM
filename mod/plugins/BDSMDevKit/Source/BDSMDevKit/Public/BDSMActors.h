@@ -7,7 +7,9 @@
 class UArrowComponent;
 class UBoxComponent;
 class UCapsuleComponent;
+class UInstancedStaticMeshComponent;
 class UMaterialInterface;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
 class UBDSMPlayer;
@@ -104,6 +106,7 @@ public:
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMPlayerEvent, UBDSMPlayer*, Player);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMNameEvent, FString, Name);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMWaveEvent, int32, Wave);
 
 /** Starts an event when a player enters or the last one leaves: On Entered and On Left in the Level Blueprint, or map:on_event("name", ...) in your script. */
 UCLASS(meta = (DisplayName = "BDSM Trigger"))
@@ -131,7 +134,7 @@ public:
 	FString OpensGate;
 };
 
-/** Starts an event when a player uses it with the game's interaction key: On Used in the Level Blueprint, or in your script as for a trigger. It can't be seen: place it on a mesh. */
+/** Starts an event when a player uses it with the game's interaction key: On Used in the Level Blueprint, or in your script as for a trigger. It can't be seen: place it on a mesh. Attached to an object that moves, it moves along. */
 UCLASS(meta = (DisplayName = "BDSM Button"))
 class BDSMDEVKIT_API ABDSMButton : public ABDSMActor
 {
@@ -221,6 +224,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	bool bShowBox = true;
 
+	/** How many of it there are along its own X, Y and Z, for floors, walls and rows. The game has each of them as a mesh of its own. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM", meta = (ClampMin = "1", ClampMax = "1000"))
+	FIntVector Repeat = FIntVector(1);
+
+	/** How far it is from one to the next, in centimetres. Where it is 0, they lie side by side. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
+	FVector Step = FVector::ZeroVector;
+
+	/** How many there are with Repeat. */
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	int64 GetCount() const;
+
+	/** Where each of them is, seen from this actor. */
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	TArray<FVector> GetPlaces() const;
+
 	/** The middle of the mesh's box, seen from its own centre. From the asset list. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "BDSM")
 	FVector Middle = FVector::ZeroVector;
@@ -239,9 +258,17 @@ public:
 protected:
 	virtual FString GetCaption() const override;
 
+private:
+	FVector GetStep() const;
+
+	/** All but the first, with this material or the usual one. Never saved. */
+	void UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material);
 
 	UPROPERTY(Transient, DuplicateTransient)
 	TObjectPtr<UStaticMeshComponent> Preview;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UInstancedStaticMeshComponent> Copies;
 
 	UPROPERTY()
 	TObjectPtr<UBoxComponent> Outline;
@@ -318,6 +345,10 @@ public:
 	/** Another player left the match. */
 	UPROPERTY(BlueprintAssignable, Category = "BDSM")
 	FBDSMNameEvent OnPlayerLeft;
+
+	/** A wave of the game started, in modes with zombies. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMWaveEvent OnWaveStarted;
 
 	/** The mod's folder and id: lower case letters, digits, - and _. In a project from BDSM, it comes from mod.toml. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")

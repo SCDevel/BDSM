@@ -183,6 +183,7 @@ UMaterialInterface* FBDSMGameContent::GetPreviewMaterial()
 	{
 		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMPreview"), RF_Transient);
 		Material->BlendMode = BLEND_Masked;
+		Material->bUsedWithInstancedStaticMeshes = true; // those with Repeat
 		UMaterialEditingLibrary::ConnectMaterialProperty(AddColours(Material, TEXT("return UV;")), FString(), MP_BaseColor);
 		// Any colour means that something is there.
 		UMaterialExpressionCustom* Shape = AddCode(Material, TEXT("return dot(Colour, 1) > 0.1;"), CMOT_Float1, TEXT("Colour"));

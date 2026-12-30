@@ -30,6 +30,13 @@ if bridge then
     check("its middle", spot(keys[2]), "2: 0 0 200, 0 0 0")
     check("its end", spot(keys[#keys]), "4: 0 0 200, 0 90 0")
 end
+local buttons = {}
+for _, button in ipairs(map.buttons) do buttons[button.event] = button end
+check("the button on the platform", buttons.cabin and buttons.cabin.gate, "Platform")
+check("a button that stays", buttons.move and buttons.move.gate, nil)
+local row = {}
+for _, one in ipairs(map.assets) do row[#row + 1] = one.asset:match("%.(.*)") .. " " .. place(one.place):gsub("%-0", "0") end
+check("the meshes of Repeat", table.concat(row, ", "), "SM_Tile 0 5000 0, SM_Tile 0 5200 0, SM_Tile 0 5400 0, SM_Tile -50 5000 0, SM_Tile -50 5200 0, SM_Tile -50 5400 0")
 local guard = map.characters.Guard
 check("the character", guard and ("%s %s %s %s"):format(guard.mesh, guard.animation, guard.gate, place(guard.place)),
     "/Game/C/SK_Guard.SK_Guard /Game/C/A_Idle.A_Idle Platform -1575 1000 200")

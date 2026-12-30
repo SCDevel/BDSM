@@ -895,6 +895,24 @@ namespace
 		Need(Wave, FName(TEXT("bLoop")))->DefaultValue = TEXT("false");
 		Make.Chain({ Make.On(TEXT("call"), TEXT("OnUsed")), Wave });
 
+		// A button on the platform, which each wave locks and unlocks.
+		AActor* Cabin = Make.World->SpawnActor<ABDSMButton>(FVector(-1575, 1000, 220), FRotator::ZeroRotator);
+		Cabin->SetActorLabel(TEXT("cabin"));
+		Cabin->AttachToActor(Platform, FAttachmentTransformRules::KeepWorldTransform);
+		UEdGraphNode* NewWave = Make.On(TEXT("Settings"), TEXT("OnWaveStarted"));
+		UEdGraphNode* Rename = With(TEXT("SetButtonText"), TEXT("Button"), TEXT("cabin"));
+		Need(Rename, FName(TEXT("Text")))->DefaultValue = TEXT("GO UP");
+		Make.Chain({ NewWave, PrintOf(Out(NewWave, TEXT("Wave"))), With(TEXT("LockButton"), TEXT("Button"), TEXT("cabin")), Rename, With(TEXT("UnlockButton"), TEXT("Button"), TEXT("cabin")),
+			PrintOf(Need(Make.Call(Own, TEXT("GetCurrentWave")), UEdGraphSchema_K2::PN_ReturnValue)) });
+
+		// Two rows of three meshes, turned by 90 degrees: 200 cm apart along their X, and side by side along Y.
+		ABDSMGameAsset* Row = Make.World->SpawnActor<ABDSMGameAsset>(FVector(0, 5000, 0), FRotator(0, 90, 0));
+		Row->SetActorLabel(TEXT("Row"));
+		Row->Asset = TEXT("/Game/C/SM_Tile");
+		Row->Size = FVector(100, 50.2, 5);
+		Row->Repeat = FIntVector(3, 2, 1);
+		Row->Step = FVector(200, 0, 0);
+
 		// Movement: a button beside the first one, whose nodes go on when things have arrived.
 		AActor* Button = Make.World->SpawnActor<ABDSMButton>();
 		Button->SetActorLabel(TEXT("move"));
@@ -925,6 +943,8 @@ namespace
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Zone, FName(TEXT("Zone"))));
 		UEdGraphNode* Move = Make.Call(UBDSMNodes::StaticClass(), TEXT("MoveObject"));
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Move, FName(TEXT("Object"))));
+		UEdGraphNode* Lock = Make.Call(UBDSMNodes::StaticClass(), TEXT("LockButton"));
+		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Lock, FName(TEXT("Button"))));
 		UEdGraphNode* Light = Make.Call(UBDSMNodes::StaticClass(), TEXT("TurnLightOff"));
 		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Light, FName(TEXT("Light"))));
 		ABDSMCharacter* Guard = Make.World->SpawnActor<ABDSMCharacter>();
@@ -932,7 +952,7 @@ namespace
 		Guard->Mesh = TEXT("/Game/C/SK_Guard");
 		UEdGraphNode* Bark = Make.Call(UBDSMNodes::StaticClass(), TEXT("PlayAnimation"), { { TEXT("Animation"), TEXT("/Game/C/A_Bark") } });
 		Make.Link(Make.Actor(TEXT("Guard"))->GetValuePin(), Need(Bark, FName(TEXT("Character"))));
-		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Bark, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Lock, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Bark, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
@@ -977,7 +997,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 15 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 16 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}
