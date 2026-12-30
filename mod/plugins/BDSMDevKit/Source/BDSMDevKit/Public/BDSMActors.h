@@ -250,6 +250,42 @@ protected:
 	TObjectPtr<UStaticMeshComponent> Shape;
 };
 
+/**
+ * One of Bodycam's own characters, or another animated mesh. The editor shows only a capsule; each player's game shows the real one.
+ * It is only for show: it doesn't walk, players can walk through it, and it can't be hit.
+ */
+UCLASS(meta = (DisplayName = "BDSM Character"))
+class BDSMDEVKIT_API ABDSMCharacter : public ABDSMActor
+{
+	GENERATED_BODY()
+
+public:
+	ABDSMCharacter();
+
+	/** The path of a skeletal mesh of the game. The choice comes from the asset list, which the DEVKIT page makes. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM", meta = (GetOptions = "GetMeshes"))
+	FString Mesh;
+
+	/** The path of an animation of the game for the same skeleton. Empty: it doesn't move. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM", meta = (GetOptions = "GetAnimations"))
+	FString Animation;
+
+	/** Off: the animation is played only once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
+	bool bLoop = true;
+
+	/** The game's characters. */
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	TArray<FString> GetMeshes() const;
+
+	/** The game's animations that fit the chosen mesh. */
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	TArray<FString> GetAnimations() const;
+
+protected:
+	virtual FString GetCaption() const override;
+};
+
 USTRUCT(BlueprintType)
 struct FBDSMMaterial
 {

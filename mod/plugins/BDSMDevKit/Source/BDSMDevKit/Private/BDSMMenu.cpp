@@ -96,7 +96,7 @@ static TArray<UClass*> GetItems()
 {
 	return { ABDSMPlayerStart::StaticClass(), ABDSMZombieZone::StaticClass(), ABDSMZombieSpawn::StaticClass(), ABDSMTrigger::StaticClass(),
 		ABDSMButton::StaticClass(), ABDSMMarker::StaticClass(), ABDSMDoor::StaticClass(), ABDSMWeaponBox::StaticClass(),
-		ABDSMWalkable::StaticClass(), ABDSMGameAsset::StaticClass(), ABDSMMapSettings::StaticClass() };
+		ABDSMWalkable::StaticClass(), ABDSMGameAsset::StaticClass(), ABDSMCharacter::StaticClass(), ABDSMMapSettings::StaticClass() };
 }
 
 /** The right-click menu of the level: places an item where the player clicked. */

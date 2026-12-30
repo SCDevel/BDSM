@@ -51,6 +51,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static TArray<FBDSMMeshInfo> FindGameMeshes(const FString& Words, int32 Limit = 100);
 
+	/** The paths of all animations of the game. */
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	static TArray<FString> GetGameAnimations();
+
 	/** Adds one of the game's meshes to the level. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static ABDSMGameAsset* PlaceGameAsset(const FString& Path, const FTransform& Transform);

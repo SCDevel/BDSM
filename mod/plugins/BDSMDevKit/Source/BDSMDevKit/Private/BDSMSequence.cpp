@@ -1,10 +1,8 @@
 #include "BDSMSequence.h"
 
-#include "BDSMActors.h"
+#include "BDSMMap.h"
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
-#include "Components/LightComponentBase.h"
-#include "Components/StaticMeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
@@ -119,10 +117,9 @@ FBDSMSequence::FBDSMSequence(ALevelSequenceActor* InActor) : Actor(InActor), Sec
 				LeftOut.AddUnique(!Track ? FString::Printf(TEXT("has a track %s"), *One->GetDisplayName().ToString()) : FString(TEXT("moves something that is not an actor of the level")));
 				continue;
 			}
-			const bool bUsable = Moved->IsA<ABDSMGameAsset>() || (!Moved->IsA<ABDSMActor>() && (Moved->FindComponentByClass<UStaticMeshComponent>() || Moved->FindComponentByClass<ULightComponentBase>()));
-			if (!bUsable)
+			if (!BDSMCanMove(Moved))
 			{
-				LeftOut.AddUnique(FString::Printf(TEXT("moves %s, but only meshes, game assets and lights can move"), *Moved->GetActorLabel()));
+				LeftOut.AddUnique(FString::Printf(TEXT("moves %s, but only meshes, game assets, characters and lights can move"), *Moved->GetActorLabel()));
 				continue;
 			}
 			for (const UMovieSceneSection* Section : Track->GetAllSections())

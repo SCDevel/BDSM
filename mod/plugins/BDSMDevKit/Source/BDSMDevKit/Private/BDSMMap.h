@@ -6,6 +6,7 @@
 class AActor;
 class ABDSMBox;
 class ABDSMButton;
+class ABDSMCharacter;
 class ABDSMGameAsset;
 class ABDSMMapSettings;
 class ABDSMZombieZone;
@@ -26,6 +27,12 @@ struct FBDSMPiece
 
 /** The gate that an actor belongs to, or empty. */
 FString BDSMGateOf(const AActor* Actor);
+
+/** Whether it can be hidden, shown and moved in the game: a mesh, a light, or one of the game's own assets or characters. */
+bool BDSMCanMove(const AActor* Actor);
+
+/** Whether a text is the path of something that the game has. */
+bool BDSMIsGamePath(const FString& Path);
 
 /** What a level has that is exported. */
 class FBDSMMap
@@ -73,6 +80,7 @@ private:
 	TArray<FZone> Zones;
 	TArray<AActor*> Homeless; // zombie spawns outside of all zones
 	TArray<ABDSMGameAsset*> Assets;
+	TArray<ABDSMCharacter*> Characters;
 	TArray<ULightComponentBase*> Lights;
 	TArray<FBDSMSequence> Sequences;
 	TArray<TPair<AActor*, FString>> LeftOut; // what isn't exported, and why

@@ -208,6 +208,30 @@ bool ABDSMGameAsset::SetAsset(const FString& Path)
 	return Found != nullptr;
 }
 
+ABDSMCharacter::ABDSMCharacter()
+{
+	AddBody(*this, FColor(180, 120, 255));
+	// Unreal's characters look along Y.
+	AddArrow(*this, FColor(180, 120, 255), 160);
+	FindComponentByClass<UArrowComponent>()->SetRelativeRotation(FRotator(0, 90, 0));
+}
+
+FString ABDSMCharacter::GetCaption() const
+{
+	return Mesh.IsEmpty() ? TEXT("no mesh") : FPaths::GetCleanFilename(Mesh) + (Animation.IsEmpty() ? FString() : TEXT("\n") + FPaths::GetCleanFilename(Animation));
+}
+
+TArray<FString> ABDSMCharacter::GetMeshes() const { return FBDSMAssetList::Get().Characters; }
+
+TArray<FString> ABDSMCharacter::GetAnimations() const
+{
+	const FBDSMAssetList& List = FBDSMAssetList::Get();
+	const FString Own = List.GetSkeleton(Mesh);
+	TArray<FString> Found = List.Animations.FilterByPredicate([&](const FString& One) { return List.GetSkeleton(One) == Own; });
+	Found.Insert(FString(), 0);
+	return Found;
+}
+
 ABDSMMapSettings::ABDSMMapSettings() {}
 
 void ABDSMMapSettings::PostRegisterAllComponents()

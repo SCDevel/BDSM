@@ -843,6 +843,20 @@ namespace
 		Lever->SetActorLabel(TEXT("lever"));
 		Make.Chain({ Make.On(TEXT("lever"), TEXT("OnUsed")), With(TEXT("PlaySequence"), TEXT("Sequence"), TEXT("Bridge")), Print(Make, TEXT("over")), With(TEXT("StopSequence"), TEXT("Sequence"), TEXT("Bridge")) });
 
+		// A character of the game, which stands on the platform. tests/made_up_list.tsv has its name.
+		ABDSMCharacter* Guard = Make.World->SpawnActor<ABDSMCharacter>(FVector(-1575, 1000, 200), FRotator(0, 90, 0));
+		Guard->SetActorLabel(TEXT("Guard"));
+		Guard->Mesh = TEXT("/Game/C/SK_Guard");
+		Guard->Animation = TEXT("/Game/C/A_Idle");
+		Guard->AttachToActor(Platform, FAttachmentTransformRules::KeepWorldTransform);
+		if (Guard->GetMeshes().Num() != 2 || Guard->GetAnimations().Num() != 2) UE_LOG(LogTests, Error, TEXT("The character has the wrong choices"));
+		AActor* Call = Make.World->SpawnActor<ABDSMButton>();
+		Call->SetActorLabel(TEXT("call"));
+		UEdGraphNode* Wave = With(TEXT("PlayAnimation"), TEXT("Character"), TEXT("Guard"));
+		Need(Wave, FName(TEXT("Animation")))->DefaultValue = TEXT("/Game/C/A_Idle");
+		Need(Wave, FName(TEXT("bLoop")))->DefaultValue = TEXT("false");
+		Make.Chain({ Make.On(TEXT("call"), TEXT("OnUsed")), Wave });
+
 		// Movement: a button beside the first one, whose nodes go on when things have arrived.
 		AActor* Button = Make.World->SpawnActor<ABDSMButton>();
 		Button->SetActorLabel(TEXT("move"));
@@ -875,7 +889,12 @@ namespace
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Move, FName(TEXT("Object"))));
 		UEdGraphNode* Light = Make.Call(UBDSMNodes::StaticClass(), TEXT("TurnLightOff"));
 		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Light, FName(TEXT("Light"))));
-		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+		ABDSMCharacter* Guard = Make.World->SpawnActor<ABDSMCharacter>();
+		Guard->SetActorLabel(TEXT("Guard"));
+		Guard->Mesh = TEXT("/Game/C/SK_Guard");
+		UEdGraphNode* Bark = Make.Call(UBDSMNodes::StaticClass(), TEXT("PlayAnimation"), { { TEXT("Animation"), TEXT("/Game/C/A_Bark") } });
+		Make.Link(Make.Actor(TEXT("Guard"))->GetValuePin(), Need(Bark, FName(TEXT("Character"))));
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Bark, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
@@ -920,7 +939,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 14 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 15 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

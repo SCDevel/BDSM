@@ -155,6 +155,7 @@ local function draw_preparation(page, below)
     end
     local listed = assets.listed()
     page:group("Asset list for Unreal", listed.meshes == 0 and "Not made yet"
+        or listed.incomplete and "Without characters and animations"
         or not listed.current and "Made for another version of Bodycam" or "Up to date")
     page:text("Unreal needs the names and sizes of the game's assets.", true)
     page:button("Asset list", listed.meshes == 0 and "MAKE" or "UPDATE", function()

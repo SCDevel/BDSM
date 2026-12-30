@@ -65,6 +65,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Marker | a place for the Level Blueprint or your script, such as the target of a teleport |
 | BDSM Walkable Box | limits where zombies can walk. If you add no walkable boxes, zombies can walk anywhere on the map. |
 | BDSM Game Asset | one of Bodycam's own meshes |
+| BDSM Character | one of Bodycam's own [characters](#characters) or other animated meshes |
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
 4. Select **Export Map**. The map is written to the folder `map` of your project.
@@ -94,6 +95,16 @@ You can also open the `.uproject` file yourself. If you move the project out of 
 A gate is a mesh that can open: it disappears for all players, and everyone can walk through. Select the mesh and add `Gate` to its **Tags** in the Details panel. Its name in the Outliner is the gate's name. To make several meshes one gate, give each the tag `Gate:name`.
 
 To open it, enter its name under **Opens Gate** in a button or trigger, use **Open Gate** in the Level Blueprint, or call `match:open_gate("name")` in your script.
+
+### Characters
+
+A BDSM Character shows one of Bodycam's animated meshes, such as a person, and can play one of the game's animations. It is only scenery: it doesn't walk, fight or take damage.
+
+1. In the game, make or update the **Asset list for Unreal** on the page ASSETS. Lists from older versions have no characters.
+2. Place a **BDSM Character** in the level, and choose its **Mesh** in the Details panel. Then choose an **Animation**. The list only offers animations for the same skeleton.
+3. Turn off **Loop** to play the animation once. To change it during a match, use **Play Animation** in the Level Blueprint.
+
+Unreal shows a capsule with an arrow instead of the character. A map can have up to 100 characters.
 
 ## What is exported
 

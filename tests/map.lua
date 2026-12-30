@@ -30,5 +30,8 @@ if bridge then
     check("its middle", spot(keys[2]), "2: 0 0 200, 0 0 0")
     check("its end", spot(keys[#keys]), "4: 0 0 200, 0 90 0")
 end
+local guard = map.characters.Guard
+check("the character", guard and ("%s %s %s %s"):format(guard.mesh, guard.animation, guard.gate, place(guard.place)),
+    "/Game/C/SK_Guard.SK_Guard /Game/C/A_Idle.A_Idle Platform -1575 1000 200")
 print(wrong == 0 and "The map of Nodes is right" or wrong .. " mistakes in the map of Nodes")
 os.exit(wrong == 0)

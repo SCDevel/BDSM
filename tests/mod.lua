@@ -14,6 +14,8 @@ local ASSETS = {
     StaticMesh = { "/Game/B/SM_Box", "/Game/A/SM_Air", "/Engine/Cube", "/Game/A/Odd name", "/Game/A/SM_Gone", "/Game/A/In/SM_Door" },
     Material = { "/Game/A/M_Wall" },
     MaterialInstanceConstant = { "/Game/A/MI_Wall" },
+    SkeletalMesh = { "/Game/C/SK_Guard", "/Game/C/SK_Lost" },
+    AnimSequence = { "/Game/C/A_Idle", "/Engine/A_Other" },
 }
 -- An object that accepts everything.
 local function thing(fields)
@@ -62,7 +64,7 @@ local world = thing({ SpawnActor = function()
 end })
 local registry = { GetAssetsByClass = function(_, class, found)
     for _, path in ipairs(ASSETS[class.AssetName]) do
-        found[#found + 1] = { get = function() return { PackageName = text(path) } end }
+        found[#found + 1] = { get = function() return { PackageName = text(path), path = path } end }
     end
 end }
 local exported = {}
@@ -88,7 +90,12 @@ local rendering = thing({
     ReadRenderTargetRawPixel = function() return { R = 0, G = 0, B = 0 } end,
 })
 function StaticFindObject(name)
-    if name:find("AssetRegistryHelpers") then return { GetAssetRegistry = function() return registry end } end
+    if name:find("AssetRegistryHelpers") then
+        return { GetAssetRegistry = function() return registry end, GetTagValue = function(_, data, _, out)
+            out.OutTagValue = text("/Script/Engine.Skeleton'/Game/C/S_Human.S_Human'")
+            return not data.path:find("Lost")
+        end }
+    end
     if name:find("KismetRenderingLibrary") then return rendering end
     return thing()
 end
@@ -380,7 +387,8 @@ same(read("assets.txt"), "BDSM assets 1\nbuild\t7\n"
     .. "mesh\t/Game/A/In/SM_Door\t0.0 0.0 5.0\t2.0 4.0 10.0\t1234\tsolid\n"
     .. "mesh\t/Game/A/SM_Air\t0.0 0.0 5.0\t2.0 4.0 10.0\t1234\topen\n"
     .. "mesh\t/Game/B/SM_Box\t0.0 0.0 5.0\t2.0 4.0 10.0\t1234\tsolid\n"
-    .. "material\t/Game/A/MI_Wall\nmaterial\t/Game/A/M_Wall\n")
+    .. "material\t/Game/A/MI_Wall\nmaterial\t/Game/A/M_Wall\n"
+    .. "skeletal\t/Game/C/SK_Guard\t/Game/C/S_Human\nanimation\t/Game/C/A_Idle\t/Game/C/S_Human\n")
 show()
 same(row("group", "Asset list for Unreal")[2], "Up to date")
 

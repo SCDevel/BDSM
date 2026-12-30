@@ -71,6 +71,11 @@ void FBDSMAssetList::Read(const FString& File)
 			Materials.Add(Parts[1]);
 			MaterialSet.Add(Parts[1]);
 		}
+		else if (Parts.Num() == 3 && (Parts[0] == TEXT("skeletal") || Parts[0] == TEXT("animation")))
+		{
+			(Parts[0] == TEXT("skeletal") ? Characters : Animations).Add(Parts[1]);
+			Skeletons.Add(Parts[1], Parts[2]);
+		}
 		else if (Parts.Num() == 6 && Parts[0] == TEXT("mesh"))
 		{
 			TSharedPtr<FBDSMMeshInfo> Mesh = MakeShared<FBDSMMeshInfo>();

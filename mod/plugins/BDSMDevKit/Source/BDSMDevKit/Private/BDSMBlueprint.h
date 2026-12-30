@@ -111,7 +111,7 @@ private:
 	/** The Lua for a node that starts or ends a timer by event or by name, or nothing for others. */
 	FString Timer(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body);
 	FString Fill(FString Text, TFunctionRef<FString(const FString&)> Get) const;
-	/** The name of what a node of BDSM needs from the level: "BDSMGate", "BDSMObject", "BDSMMover", "BDSMLight", "BDSMSequence", "BDSMZone", "BDSMMarker" or "BDSMSound". */
+	/** The name of what a node of BDSM needs from the level: "BDSMGate", "BDSMObject", "BDSMMover", "BDSMLight", "BDSMSequence", "BDSMCharacter", "BDSMAnimation", "BDSMZone", "BDSMMarker" or "BDSMSound". */
 	FString Thing(const FString& Kind, const UEdGraphPin* Pin, const FScope* Scope);
 	FString FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body);
 

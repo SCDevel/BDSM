@@ -58,17 +58,22 @@ public:
 
 	const FBDSMMeshInfo* FindMesh(const FString& Path) const;
 	bool HasMaterial(const FString& Path) const { return MaterialSet.Contains(Path); }
+	/** The skeleton of a character or animation, or empty if the list doesn't have it. */
+	FString GetSkeleton(const FString& Path) const { return Skeletons.FindRef(Path); }
 	bool IsEmpty() const { return Meshes.IsEmpty(); }
 	FDateTime GetTime() const { return FromTime; }
 
 	TArray<TSharedPtr<FBDSMMeshInfo>> Meshes;
 	TArray<FString> Materials;
+	/** Characters and other animated meshes, and the animations. Lists from an older DevKit don't have them. */
+	TArray<FString> Characters, Animations;
 
 private:
 	void Read(const FString& File);
 
 	TMap<FString, TSharedPtr<FBDSMMeshInfo>> ByPath;
 	TSet<FString> MaterialSet;
+	TMap<FString, FString> Skeletons;
 	FString FromFile;
 	FDateTime FromTime;
 };

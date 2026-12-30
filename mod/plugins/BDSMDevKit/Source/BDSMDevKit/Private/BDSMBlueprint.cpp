@@ -1,6 +1,7 @@
 #include "BDSMBlueprint.h"
 
 #include "BDSMActors.h"
+#include "BDSMAssetList.h"
 #include "BDSMBlueprintCheck.h"
 #include "BDSMBlueprintFunctions.h"
 #include "BDSMMap.h"
@@ -8,7 +9,6 @@
 #include "BDSMSequence.h"
 #include "BlueprintCompilationManager.h"
 #include "Components/LightComponentBase.h"
-#include "Components/StaticMeshComponent.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Level.h"
 #include "Engine/LevelScriptBlueprint.h"
@@ -655,7 +655,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMSequence"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMSequence"), TEXT("BDSMCharacter"), TEXT("BDSMAnimation"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -784,6 +784,18 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		Sounds.Add(Name);
 		return Quoted(Name);
 	}
+	if (Kind == TEXT("BDSMAnimation"))
+	{
+		// It must fit the character, so it must be known now.
+		const FString Path = Source.Pin && Source.Pin->Direction == EGPD_Input ? Source.Pin->DefaultValue : FString();
+		if (!BDSMIsGamePath(Path)) return Wrong(TEXT("needs an animation of the game: choose one here"));
+		const FPlacedPin From = Follow(Node->FindPin(TEXT("Character")), Scope);
+		const UK2Node_Literal* Chosen = From.Pin ? Cast<UK2Node_Literal>(From.Pin->GetOwningNode()) : nullptr;
+		const ABDSMCharacter* Character = Chosen ? Cast<ABDSMCharacter>(Chosen->GetObjectRef()) : nullptr;
+		const FBDSMAssetList& List = FBDSMAssetList::Get();
+		if (Character && !List.Animations.IsEmpty() && List.GetSkeleton(Path) != List.GetSkeleton(Character->Mesh)) return Wrong(FString::Printf(TEXT("has an animation for another skeleton than that of %s"), *Character->GetActorLabel()));
+		return Quoted(Path);
+	}
 	const UK2Node_Literal* Literal = Source.Pin ? Cast<UK2Node_Literal>(Source.Pin->GetOwningNode()) : nullptr;
 	const AActor* Actor = Literal ? Cast<AActor>(Literal->GetObjectRef()) : nullptr;
 	const FString Label = Actor ? Actor->GetActorLabel() : FString();
@@ -796,11 +808,10 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 	if (Kind == TEXT("BDSMObject") || Kind == TEXT("BDSMMover"))
 	{
 		const bool bMover = Kind == TEXT("BDSMMover");
-		if (!Actor) return Wrong(TEXT("needs an object: drag a mesh, game asset or light from the level into this graph, and connect it"));
+		if (!Actor) return Wrong(TEXT("needs an object: drag a mesh, game asset, character or light from the level into this graph, and connect it"));
 		const FString Gate = BDSMGateOf(Actor);
 		if (!Gate.IsEmpty() && !bMover) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
-		const bool bMesh = !Actor->IsA<ABDSMActor>() && (Actor->FindComponentByClass<UStaticMeshComponent>() || Actor->FindComponentByClass<ULightComponentBase>());
-		if (!bMesh && !Actor->IsA<ABDSMGameAsset>()) return Wrong(FString::Printf(TEXT("needs a mesh, game asset or light, but %s is something else"), *Label));
+		if (!BDSMCanMove(Actor)) return Wrong(FString::Printf(TEXT("needs a mesh, game asset, character or light, but %s is something else"), *Label));
 		if (bMover) Movers.Add(Actor);
 		if (Gate.IsEmpty()) Objects.Add(Actor);
 		return Quoted(Gate.IsEmpty() ? Label : Gate);
@@ -813,6 +824,7 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		Objects.Add(Actor);
 		return Quoted(Label);
 	}
+	if (Kind == TEXT("BDSMCharacter")) return Actor && Actor->IsA<ABDSMCharacter>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Character: drag one from the level into this graph, and connect it"));
 	if (Kind == TEXT("BDSMSequence"))
 	{
 		return Actor && Actor->IsA<ALevelSequenceActor>() ? Quoted(Label) : Wrong(TEXT("needs a Level Sequence: drag it from the Content Browser into the level, then its actor from there into this graph, and connect it"));

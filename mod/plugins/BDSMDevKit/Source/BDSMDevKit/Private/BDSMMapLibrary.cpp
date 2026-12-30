@@ -145,6 +145,8 @@ TArray<FBDSMMeshInfo> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int3
 	return Found;
 }
 
+TArray<FString> UBDSMMapLibrary::GetGameAnimations() { return FBDSMAssetList::Get().Animations; }
+
 ABDSMGameAsset* UBDSMMapLibrary::PlaceGameAsset(const FString& Path, const FTransform& Transform)
 {
 	UWorld* World = GetLevel();

@@ -162,6 +162,7 @@ if not arg[2] or arg[2] == "Nodes" then
         local by, turn = to.by or { X = "-" }, to.turn or { Yaw = "-" }
         note("move", name, by.X, by.Z or "-", turn.Yaw, to.seconds, tostring(to.smooth))
     end
+    function match:animate(name, path, options) note("animate", name, path, tostring(options.loop)) end
     function match:play(name, options) note("play", name, tostring(options.loop)) end
     function match:stop_playing(name) note("stop playing", name) end
     function match:stop(name) note("stop", name) end
@@ -197,6 +198,7 @@ if not arg[2] or arg[2] == "Nodes" then
     pass(3900)
     note("still playing")
     pass(1000)
+    events.call({ match = match, player = ann() })
     os.clock = real
     local guest = { role = "guest", is_running = function() return true end }
     map.on_start(guest)
@@ -214,6 +216,7 @@ if not arg[2] or arg[2] == "Nodes" then
         "sound my-map/map/sounds/bell.wav",
         "print tick", "print later", "print tick", "print tick", "print true", "print true", "print tick", "print false",
         "play Bridge false", "still playing", "print over", "stop playing Bridge",
+        "animate Guard /Game/C/A_Idle false",
         "sound my-map/map/sounds/bell.wav",
     }
     for index = 1, math.max(#wanted, #done) do

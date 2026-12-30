@@ -56,13 +56,6 @@ namespace
 		return true;
 	}
 
-	bool IsGamePath(const FString& Path)
-	{
-		if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) || Path.Len() > 256 || Path.EndsWith(TEXT("/")) || Path.Contains(TEXT("//"))) return false;
-		for (const TCHAR Letter : Path) if (Letter != '/' && (!IsNameLetter(Letter) || Letter == '.')) return false;
-		return true;
-	}
-
 	FString Number(double Value) { return FString::SanitizeFloat(FMath::RoundToDouble(Value * 1000) / 1000 + 0.0, 0); }
 
 	FString List(double A, double B, double C) { return FString::Printf(TEXT("[%s, %s, %s]"), *Number(A), *Number(B), *Number(C)); }
@@ -92,6 +85,19 @@ namespace
 	{
 		return Component->IsA<UDirectionalLightComponent>() || Component->IsA<UPointLightComponent>() || Component->IsA<USkyLightComponent>();
 	}
+}
+
+bool BDSMIsGamePath(const FString& Path)
+{
+	if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) || Path.Len() > 256 || Path.EndsWith(TEXT("/")) || Path.Contains(TEXT("//"))) return false;
+	for (const TCHAR Letter : Path) if (Letter != '/' && (!IsNameLetter(Letter) || Letter == '.')) return false;
+	return true;
+}
+
+bool BDSMCanMove(const AActor* Actor)
+{
+	if (Actor->IsA<ABDSMActor>()) return Actor->IsA<ABDSMGameAsset>() || Actor->IsA<ABDSMCharacter>();
+	return Actor->FindComponentByClass<UStaticMeshComponent>() || Actor->FindComponentByClass<ULightComponentBase>();
 }
 
 // Actors with the tag "Gate" are a gate of their name, and those with "Gate:name" belong to that one.
@@ -150,7 +156,7 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 			Movers.Add(Track.Actor);
 			if (BDSMGateOf(Track.Actor).IsEmpty()) Objects.Add(Track.Actor);
 		}
-		for (const FString& One : Own.LeftOut) LeftOut.Emplace(*It, One + TEXT(". Only movements of meshes, game assets and lights are exported"));
+		for (const FString& One : Own.LeftOut) LeftOut.Emplace(*It, One + TEXT(". Only movements of meshes, game assets, characters and lights are exported"));
 		if (Own.Tracks.IsEmpty()) LeftOut.Emplace(*It, TEXT("moves nothing that can be exported"));
 		else if (It->PlaybackSettings.bAutoPlay) LeftOut.Emplace(*It, TEXT("is set to Auto Play, but only starts with the node Play Sequence"));
 	}
@@ -179,6 +185,12 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 		{
 			Assets.Add(Asset);
 			const FString Gate = GroupOf(Asset);
+			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
+		}
+		else if (ABDSMCharacter* Character = Cast<ABDSMCharacter>(Actor))
+		{
+			Characters.Add(Character);
+			const FString Gate = GroupOf(Character);
 			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
 		}
 		else AddActor(Actor);
@@ -320,7 +332,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		for (const FBDSMMaterial& One : Settings->Materials)
 		{
 			if (!One.Material) Error(TEXT("Materials has an entry without a material"), Settings);
-			if (!IsGamePath(One.GameMaterial)) Error(FString::Printf(TEXT("'%s' is not the path of a game material"), *One.GameMaterial), Settings);
+			if (!BDSMIsGamePath(One.GameMaterial)) Error(FString::Printf(TEXT("'%s' is not the path of a game material"), *One.GameMaterial), Settings);
 			else if (!FBDSMAssetList::Get().IsEmpty() && !FBDSMAssetList::Get().HasMaterial(One.GameMaterial))
 				Warning(FString::Printf(TEXT("The asset list has no material %s"), *One.GameMaterial), Settings);
 		}
@@ -421,10 +433,10 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	{
 		const AActor* Carrier = GetCarrier(*It);
 		if (!Carrier) continue;
-		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMGameAsset>();
+		const bool bFixed = It->IsA<ABDSMActor>() && !BDSMCanMove(*It);
 		if (bFixed || GroupOf(*It) != GroupOf(Carrier))
 			Warning(FString::Printf(TEXT("is attached to %s, which moves, but does not move along: %s"), *Carrier->GetActorLabel(),
-				bFixed ? TEXT("only meshes, game assets and lights do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
+				bFixed ? TEXT("only meshes, game assets, characters and lights do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
 	}
 	CheckCount(Sequences.Num(), TEXT("Level Sequences"), MaxGates);
 	TSet<FString> Titles;
@@ -497,7 +509,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	for (ABDSMGameAsset* Asset : Assets)
 	{
 		CheckPlace(Asset);
-		if (!IsGamePath(Asset->Asset)) Error(TEXT("has no asset; choose one in the BDSM DevKit window"), Asset);
+		if (!BDSMIsGamePath(Asset->Asset)) Error(TEXT("has no asset; choose one in the BDSM DevKit window"), Asset);
 		else if (!FBDSMAssetList::Get().IsEmpty())
 		{
 			const FBDSMMeshInfo* Mesh = FBDSMAssetList::Get().FindMesh(Asset->Asset);
@@ -506,6 +518,24 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		}
 		const FVector Scale = Asset->GetActorScale3D().GetAbs();
 		if (Scale.GetMin() < 0.001 || Scale.GetMax() > LargestScale) Error(TEXT("has a scale of 0 or of more than 100"), Asset);
+	}
+
+	CheckCount(Characters.Num(), TEXT("characters"), MaxThings);
+	Known.Reset();
+	for (ABDSMCharacter* Character : Characters)
+	{
+		const FBDSMAssetList& List = FBDSMAssetList::Get();
+		CheckPlace(Character);
+		CheckName(Character);
+		if (Known.Contains(Character->GetActorLabel())) Error(TEXT("has the same name as another character"), Character);
+		Known.Add(Character->GetActorLabel(), Character);
+		if (!BDSMIsGamePath(Character->Mesh)) Error(TEXT("has no mesh; choose one in its details"), Character);
+		else if (!List.Characters.IsEmpty() && List.GetSkeleton(Character->Mesh).IsEmpty()) Warning(FString::Printf(TEXT("The asset list has no %s"), *Character->Mesh), Character);
+		if (!Character->Animation.IsEmpty() && !BDSMIsGamePath(Character->Animation)) Error(TEXT("needs the path of one of the game's animations"), Character);
+		else if (!Character->Animation.IsEmpty() && !List.Animations.IsEmpty() && List.GetSkeleton(Character->Animation) != List.GetSkeleton(Character->Mesh))
+			Error(FString::Printf(TEXT("can't play %s, which is for another skeleton"), *Character->Animation), Character);
+		const FVector Scale = Character->GetActorScale3D();
+		if (Scale.GetMin() < 0.01 || Scale.GetMax() > LargestScale) Error(TEXT("must have a scale from 0.01 to 100"), Character);
 	}
 
 	int32 Skies = 0;
@@ -657,6 +687,17 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);
 		if (const FString* Gate = GateOf(Asset)) Json->WriteValue(TEXT("gate"), *Gate);
+	});
+	Each(TEXT("characters"), Characters, [&](const ABDSMCharacter* Character)
+	{
+		Name(Character);
+		Json->WriteValue(TEXT("mesh"), Character->Mesh);
+		if (!Character->Animation.IsEmpty()) Json->WriteValue(TEXT("animation"), Character->Animation);
+		Json->WriteValue(TEXT("loop"), Character->bLoop);
+		Place(Character->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("rotation"), List(Character->GetActorRotation()));
+		Json->WriteRawJSONValue(TEXT("scale"), List(Character->GetActorScale3D()));
+		if (const FString* Gate = GateOf(Character)) Json->WriteValue(TEXT("gate"), *Gate);
 	});
 	Each(TEXT("sequences"), Sequences.FilterByPredicate([](const FBDSMSequence& One) { return !One.Tracks.IsEmpty(); }), [&](const FBDSMSequence& One)
 	{

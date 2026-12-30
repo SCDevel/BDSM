@@ -30,6 +30,24 @@ local function paths(classes)
     return list
 end
 
+-- Lines for the list: each asset of a class, with the skeleton that the game's own register names.
+-- Nothing is loaded.
+local function add_animated(lines, kind, class)
+    local helpers = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+    local found, own = {}, {}
+    helpers:GetAssetRegistry():GetAssetsByClass({ PackageName = FName("/Script/Engine"), AssetName = FName(class) }, found, false)
+    for index = 1, #found do
+        local data, tag = found[index]:get(), {}
+        local path = data.PackageName:ToString()
+        if path:find("^/Game/[%w_/-]+$") and helpers:GetTagValue(data, FName("Skeleton"), tag) then
+            local skeleton = tag.OutTagValue:ToString():match("(/Game/[%w_/-]+)")
+            if skeleton then own[#own + 1] = ("%s\t%s\t%s"):format(kind, path, skeleton) end
+        end
+    end
+    table.sort(own)
+    table.move(own, 1, #own, #lines + 1, lines)
+end
+
 local all
 ---Every asset: `path`, `mesh` which is false for materials, `name`, and `search` in small letters.
 function assets.all()
@@ -78,12 +96,16 @@ local known
 function assets.listed()
     if known then return known end
     known = { meshes = 0, materials = 0, current = false }
+    local same, animated = false, false
     local build = "build\t" .. tostring(core.session().build)
     for _, line in ipairs(files.read_lines(LIST)) do
         if line:find("^mesh\t") then known.meshes = known.meshes + 1
         elseif line:find("^material\t") then known.materials = known.materials + 1
-        elseif line == build then known.current = true end
+        elseif line:find("^skeletal\t") then animated = true
+        elseif line == build then same = true end
     end
+    -- Lists of an older DevKit have no characters.
+    known.current, known.incomplete = same and animated, same and not animated
     return known
 end
 
@@ -124,6 +146,12 @@ function assets.write_list(world, finished)
         if ok and job.done < #meshes then return end
         if ok then
             for _, path in ipairs(materials) do lines[#lines + 1] = "material\t" .. path end
+            ok, problem = pcall(function()
+                add_animated(lines, "skeletal", "SkeletalMesh")
+                add_animated(lines, "animation", "AnimSequence")
+            end)
+        end
+        if ok then
             ok, problem = files.replace(LIST, function(file) file:write(table.concat(lines, "\n"), "\n") end)
             known = nil
         end

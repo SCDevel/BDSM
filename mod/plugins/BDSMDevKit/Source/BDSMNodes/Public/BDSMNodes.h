@@ -37,7 +37,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM|Gates", meta = (BDSMLua = "match:is_gate_open({Gate})", BDSMGate = "Gate"))
 	static bool IsGateOpen(AActor* Gate) { return false; }
 
-	/** Hides a mesh or game asset of the level for all players, who can then walk through its place. */
+	/** Hides a mesh, game asset, character or light of the level for all players, who can then walk through its place. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Objects", meta = (BDSMLua = "match:hide({Object})", BDSMObject = "Object"))
 	static void HideObject(AActor* Object) {}
 
@@ -46,7 +46,7 @@ public:
 	static void ShowObject(AActor* Object) {}
 
 	/**
-	 * Moves and turns a mesh, game asset, light or gate for all players, who can stand on it. What is attached to it in the level moves along.
+	 * Moves and turns a mesh, game asset, character, light or gate for all players, who can stand on it. What is attached to it in the level moves along.
 	 * Completed runs when it has arrived, but not if another node moved or stopped it before.
 	 * @param Offset    how far from its place in the level, in centimetres. 0 is its place in the level, not where it is now
 	 * @param Turn      how far it turns around its pivot, seen from how it is turned in the level. It always takes the shorter way
@@ -69,7 +69,7 @@ public:
 	static bool IsObjectMoving(AActor* Object) { return false; }
 
 	/**
-	 * Plays a Level Sequence of the level for all players. Only movements of meshes, game assets and lights are exported. They stay where it ends.
+	 * Plays a Level Sequence of the level for all players. Only movements of meshes, game assets, characters and lights are exported. They stay where it ends.
 	 * Completed runs when it is over, but not if it loops, or was started again or stopped before.
 	 * @param Sequence   the actor of the Level Sequence: drag the sequence from the Content Browser into the level
 	 */
@@ -79,6 +79,10 @@ public:
 	/** Stops a Level Sequence. What it moved stays where it is now; Move Object Back takes something to its place in the level. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (BDSMLua = "B.stop_playing({Sequence})", BDSMSequence = "Sequence"))
 	static void StopSequence(AActor* Sequence) {}
+
+	/** Lets a BDSM Character play another animation of the game for all players. It must be for the same skeleton. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Objects", meta = (BDSMLua = "match:animate({Character}, {Animation}, { loop = {bLoop} })", BDSMCharacter = "Character", BDSMAnimation = "Animation"))
+	static void PlayAnimation(AActor* Character, UPARAM(meta = (GetOptions = "/Script/BDSMDevKit.BDSMMapLibrary.GetGameAnimations")) const FString& Animation, bool bLoop = true) {}
 
 	/** Turns a light of the level on for all players. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:show({Light})", BDSMLight = "Light"))
