@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::keys::KeyName;
+use crate::keys;
 
 /// Steps between the lowest and highest number when a mod doesn't say.
 const DEFAULT_STEPS: f64 = 20.0;
@@ -200,7 +200,7 @@ impl ModOption {
                 (min..=max).contains(&number)
             }
             (OptionKind::Choice(choices), OptionValue::Text(choice)) => choices.contains(choice),
-            (OptionKind::Key, OptionValue::Text(name)) => KeyName::is_valid(name),
+            (OptionKind::Key, OptionValue::Text(name)) => keys::is_valid(name),
             _ => false,
         }
     }

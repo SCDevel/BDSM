@@ -126,9 +126,8 @@ same(shared["bdsm:changes"], nil)
 -- The menu.
 local mod = { id = "hud", name = "HUD", version = "1.0", hash = "a", status = "on", running = true, settings_page = true,
     options = options() }
-local session = { mods = { mod }, broken = {}, backups = {}, console_key = "F10", menu_key = "F7" }
+local session = { mods = { mod }, broken = {}, backups = {} }
 local state = { in_lobby = true }
-session.allowed_hosts = {}
 local closed = 0
 local menu = view.create(session, state, "screen", widget("Text"), function() closed = closed + 1 end)
 local visible, drawn = true, 0
@@ -346,7 +345,7 @@ end, 10)
 steps()
 menu.page = nil
 menu:show()
-same(table.concat(texts(menu.navigation), ","), "RADAR,MODS,CONTROLS,NETWORK,ABOUT,CLOSE")
+same(table.concat(texts(menu.navigation), ","), "RADAR,MODS,ABOUT,CLOSE")
 same(menu.page, "RADAR") -- the first one
 shows("Loading...")
 steps()
@@ -391,18 +390,17 @@ same(menu.moving.text.text, "a lot")
 same(menu.moving.part, 0.5)
 same(drawn, turned)
 -- Another page and back: what was there is shown at once.
-press("NETWORK")
+press("MODS")
 same(state.mod_page, nil)
 press("RADAR")
 shows("first\nsecond")
 steps()
 -- A page with the title of another one gets a number.
-BDSM.menu_page("hud", "Network", function(page) page:text("not BDSM's") end)
+BDSM.menu_page("hud", "About", function(page) page:text("not BDSM's") end)
 do
     local titles = {}
     for index, page in ipairs(require("pages").list(session)) do titles[index] = page.title end
-    same(table.concat(titles, ","):find("MODS,NETWORK 2,", 1, true) ~= nil, true)
-    same(table.concat(titles, ","):find("CONTROLS,NETWORK,ABOUT", 1, true) ~= nil, true)
+    same(table.concat(titles, ","):find("MODS,ABOUT 2,ABOUT", 1, true) ~= nil, true)
 end
 -- The tablet presents native text fields and updates linked ID suggestions.
 local small = view.create(session, state, "tablet", widget("Text"))

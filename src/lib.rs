@@ -817,8 +817,6 @@ fn carry_out(request: Request, running: &Running) -> Result<Answer> {
             }
             (Change::Options(id, values), "saved".to_owned())
         }
-        Request::SetMenuKey { key } => (Change::MenuKey(key), "saved".to_owned()),
-        Request::SetConsoleKey { key } => (Change::ConsoleKey(key), "saved".to_owned()),
         Request::SetHostPort { port } => (
             Change::HostPort(port),
             format!("UDP port {} is used from the next start.", port.get()),

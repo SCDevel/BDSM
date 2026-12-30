@@ -36,7 +36,7 @@ BDSM keeps [everything next to itself](docs/help/settings.md), with separate sav
 
 ## Play
 
-The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with F7.
+The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet.
 
 1. Everyone starts Bodycam through BDSM, in the same version.
 2. One player presses OPEN PARTY on the PLAY page, or hosts a match.

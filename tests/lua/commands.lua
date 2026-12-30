@@ -25,7 +25,7 @@ package.loaded.UEHelpers = { GetPlayerController = function() return controller 
 
 local session = { version = "1", build = "1", host_port = 7777, blocked = {}, protocol = 3,
     mods = { { id = "online_play", status = "on", modes = {}, options = {
-        { key = "join_messages", type = "toggle", value = true } } } }, console_key = "F10" }
+        { key = "join_messages", type = "toggle", value = true } } } } }
 require("BDSM.core").session = function() return session end
 local function nothing() end
 local shown, reply = {}, nil

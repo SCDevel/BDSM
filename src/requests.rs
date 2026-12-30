@@ -13,7 +13,6 @@ use serde::Deserialize;
 use crate::config::HostPort;
 use crate::editors::Editor;
 use crate::fetch::FileHash;
-use crate::keys::KeyName;
 use crate::mods::{ModId, ModVersion};
 use crate::options::OptionValue;
 use crate::players::PlayerId;
@@ -55,16 +54,6 @@ pub enum Request {
         id: ModId,
         /// The new values, by the key of the option.
         values: Values,
-    },
-    /// Save the key that opens the menu.
-    SetMenuKey {
-        /// The new key.
-        key: KeyName,
-    },
-    /// Save the key that opens the console.
-    SetConsoleKey {
-        /// The new key.
-        key: KeyName,
     },
     /// Save the port for hosting.
     SetHostPort {

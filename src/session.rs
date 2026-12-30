@@ -55,18 +55,11 @@ pub fn to_lua(
     extras: &Extras,
     run_dir: &Path,
 ) -> String {
-    let hosts: Vec<_> = config
-        .allowed_hosts
-        .iter()
-        .map(|host| quote(host.as_str()))
-        .collect();
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  menu_key = {},\n  console_key = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  mods_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  allowed_hosts = {{ {} }},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  mods_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
         quote(KNOWN_VERSION),
-        quote(config.menu_key.as_str()),
-        quote(config.console_key.as_str()),
         config.host_port.get(),
         quote(config.updates.as_str()),
         config.share_mods,
@@ -82,7 +75,6 @@ pub fn to_lua(
             .join
             .as_ref()
             .map_or("nil".to_owned(), |id| quote(id.as_str())),
-        hosts.join(", "),
     );
     let unset = ModSettings::default();
     for item in &mods.installed {
@@ -445,7 +437,7 @@ mod tests {
             )],
         };
         let config = toml::from_str(
-            "allowed_hosts = [\"example.com\"]\n[blocked]\nffffffffffffffffffffffffffffffff = \"Eve\"\n[mods.gun.options]\nspeed = 1.5\nlook = \"gone\"",
+            "[blocked]\nffffffffffffffffffffffffffffffff = \"Eve\"\n[mods.gun.options]\nspeed = 1.5\nlook = \"gone\"",
         )
         .unwrap();
         let lua = to_lua("27627648", &config, &mods, &extras, Path::new("run"));
@@ -453,7 +445,6 @@ mod tests {
             r#"name = "A \034gun\034\092 \093\093 \195\169""#,
             r#"status = "on""#,
             r#"local_address = "127.0.0.1""#,
-            r#"allowed_hosts = { "example.com" }"#,
             r#"hash = "abc", original = "def", original_version = "1.0""#,
             "protocol = 3,\n  newest_protocol = 4,",
             "share_mods = true",

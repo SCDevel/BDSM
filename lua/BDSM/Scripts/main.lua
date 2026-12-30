@@ -53,11 +53,6 @@ pages.mod_commands = menu_side.commands
 pages.actions = {
     restart = game.restart,
     is_guest = function() return game.now().role == "guest" end,
-    use_menu_key = menu.use_key,
-    use_console_key = function(name)
-        local new = keys.engine_name(name)
-        return new ~= nil and keys.set_console_key(new)
-    end,
 }
 local running = 0
 for _, mod in ipairs(session.mods) do
@@ -66,13 +61,8 @@ for _, mod in ipairs(session.mods) do
     if mod.running then running = running + 1 end
 end
 
-menu.start(session, function()
-    -- UE4SS has set F10 by now.
-    local key = keys.engine_name(session.console_key)
-    if not key or not keys.set_console_key(key) then
-        print("[BDSM] the console key " .. session.console_key .. " can't be used; F10 still works\n")
-    end
-end)
+-- UE4SS has set the console's keys by the time this runs.
+menu.start(session, keys.remove_console_shortcut)
 
 print(("[BDSM] version %s, game build %s, %d of %d mod(s) on\n"):format(
     session.version, session.build, running, #session.mods))

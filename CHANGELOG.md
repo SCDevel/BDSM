@@ -3,6 +3,7 @@
 ## Put new changes below this line (for next release).
 
 - Added spacing and dividers to organize the in-game menu and mod pages. You can type into text fields directly on the tablet, and the text is easier to read.
+- Removed the CONTROLS and NETWORK pages, and BDSM's shortcuts F7 and F10. The menu opens with the BDSM tab in the tablet, and the console with the key to the left of 1. `menu_key` and `console_key` in `bdsm.toml` no longer have an effect. Keys of mods are still set on the MODS page.
 - For authors: `page:id_input` shows a mod ID generated from another field and supports manual overrides.
 
 - For authors: mods can add [maps and game modes](docs/api/maps-and-modes.md) with `BDSM.add_map` and `BDSM.add_mode`. They appear on the PLAY page and in `bdsm maps`, and work with `bdsm host`. Mods can place zombie spawns and walkable ground, and start events for all players.

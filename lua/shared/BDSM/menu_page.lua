@@ -5,7 +5,7 @@ local page = require("BDSM.page")
 
 local menu_page = {}
 
--- BDSM's own pages: MODS is 50, CONTROLS 60, NETWORK 70, ABOUT 80.
+-- BDSM's own pages: MODS is 50, ABOUT 80.
 local ORDER = 55
 
 ---Adds a page to the menu. It is there as long as your mod runs.

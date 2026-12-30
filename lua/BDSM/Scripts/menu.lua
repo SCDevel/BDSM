@@ -320,23 +320,17 @@ local function follow_typing(shown)
     input:SetKeyboardFocus()
 end
 
--- Tells whether a key is meant for a text field, so that BDSM's own keys do nothing.
-local function typed_key(name)
-    if not typing then
-        local shown = screen_is_open() and screen.view
-        return shown and name ~= "ESCAPE" and shown:is_typing() or false
-    end
+-- Enter, Escape and a click outside of the text fields end typing.
+local function key_pressed(name)
     local edit = typing
-    if name == "ESCAPE" or name == "RETURN" or name == "LEFT_MOUSE_BUTTON" then
-        -- Later, when the click has reached the page.
-        ExecuteInGameThreadAfterFrames(2, function()
-            if typing ~= edit then return end
-            local input = name == "LEFT_MOUSE_BUTTON" and edit.view:is_valid() and edit.view:hovered_input()
-            if not input then return stop_typing() end
-            input:SetKeyboardFocus()
-        end)
-    end
-    return true
+    if not edit or (name ~= "ESCAPE" and name ~= "RETURN" and name ~= "LEFT_MOUSE_BUTTON") then return end
+    -- Later, when the click has reached the page.
+    ExecuteInGameThreadAfterFrames(2, function()
+        if typing ~= edit then return end
+        local input = name == "LEFT_MOUSE_BUTTON" and edit.view:is_valid() and edit.view:hovered_input()
+        if not input then return stop_typing() end
+        input:SetKeyboardFocus()
+    end)
 end
 
 function menu.open()
@@ -359,17 +353,6 @@ function menu.open()
         wanted = false
         guarded("opening on the screen", open_screen)
     end
-end
-
-local function toggle()
-    if screen_is_open() then
-        return guarded("closing", close_screen)
-    end
-    if open_game_menu() and tablet and tablet.view:is_valid()
-        and tablet.view.widget:GetVisibility() == SHOWN then
-        return press_tablet_key()
-    end
-    menu.open()
 end
 
 local function show_messages()
@@ -436,18 +419,9 @@ local function open_for_mods()
     menu.open()
 end
 
-function menu.use_key(name, old)
-    return keys.assign(old or session.menu_key, name, toggle)
-end
-
 function menu.start(current_session, on_ready)
     session, ready = current_session, on_ready
-    if not menu.use_key(session.menu_key) then
-        log("there is no key named " .. session.menu_key .. ", so F7 is used")
-        session.menu_key = "F7"
-        menu.use_key("F7")
-    end
-    keys.typed = typed_key
+    keys.pressed = key_pressed
     keys.start()
     state.redraw = function(message)
         local shown = shown_view()

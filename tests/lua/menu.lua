@@ -95,7 +95,7 @@ package.loaded.view = { toast = function(text)
         RemoveFromParent = function() shown = nil end }
 end }
 
-local session = { menu_key = "F7", updates = "off", player_id = ("ab"):rep(16), protocol = 1, host_port = 7777, build = "1", blocked = {}, mods = {
+local session = { updates = "off", player_id = ("ab"):rep(16), protocol = 1, host_port = 7777, build = "1", blocked = {}, mods = {
     { id = "a", version = "1.0", hash = "abcdef0123", running = true, required = true, modes = {}, options = {} },
     { id = "z", version = "1.0", hash = "fedcba9876", running = true, required = true, modes = { "zb" }, options = {} } } }
 require("BDSM.core").session = function() return session end

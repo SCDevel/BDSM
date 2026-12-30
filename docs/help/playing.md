@@ -1,6 +1,6 @@
 # Playing with others
 
-The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with F7. Everything here is on its PLAY and FRIENDS pages. They belong to the mod Online Play, which is on unless you turn it off on the MODS page.
+The game starts in the main lobby. Open BDSM's menu with the BDSM tab in the tablet, or with `bdsm settings` in the console. Everything here is on its PLAY and FRIENDS pages. They belong to the mod Online Play, which is on unless you turn it off on the MODS page.
 
 Everyone needs the same version of BDSM and Bodycam, and the same [required mods](mods.md).
 
@@ -36,7 +36,7 @@ BDSM gives every installation a random ID, which a host sees when you join. Bloc
 
 ## Commands
 
-F10 opens the console.
+The key to the left of 1 opens the console.
 
 | Command | |
 |---|---|

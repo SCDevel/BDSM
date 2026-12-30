@@ -7,7 +7,7 @@ Your mod can add its own page to BDSM's menu, next to MODS and the others. The p
 - `id`: the ID of your mod
 - `title`: shown on the left side of the menu, in capital letters. If another page has the same title, a number is added
 - `draw(page)`: adds the rows, from top to bottom
-- `order`: a number for the place in the list; 55 if left out, right after MODS. MODS is 50, CONTROLS 60, NETWORK 70, ABOUT 80
+- `order`: a number for the place in the list; 55 if left out, right after MODS. MODS is 50, ABOUT 80
 
 Returns `refresh(message?)`, which has the page drawn again when something changed by itself. The message is shown at the bottom of the menu.
 

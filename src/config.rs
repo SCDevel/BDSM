@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use bdsm_guard::policy::{HostRule, HostRuleError};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
 use crate::editors::Editor;
-use crate::keys::KeyName;
 use crate::mods::ModId;
 use crate::options::OptionValue;
 use crate::players::PlayerId;
@@ -58,10 +58,6 @@ pub struct Config {
     pub game_dir: Option<PathBuf>,
     /// Hosts allowed besides Steam.
     pub allowed_hosts: Vec<HostRule>,
-    /// Key that opens BDSM's menu in the game.
-    pub menu_key: KeyName,
-    /// Key that opens the console in the game.
-    pub console_key: KeyName,
     /// UDP port for hosting.
     pub host_port: HostPort,
     /// Which new versions to offer.
@@ -95,10 +91,6 @@ pub enum Change {
     Option(ModId, String, OptionValue),
     /// Sets several options of a mod.
     Options(ModId, Values),
-    /// Sets the key that opens the menu.
-    MenuKey(KeyName),
-    /// Sets the key that opens the console.
-    ConsoleKey(KeyName),
     /// Sets the port for hosting.
     HostPort(HostPort),
     /// Sets which new versions to offer.
@@ -118,8 +110,11 @@ pub enum Change {
 struct RawConfig {
     game_dir: Option<PathBuf>,
     allowed_hosts: Vec<String>,
-    menu_key: Option<KeyName>,
-    console_key: Option<KeyName>,
+    /// Settings of earlier versions, which files may still have.
+    #[serde(rename = "menu_key")]
+    _menu_key: Option<IgnoredAny>,
+    #[serde(rename = "console_key")]
+    _console_key: Option<IgnoredAny>,
     host_port: Option<HostPort>,
     updates: Option<Channel>,
     share_mods: Option<bool>,
@@ -145,8 +140,6 @@ impl TryFrom<RawConfig> for Config {
                 .iter()
                 .map(|host| host.parse())
                 .collect::<Result<_, _>>()?,
-            menu_key: raw.menu_key.unwrap_or_else(KeyName::menu),
-            console_key: raw.console_key.unwrap_or_else(KeyName::console),
             host_port: raw.host_port.unwrap_or_default(),
             updates: raw.updates.unwrap_or_default(),
             share_mods: raw.share_mods.unwrap_or(true),
@@ -234,8 +227,6 @@ fn apply(document: &mut DocumentMut, change: &Change) -> Option<()> {
                 options.insert(key, option_item(new));
             }
         }
-        Change::MenuKey(key) => set(root, "menu_key", key.as_str()),
-        Change::ConsoleKey(key) => set(root, "console_key", key.as_str()),
         Change::HostPort(port) => set(root, "host_port", i64::from(port.get())),
         Change::Updates(channel) => set(root, "updates", channel.as_str()),
         Change::Editor(editor) => set(root, "editor", editor.as_str()),
@@ -365,7 +356,6 @@ mod tests {
         let path = folder.path().join("bdsm.toml");
         let config = Config::load(&path).unwrap();
         assert!(config.allowed_hosts.is_empty() && config.mods.is_empty());
-        assert_eq!(config.menu_key, KeyName::menu());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), TEMPLATE);
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
@@ -373,11 +363,10 @@ mod tests {
     #[test]
     fn valid_settings_are_read() {
         let config: Config = toml::from_str(
-            "allowed_hosts = [\"example.com\"]\nmenu_key = \"F9\"\n[mods.hud]\nenabled = true\noptions = { size = 2 }",
+            "allowed_hosts = [\"example.com\"]\n[mods.hud]\nenabled = true\noptions = { size = 2 }",
         )
         .unwrap();
         assert_eq!(config.allowed_hosts[0].as_str(), "example.com");
-        assert_eq!(config.menu_key.as_str(), "F9");
         let hud = &config.mods[&"hud".parse().unwrap()];
         assert_eq!(hud.enabled, Some(true));
         assert_eq!(hud.options["size"], OptionValue::Number(2.0));
@@ -421,14 +410,14 @@ mod tests {
     }
 
     #[test]
-    fn menu_key_and_port_are_replaced_in_place() {
-        let (_folder, path) = file("menu_key = \"F9\" # keep\n\n[mods.hud]\nenabled = true\n");
-        save(&path, &Change::MenuKey("G".to_owned().try_into().unwrap())).unwrap();
+    fn port_is_replaced_in_place_next_to_settings_of_earlier_versions() {
+        let (_folder, path) = file(
+            "menu_key = \"F9\"\nconsole_key = \"F10\"\nhost_port = 7777 # keep\n\n[mods.hud]\nenabled = true\n",
+        );
         save(&path, &Change::HostPort(HostPort(9000))).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("menu_key = \"G\" # keep\n"), "{text}");
+        assert!(text.contains("host_port = 9000 # keep\n"), "{text}");
         let config = Config::load(&path).unwrap();
-        assert_eq!(config.menu_key.as_str(), "G");
         assert_eq!(config.host_port.get(), 9000);
         assert_eq!(config.mods.len(), 1);
     }
@@ -446,7 +435,6 @@ mod tests {
         save(&path, &Change::Unblock(id)).unwrap();
         let config = Config::load(&path).unwrap();
         assert!(config.blocked.is_empty());
-        assert_eq!(config.menu_key.as_str(), "F9");
         assert!(toml::from_str::<Config>("[blocked]\nx = \"y\"").is_err());
     }
 
@@ -471,9 +459,7 @@ mod tests {
         for text in [
             "allowed_hosts = [\"api.epicgames.dev\"]",
             "allow_hosts = [\"example.com\"]",
-            "menu_key = \"\"",
             "updates = \"nightly\"",
-            "console_key = \"left mouse\"",
             "host_port = 80",
             "host_port = 65536",
             "[mods.Bad]\nenabled = true",

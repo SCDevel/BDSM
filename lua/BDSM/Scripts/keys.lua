@@ -1,7 +1,8 @@
 -- Keys and mouse buttons: names, binding, and asking the player to press one.
 --
 -- Names are those of UE4SS's `Key` table. UE4SS can't remove a binding, so each
--- key is bound at most once and passed on to whoever wants it now.
+-- key is bound at most once and passed on to whoever wants it now. `keys.pressed(name)` is
+-- called for each key, except while one is being chosen.
 
 local shared = require("BDSM.keys")
 
@@ -27,25 +28,6 @@ local LABELS = {
     OEM_THREE = "~", OEM_FOUR = "[", OEM_FIVE = "\\", OEM_SIX = "]", OEM_SEVEN = "'",
 }
 
--- The engine's names, needed for the console key.
-local ENGINE = {
-    LEFT_MOUSE_BUTTON = "LeftMouseButton", RIGHT_MOUSE_BUTTON = "RightMouseButton",
-    MIDDLE_MOUSE_BUTTON = "MiddleMouseButton", XBUTTON_ONE = "ThumbMouseButton", XBUTTON_TWO = "ThumbMouseButton2",
-    BACKSPACE = "BackSpace", TAB = "Tab", RETURN = "Enter", PAUSE = "Pause", CAPS_LOCK = "CapsLock",
-    SPACE = "SpaceBar", PAGE_UP = "PageUp", PAGE_DOWN = "PageDown", END = "End", HOME = "Home",
-    LEFT_ARROW = "Left", UP_ARROW = "Up", RIGHT_ARROW = "Right", DOWN_ARROW = "Down",
-    INS = "Insert", DEL = "Delete", NUM_LOCK = "NumLock", SCROLL_LOCK = "ScrollLock",
-    MULTIPLY = "Multiply", ADD = "Add", SUBTRACT = "Subtract", DECIMAL = "Decimal", DIVIDE = "Divide",
-    OEM_ONE = "Semicolon", OEM_PLUS = "Equals", OEM_COMMA = "Comma", OEM_MINUS = "Hyphen", OEM_PERIOD = "Period",
-    OEM_TWO = "Slash", OEM_THREE = "Tilde", OEM_FOUR = "LeftBracket", OEM_FIVE = "Backslash",
-    OEM_SIX = "RightBracket", OEM_SEVEN = "Apostrophe",
-    LEFT_SHIFT = "LeftShift", RIGHT_SHIFT = "RightShift", LEFT_CONTROL = "LeftControl",
-    RIGHT_CONTROL = "RightControl", LEFT_ALT = "LeftAlt", RIGHT_ALT = "RightAlt",
-}
-for _, digit in ipairs({ "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }) do
-    ENGINE[digit:upper()], ENGINE["NUM_" .. digit:upper()] = digit, "NumPad" .. digit
-end
-
 local HELD_LABELS = { CONTROL = "CTRL", SHIFT = "SHIFT", ALT = "ALT" }
 
 function keys.display(name)
@@ -55,13 +37,6 @@ function keys.display(name)
     return (held or ""):gsub("(%u+)%+", function(part) return HELD_LABELS[part] .. " + " end) .. label
 end
 
--- Returns the engine's name of a key, or nil if the engine doesn't have it.
-function keys.engine_name(name)
-    if name:match("^%u$") or name:match("^F%d$") or name:match("^F1[0-2]$") then return name end
-    return ENGINE[name]
-end
-
-local actions = {}  -- key -> function
 local bound = {}
 local capture       -- called with the next key
 local capture_began = 0
@@ -85,9 +60,7 @@ end
 
 local function pressed(name, held)
     if not capture then
-        if keys.typed and keys.typed(name) then return end
-        local run = actions[held .. name] or actions[name]
-        if run then run() end
+        if keys.pressed then keys.pressed(name) end
         return
     end
     if name == CANCEL then return finish(nil) end
@@ -118,14 +91,6 @@ function keys.start()
     for name in pairs(shared.MODIFIERS) do bind(name) end
 end
 
--- Moves an action from one key to another. Returns false if there is no such key.
-function keys.assign(old, new, run)
-    if not bind(new) then return false end
-    if old then actions[old] = nil end
-    actions[new] = run
-    return true
-end
-
 -- Calls `done(name)` with the next key or mouse button that is pressed, or
 -- `done(nil)` when that is cancelled or nothing is pressed for a while.
 function keys.capture(done)
@@ -143,21 +108,14 @@ end
 -- Returns whether a key is being chosen; clicks on the menu don't count then.
 function keys.is_choosing() return capture ~= nil end
 
--- Changes which key opens the console. The engine looks this up at every press.
--- It has several such keys; only UE4SS's F10 is replaced, or else one is added.
-local console_position
-function keys.set_console_key(name)
+-- Leaves only the key to the left of 1 for the console: UE4SS also adds F10.
+function keys.remove_console_shortcut()
     local settings = StaticFindObject("/Script/Engine.Default__InputSettings")
-    if not settings:IsValid() then return false end
+    if not settings:IsValid() then return end
     local list = settings.ConsoleKeys
-    if not console_position then
-        console_position = #list + 1
-        for index = 1, #list do
-            if list[index].KeyName:ToString() == "F10" then console_position = index end
-        end
+    for index = 1, #list do
+        if list[index].KeyName:ToString() == "F10" then list[index].KeyName = FName("Tilde") end
     end
-    list[console_position].KeyName = FName(name)
-    return true
 end
 
 return keys

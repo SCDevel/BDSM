@@ -505,53 +505,6 @@ local function mods_page(session, state)
     return rows
 end
 
-local function controls_page(session, state)
-    -- `use(name, old)` switches to the key and returns whether that worked. `old`
-    -- is the key used until now, if it isn't the one in `session`.
-    local function control(id, label, action, use)
-        return key_row(state, id, label, session[id], function(name, done)
-            if name == "LEFT_MOUSE_BUTTON" then return done("The left mouse button is reserved for the menu.") end
-            local other = id == "menu_key" and "console_key" or "menu_key"
-            if name == session[other] then return done(keys.display(name) .. " is already in use.") end
-            if id == "console_key" and name:find("+", 1, true) then
-                return done("The console key can't be a combination.")
-            end
-            if not use(name) then return done(keys.display(name) .. " is not supported here.") end
-            local old = session[id]
-            launcher.send({ action = action, key = name }, function(ok, reply)
-                if ok then
-                    session[id] = name
-                else
-                    use(old, name)
-                end
-                done(reply)
-            end)
-        end)
-    end
-    return {
-        control("menu_key", "Open this menu", "set-menu-key", pages.actions.use_menu_key),
-        control("console_key", "Open the console", "set-console-key", pages.actions.use_console_key),
-        { text = "The key to the left of 1 also opens the console.", dim = true },
-        { text = "Keys of mods are set on the MODS page.", dim = true },
-    }
-end
-
-local function network_page(session)
-    local rows = {
-        { label = "Official servers and Epic", value = "BLOCKED" },
-        { label = "Analytics", value = "BLOCKED" },
-        { label = "Steam", value = "ALLOWED" },
-    }
-    for _, host in ipairs(session.allowed_hosts) do
-        rows[#rows + 1] = { label = host, value = "ALLOWED" }
-    end
-    rows[#rows + 1] = {
-        text = "Additional hosts can only be allowed in bdsm.toml. Mods can't change this list.",
-        dim = true,
-    }
-    return rows
-end
-
 local function about_page(session)
     local function ask(request)
         return function(done)
@@ -585,8 +538,6 @@ end
 -- Mods can put theirs in between; see BDSM/menu_page.lua.
 local OWN = {
     { title = "MODS", order = 50, rows = mods_page },
-    { title = "CONTROLS", order = 60, rows = controls_page },
-    { title = "NETWORK", order = 70, rows = network_page },
     { title = "ABOUT", order = 80, rows = about_page },
 }
 

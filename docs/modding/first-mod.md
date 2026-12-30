@@ -39,7 +39,7 @@ end)
 
 1. Start the game through BDSM and tick the mod on the MODS page.
 2. Press RESTART. The mod runs now, and SETTINGS shows its option.
-3. Type `bdsm speed` in the console (F10).
+3. Type `bdsm speed` in the console, which the key to the left of 1 opens.
 
 What mods print goes to `data/ue4ss/UE4SS.log`.
 

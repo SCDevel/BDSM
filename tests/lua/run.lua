@@ -303,9 +303,9 @@ same(mods.step({ type = "toggle", value = false }, 1), true)
 -- Every page can be drawn, and its buttons do what they say.
 local pages = require("pages")
 local session = {
-    version = "9.4.0", game = "0.9.4", build = "1", menu_key = "F7", console_key = "F10", host_port = 1024, running_port = 7777,
+    version = "9.4.0", game = "0.9.4", build = "1", host_port = 1024, running_port = 7777,
     updates = "off",
-    local_address = "10.0.0.2", allowed_hosts = { "example.com" }, mods = {}, broken = {},
+    local_address = "10.0.0.2", mods = {}, broken = {},
 }
 local function page(title, state, place)
     for _, item in ipairs(pages.list(session)) do
@@ -570,119 +570,82 @@ local keys = require("keys")
 local now = 0
 os.clock = function() return now end
 keys.start()
-local opened, console = 0, nil
-local function open() opened = opened + 1 end
-pages.actions.use_menu_key = function(name, old) return keys.assign(old or session.menu_key, name, open) end
-pages.actions.use_console_key = function(name)
-    console = keys.engine_name(name)
-    return console ~= nil
-end
-same(keys.assign("F7", "F7", open), true)
-same(keys.assign("F7", "NOPE", open), false)
+local passed_on = {}
+keys.pressed = function(name) passed_on[#passed_on + 1] = name end
 binds[Key.F7]()
-same(opened, 1)
-local choosing, message = {}, nil
-local function choose(label, name)
-    row(page("CONTROLS", choosing), label).press(function(text) message = text end)
-    same(row(page("CONTROLS", choosing), label).value, "PRESS A KEY...")
+same(table.concat(passed_on, ","), "F7")
+local waver = { id = "waver", name = "WAVER", version = "1", status = "on",
+    options = { { key = "wave", name = "Wave", type = "key", value = "G" } } }
+session.mods, session.broken, session.backups = { waver }, {}, {}
+local choosing, message = { unfolded = { waver = true } }, nil
+local function wave() return row(page("MODS", choosing), "Wave") end
+local function set() wave().press(function(text) message = text end) end
+local function choose(name)
+    set()
+    same(wave().value, "PRESS A KEY...")
     same(keys.is_choosing(), true)
     now = now + 1
     binds[Key[name]]()
 end
-choose("menu", "XBUTTON_ONE")
-same(session.menu_key, "XBUTTON_ONE")
-same(row(page("CONTROLS", choosing), "menu").value, "MOUSE 4")
-same(opened, 1)
-binds[Key.F7]()
-same(opened, 1)
-binds[Key.XBUTTON_ONE]()
-same(opened, 2)
+choose("XBUTTON_ONE")
+same(waver.options[1].value, "XBUTTON_ONE")
+same(wave().value, "MOUSE 4")
 same(keys.is_choosing(), false)
-choose("menu", "ESCAPE")
-same(session.menu_key, "XBUTTON_ONE")
-choose("menu", "F10")
-same(message, "F10 is already in use.")
-choose("menu", "LEFT_MOUSE_BUTTON")
-limits[#limits]()
-same(message, "The left mouse button is reserved for the menu.")
-same(session.menu_key, "XBUTTON_ONE")
-choose("console", "G")
-same(session.console_key .. console, "GG")
+same(#passed_on, 1) -- a key that is being chosen does nothing else
+choose("ESCAPE")
+same(waver.options[1].value, "XBUTTON_ONE")
 
 -- Together with Ctrl, Shift or Alt. Those alone count only when no other key follows.
 local SHIFT = require("BDSM.keys").MODIFIERS.LEFT_SHIFT
-local function choose_held(label, code)
-    row(page("CONTROLS", choosing), label).press(function(text) message = text end)
+local function choose_held(code)
+    set()
     held_binds[SHIFT .. "|16"]()
     same(choosing.waiting_for_key ~= nil, true)
     if code then held_binds[code .. "|16"]() end
     limits[#limits]()
 end
-choose_held("menu", Key.F8)
-same(session.menu_key, "SHIFT+F8")
-same(row(page("CONTROLS", choosing), "menu").value, "SHIFT + F8")
-opened = 0
-binds[Key.F8]()
-same(opened, 0)
-held_binds[Key.F8 .. "|16"]()
-same(opened, 1)
-choose_held("console", Key.F8)
-same(session.console_key, "G")
-choose_held("menu")
-same(session.menu_key, "LEFT_SHIFT")
-held_binds[SHIFT .. "|16"]()
-same(opened, 2)
-choose("menu", "XBUTTON_ONE")
--- A plain key also counts while Shift is held.
-held_binds[Key.XBUTTON_ONE .. "|16"]()
-same(opened, 3)
+choose_held(Key.F8)
+same(waver.options[1].value, "SHIFT+F8")
+same(wave().value, "SHIFT + F8")
+choose_held()
+same(waver.options[1].value, "LEFT_SHIFT")
 
--- When saving fails, the old key stays in use.
+-- When saving fails, the key counts until the next start, and the menu says why.
 local send = launcher.send
 launcher.send = function(_, done) done(false, "no answer") end
-choose("menu", "F8")
+choose("F8")
 launcher.send = send
-same(message .. session.menu_key, "no answerXBUTTON_ONE")
-opened = 0
-binds[Key.F8]()
-same(opened, 0)
-binds[Key.XBUTTON_ONE]()
-same(opened, 1)
+same(message .. waver.options[1].value, "no answerF8")
 
--- The console keeps the game's own keys.
+-- The button that cancels wins over choosing the left mouse button.
+choose("LEFT_MOUSE_BUTTON")
+wave().press()
+same(message, "")
+limits[#limits]()
+same(waver.options[1].value, "F8")
+-- With Shift held, the click is meant as a key. The click on SET never counts.
+set()
+local waiting = #limits
+binds[Key.LEFT_MOUSE_BUTTON]()
+same(#limits, waiting)
+now = now + 1
+held_binds[Key.LEFT_MOUSE_BUTTON .. "|16"]()
+wave().press()
+limits[#limits]()
+same(waver.options[1].value, "SHIFT+LEFT_MOUSE_BUTTON")
+wave().press(function() end)
+limits[#limits]()
+same(choosing.waiting_for_key, nil)
+
+-- The console keeps the game's own key, but not UE4SS's F10.
 local console_keys = {}
 for index, name in ipairs({ "Tilde", "F10" }) do
     console_keys[index] = { KeyName = { ToString = function() return name end } }
 end
 function FName(name) return { ToString = function() return name end } end
 function StaticFindObject() return { IsValid = function() return true end, ConsoleKeys = console_keys } end
-local function console_list() return console_keys[1].KeyName:ToString() .. " " .. console_keys[2].KeyName:ToString() end
-same(keys.set_console_key("Tilde"), true)
-same(console_list(), "Tilde Tilde")
-keys.set_console_key("F9")
-same(console_list() .. #console_keys, "Tilde F92")
-
--- The button that cancels wins over choosing the left mouse button.
-choose("menu", "LEFT_MOUSE_BUTTON")
-row(page("CONTROLS", choosing), "menu").press()
-same(message, "")
-limits[#limits]()
-same(session.menu_key, "XBUTTON_ONE")
--- With Shift held, the click is meant as a key. The click on SET never counts.
-row(page("CONTROLS", choosing), "menu").press(function(text) message = text end)
-local waiting = #limits
-binds[Key.LEFT_MOUSE_BUTTON]()
-same(#limits, waiting)
-now = now + 1
-held_binds[Key.LEFT_MOUSE_BUTTON .. "|16"]()
-row(page("CONTROLS", choosing), "menu").press()
-limits[#limits]()
-same(session.menu_key, "SHIFT+LEFT_MOUSE_BUTTON")
-row(page("CONTROLS", choosing), "menu").press(function() end)
-limits[#limits]()
-same(choosing.waiting_for_key, nil)
-same(keys.engine_name("NUM_ONE") .. keys.engine_name("OEM_THREE"), "NumPadOneTilde")
-same(keys.engine_name("BROWSER_BACK"), nil)
+keys.remove_console_shortcut()
+same(console_keys[1].KeyName:ToString() .. " " .. console_keys[2].KeyName:ToString(), "Tilde Tilde")
 
 -- A mod's key follows the menu.
 binds = {}
