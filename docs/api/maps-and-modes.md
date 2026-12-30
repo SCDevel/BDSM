@@ -72,6 +72,7 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 | `match:is_gate_open(name)` | whether the gate is open. Guests can ask too |
 | `match:hide(name)`, `match:show(name)` | hides or shows an object of the exported map for all players. Players can walk through a hidden one. In `map.json`, such an object is written [as a gate](../modding/map-files.md#gates-and-buttons). Returns as for gates |
 | `match:move(name, options)`, `match:stop(name)`, `match:is_moving(name)`, `match:play(name, options?)`, `match:stop_playing(name)` | see [Moving objects](#moving-objects) |
+| `match:animate(name, animation, options?)` | lets a [character](../modding/map-files.md#characters) of the exported map play another animation of the game, given by its path. `{ loop = false }` plays it once. Returns `false` for guests, or if the character or the animation does not exist or they have different skeletons |
 | `match:teleport(player, marker)` | takes a player to a marker of the exported map. `player` is from [`BDSM.players()`](players.md) or an event. Returns `false` for guests, for a player who is not alive, or if the marker does not exist |
 | `match:zone(name, on)` | switches a zombie zone of the exported map on or off. Zombies that are already there stay. Returns `false` for guests, in modes without zombies, or if the zone does not exist |
 | `match:is_running()` | false once another map is loaded |

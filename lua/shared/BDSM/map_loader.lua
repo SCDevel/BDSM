@@ -218,6 +218,12 @@ end
 
 local CLASSES = { directional = "DirectionalLight", point = "PointLight", spot = "SpotLight", sky = "SkyLight" }
 
+---Lets an actor, with its first component, belong to a gate.
+function map_loader.join_gate(map, gate, actor, component)
+    table.insert(map.gates[gate], actor)
+    if map.pivots[gate] then attach(component, map.pivots[gate]) end
+end
+
 local function add_light(world, light, map)
     local actor = spawn(world, "/Script/Engine." .. CLASSES[light.type], map_loader.place(light.place))
     local component = actor.LightComponent
@@ -239,10 +245,7 @@ local function add_light(world, light, map)
         component:SetOuterConeAngle(light.outer)
         component:SetInnerConeAngle(math.min(light.inner, light.outer))
     end
-    if light.gate then
-        table.insert(map.gates[light.gate], actor)
-        if map.pivots[light.gate] then attach(component, map.pivots[light.gate]) end
-    end
+    if light.gate then map_loader.join_gate(map, light.gate, actor, component) end
 end
 
 -- The box around all pieces, in the map's own places.

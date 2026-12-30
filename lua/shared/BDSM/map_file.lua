@@ -110,6 +110,14 @@ local function read_asset(one, what)
         gate = one.gate and name(one.gate, what .. ".gate") }
 end
 
+local function read_character(one, what)
+    local scale = triple(one.scale or { 1, 1, 1 }, what .. ".scale", 0.01, LARGEST_SCALE)
+    return { name = name(one.name, what .. ".name"), mesh = asset(one.mesh, what .. ".mesh"),
+        animation = one.animation and asset(one.animation, what .. ".animation"), loop = flag(one.loop, what .. ".loop", true),
+        place = place(one.place, what), rotation = rotation(one.rotation, what), scale = scale,
+        gate = one.gate and name(one.gate, what .. ".gate") }
+end
+
 local function read_gate(one, what)
     local gate = { name = name(one.name, what .. ".name"), pieces = one.pieces or {},
         pivot = one.pivot and triple(one.pivot, what .. ".pivot", -FARTHEST, FARTHEST) }
@@ -257,7 +265,9 @@ function map_file.read(text)
             map.gate_of[piece:lower()], map.number_of[piece:lower()] = gate.name, numbers
         end
     end
-    for _, list in ipairs({ map.assets, map.lights }) do
+    local characters = each(data, "characters", read_character, MOST_THINGS)
+    map.characters = unique(characters, "characters")
+    for _, list in ipairs({ map.assets, map.lights, characters }) do
         for _, one in ipairs(list) do
             if one.gate then add_gate(one.gate) end
         end

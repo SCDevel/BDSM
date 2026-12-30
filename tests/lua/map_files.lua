@@ -32,10 +32,13 @@ local map = read([=["hide_base":false,
     "doors":[{"place":[1,2,3],"yaw":90}],
     "boxes":[{"place":[1,2,3]},{"place":[1,2,3],"loadout":true}],
     "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false,"left":"power.off"}],
+    "characters":[{"name":"Joe","mesh":"/Game/Z/Joe","animation":"/Game/Z/Idle","place":[1,2,3],"rotation":[0,90,0],"gate":"cage"}],
     "sequences":[{"name":"swing","seconds":2,"tracks":[{"gate":"exit","keys":[[0,0,0,0,0,0,0],[2,0,0,0,0,90,0]]}]}]]=])
 same(map.sequences.swing.tracks[1].keys[2].Yaw, 90.0)
 same(#map.gates.lamp, 0)
 same(map.triggers[1].left, "power.off")
+same(map.characters.Joe.mesh, "/Game/Z/Joe.Joe")
+same(map.characters.Joe.loop, true)
 same(map.assets[1].asset, "/Game/Some-Folder/SM_Chair.SM_Chair")
 same(map.assets[1].rotation.Roll, 30.0)
 same(map.assets[1].scale.Y, -1.0)
@@ -95,6 +98,8 @@ for part, text in pairs({
     ["buttons[1].text must have"] = '"buttons":[{"event":"x","text":" ","place":[0,0,0]}]',
     ["gates[1].pieces must be a list"] = '"gates":[{"name":"a","pieces":5}]',
     ["gates[1].pivot must be a list"] = '"gates":[{"name":"a","pivot":5}]',
+    ["characters[1].mesh must be a path"] = '"characters":[{"name":"a","mesh":"Joe","place":[0,0,0]}]',
+    ["characters has two entries"] = '"characters":[{"name":"a","mesh":"/Game/A","place":[0,0,0]},{"name":"a","mesh":"/Game/A","place":[0,0,0]}]',
     ["which is no gate with a pivot"] = '"gates":[{"name":"a"}],"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[0,0,0,0,0,0,0]]}]}]',
     ["keys[2][1] must be a number from 1"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0,0,0,0,0],[0,0,0,0,0,0,0]]}]}]',
     ["must be a list of seven numbers"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0]]}]}]',

@@ -7,6 +7,8 @@ local assets = require("BDSM.assets")
 local channel = require("BDSM.channel")
 local core = require("BDSM.core")
 local game = require("BDSM.game")
+local map_characters = require("BDSM.map_characters")
+local map_file = require("BDSM.map_file")
 local map_host = require("BDSM.map_host")
 local map_loader = require("BDSM.map_loader")
 local map_moves = require("BDSM.map_moves")
@@ -221,6 +223,18 @@ function Match:stop_playing(name)
     return rules(self) ~= nil and self.moves ~= nil and self.moves:stop_playing(name)
 end
 
+---Lets a character of the exported map do something else, for all players.
+---@param name string
+---@param animation string the path of one of the game's animations, for the same skeleton
+---@param options { loop: boolean? }? `loop = false`: only once; it stays as it is at the end
+---@return boolean found false for guests, and if there is no such character or animation, or if they don't fit
+function Match:animate(name, animation, options)
+    if type(name) ~= "string" then error("a character has a name", 2) end
+    local path = map_file.asset_path(animation) or error("an animation needs a path that starts with /Game/, without a file ending", 2)
+    if options ~= nil and type(options) ~= "table" then error("the options must be a table", 2) end
+    return rules(self) ~= nil and self.characters ~= nil and self.characters:animate(name, path, not options or options.loop ~= false)
+end
+
 ---Whether an object of the exported map moves now. Guests can ask too.
 ---@param name string
 ---@return boolean
@@ -275,6 +289,7 @@ local function build(map)
     match.built = built
     local host = match.role ~= "guest"
     match.moves = map_moves.start(world, built, match, function(text) channel.tell(owner .. "/moves", text) end)
+    match.characters = map_characters.start(world, built, function(text) channel.tell(owner .. "/characters", text) end)
     match.things = map_things.start(world, built, host, {
         fire = act,
         changed = function() channel.tell(owner .. "/things", match.things:state()) end,
@@ -376,7 +391,11 @@ local function watch(id)
         if match and match.things then channel.tell(id .. "/things", match.things:state(), controller) end
         if match and match.moves then
             for _, text in ipairs(match.moves:state()) do channel.tell(id .. "/moves", text, controller) end
+            for _, text in ipairs(match.characters:state()) do channel.tell(id .. "/characters", text, controller) end
         end
+    end)
+    channel.listen(id .. "/characters", function(text, controller)
+        if not controller and match and match.characters and match.role == "guest" then match.characters:apply(text) end
     end)
     channel.listen(id .. "/moves", function(text, controller)
         if not controller and match and match.moves and match.role == "guest" then match.moves:apply(text) end

@@ -90,6 +90,11 @@ package.loaded["BDSM.map_moves"] = { start = function(_, _, _, changed)
         end }
 end }
 
+package.loaded["BDSM.map_characters"] = { start = function(_, _, changed)
+    return { state = function() return { "third" } end, apply = function(_, text) moved[#moved + 1] = text end,
+        animate = function(_, name, path, loop) changed(("%s %s %s"):format(name, path, loop)) return true end }
+end }
+
 local core = require("BDSM.core")
 function core.session() return { mods = { { id = "my-mod", name = "My Mod", status = "on", required = true } } } end
 local maps, custom = require("BDSM.maps"), require("BDSM.custom")
@@ -158,6 +163,9 @@ match:play("show")
 match:play("show", { loop = true })
 same(sent[#sent - 1] .. "," .. sent[#sent], "my-mod/moves show false,my-mod/moves show true")
 same(match:stop_playing("show"), true)
+match:animate("Joe", "/Game/Z/Wave", { loop = false })
+same(sent[#sent], "my-mod/characters Joe /Game/Z/Wave.Wave false")
+fails("needs a path", match.animate, match, "Joe", "Wave")
 fails("needs a table", match.move, match, "lift")
 fails("by.Z must be a number", match.move, match, "lift", { by = { Z = "up" } })
 fails("`seconds` must be", match.move, match, "lift", { seconds = -1 })
@@ -184,7 +192,7 @@ fails("a zone has a name", match.zone, match, nil, true)
 -- A guest who comes later gets everything as it is.
 sent = {}
 topics["my-mod/ready"]("built", friend.controller)
-same(table.concat(sent, ","), "my-mod/things Lamp,exit;,my-mod/moves first,my-mod/moves second")
+same(table.concat(sent, ","), "my-mod/things Lamp,exit;,my-mod/moves first,my-mod/moves second,my-mod/characters third")
 
 local old = match
 world.GetAddress = function() return 8 end
@@ -203,6 +211,9 @@ same(match:show("Lamp"), false)
 same(match:move("lift", {}), false)
 same(match:stop("lift"), false)
 topics["my-mod/moves"]("there")
+topics["my-mod/characters"]("waves")
+same(moved[2], "waves")
+same(match:animate("Joe", "/Game/Z/Wave"), false)
 same(moved[1], "there")
 same(match:teleport(player, "roof"), false)
 same(match:zone("set", false), false)

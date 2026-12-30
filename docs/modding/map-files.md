@@ -68,6 +68,7 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `triggers` | start an [event](../api/maps-and-modes.md#events) when a living player enters the box; use `"once": false` to fire the event every time a living player enters an empty box. `left` is the name of an event for when the last player has left it |
 | `assets` | meshes of the game, see below |
 | `materials` | materials of the game, see below |
+| `characters` | the game's own characters, see below |
 | `sequences` | animations of gates with a `pivot`, see below |
 | `hide_base` | `false` keeps the game's own map loaded; it is far away, but its sun and sky can still be seen |
 
@@ -125,6 +126,27 @@ A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
 An animation moves gates that have a `pivot`. Your mod starts it with [`match:play`](../api/maps-and-modes.md#moving-objects).
 
 Each entry of `keys` has the time in seconds, then how far the gate is from its place in X, Y and Z, and how far it is turned in pitch, yaw and roll. Between two entries it moves at the same speed and turns the shorter way. A map can have up to 50 animations, and a track up to 5,000 keys.
+
+### Characters
+
+```json
+"characters": [
+  { "name": "Patient", "mesh": "/Game/ZombiesPackV4/Zombie_Jocker/ZombieJocker",
+    "animation": "/Game/Mocap_Zombie/Animations/RootMotion/AS_ZombieIdle_01", "place": [100, 200, 0], "rotation": [0, 90, 0] }
+]
+```
+
+Characters and other animated meshes of the game. They are only for show: they don't walk or react, can't be hit, and players walk through them. A map can have up to 100.
+
+| | |
+|---|---|
+| `mesh` | the path of a skeletal mesh |
+| `animation` | the path of an animation for the same skeleton; if left out, it doesn't move |
+| `loop` | `false` plays the animation only once |
+| `place`, `rotation`, `scale` | as for `assets`. The place is usually at the feet |
+| `gate` | the name of a gate that it belongs to |
+
+Your mod can change what they do with [`match:animate`](../api/maps-and-modes.md#the-match).
 
 ### Meshes and materials of the game
 
