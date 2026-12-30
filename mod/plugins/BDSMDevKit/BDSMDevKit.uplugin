@@ -6,6 +6,9 @@
 	"Description": "Makes maps for BDSM, the mod loader for Bodycam",
 	"Category": "BDSM",
 	"CanContainContent": false,
-	"Modules": [ { "Name": "BDSMDevKit", "Type": "Editor", "LoadingPhase": "Default" } ],
+	"Modules": [
+		{ "Name": "BDSMNodes", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "BDSMDevKit", "Type": "Editor", "LoadingPhase": "Default" }
+	],
 	"Plugins": [ { "Name": "GLTFExporter", "Enabled": true } ]
 }

@@ -1,0 +1,7 @@
+{
+	"FileVersion": 3,
+	"FriendlyName": "DevKit Tests",
+	"Description": "Makes Level Blueprints to test BDSM DevKit. Not part of it",
+	"Modules": [ { "Name": "DevKitTests", "Type": "Editor", "LoadingPhase": "PostDefault" } ],
+	"Plugins": [ { "Name": "BDSMDevKit", "Enabled": true } ]
+}

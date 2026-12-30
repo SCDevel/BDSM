@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 
+class AActor;
 class ABDSMBox;
 class ABDSMButton;
 class ABDSMGameAsset;
@@ -21,6 +22,9 @@ struct FBDSMPiece
 	bool bSolid = true;
 	FString Gate;
 };
+
+/** The gate that an actor belongs to, or empty. */
+FString BDSMGateOf(const AActor* Actor);
 
 /** What a level has that is exported. */
 class FBDSMMap

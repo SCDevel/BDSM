@@ -1,10 +1,15 @@
 #include "BDSMMapLibrary.h"
 
 #include "BDSMActors.h"
+#include "BDSMBlueprint.h"
 #include "BDSMMap.h"
 #include "BDSMProject.h"
+#include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
+#include "Engine/Level.h"
+#include "Engine/LevelScriptBlueprint.h"
 #include "HAL/FileManager.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -15,10 +20,31 @@ static bool HasErrors(const TArray<FBDSMProblem>& Problems)
 	return Problems.ContainsByPredicate([](const FBDSMProblem& One) { return One.bError; });
 }
 
+// The script of the Level Blueprint, or empty if the level has none.
+static FString TranslateBlueprint(UWorld* World, TArray<FBDSMProblem>& Problems)
+{
+	ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true);
+	if (!Blueprint) return FString();
+	// The values of the variables are those of the compiled Blueprint.
+	if (!Blueprint->IsUpToDate()) FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection);
+	const FBDSMBlueprint Own(*Blueprint);
+	for (const FBDSMNodeProblem& One : Own.Problems)
+	{
+		const FString Title = One.Node ? One.Node->GetNodeTitle(ENodeTitleType::ListView).ToString() : FString();
+		Problems.Add({ true, FString::Printf(TEXT("Level Blueprint: '%s' %s"), *Title, *One.Text), nullptr });
+	}
+	if (Own.Problems.IsEmpty() && Blueprint->Status == BS_Error) Problems.Add({ true, TEXT("The Level Blueprint has errors. Compile it to see them"), nullptr });
+	return Own.MakeScript();
+}
+
 TArray<FBDSMProblem> UBDSMMapLibrary::CheckMap()
 {
 	TArray<FBDSMProblem> Problems;
-	if (UWorld* World = GetLevel()) FBDSMMap(World).Check(Problems);
+	if (UWorld* World = GetLevel())
+	{
+		FBDSMMap(World).Check(Problems);
+		TranslateBlueprint(World, Problems);
+	}
 	return Problems;
 }
 
@@ -65,6 +91,7 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	if (!World) return Fail(TEXT("No level is open"));
 	const FBDSMMap Map(World);
 	Map.Check(Problems);
+	const FString Script = TranslateBlueprint(World, Problems);
 	if (HasErrors(Problems)) return false;
 	const FString Folder = ModFolder.IsEmpty() ? GetDefaultModFolder() : FPaths::ConvertRelativePathToFull(ModFolder);
 	if (Folder.IsEmpty()) return Fail(TEXT("This is not a project from BDSM. Make one on the DEVKIT page of the game"));
@@ -74,6 +101,8 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 		return Fail(TEXT("The folder can't be made: ") + Folder);
 	if (!Map.WriteModel(Folder / TEXT("map/map.glb"), Problems)) return HasErrors(Problems) ? false : Fail(TEXT("map.glb can't be written"));
 	if (!Map.WriteJson(Folder / TEXT("map/map.json"))) return Fail(TEXT("map.json can't be written"));
+	if (!Script.IsEmpty() && !FFileHelper::SaveStringToFile(Script, *(Folder / TEXT("Scripts/blueprint.lua")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+		return Fail(TEXT("blueprint.lua can't be written"));
 	// These belong to the author from now on.
 	auto AddNew = [&](const TCHAR* Name, const FString& Text)
 	{

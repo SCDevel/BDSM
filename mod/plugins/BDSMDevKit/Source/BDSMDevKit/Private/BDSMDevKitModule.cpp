@@ -1,3 +1,4 @@
+#include "BDSMBlueprint.h"
 #include "BDSMGameContent.h"
 #include "BDSMMenu.h"
 #include "BDSMProject.h"
@@ -10,6 +11,7 @@ class FBDSMDevKitModule : public IModuleInterface
 	{
 		FCoreDelegates::OnPostEngineInit.AddStatic(&FBDSMGameContent::Start);
 		FCoreDelegates::OnPostEngineInit.AddStatic(&BDSMProject::Start);
+		FCoreDelegates::OnPostEngineInit.AddStatic(&FBDSMBlueprint::CheckWhenCompiled);
 		if (!IsRunningCommandlet()) BDSMMenu::Add();
 	}
 

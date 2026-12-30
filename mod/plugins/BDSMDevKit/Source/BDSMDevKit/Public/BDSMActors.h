@@ -101,7 +101,9 @@ public:
 	ABDSMWalkable();
 };
 
-/** Starts an event in your script when a player enters: map:on_event("name", ...). */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FBDSMEvent);
+
+/** Starts an event when a player enters: On Entered in the Level Blueprint, or map:on_event("name", ...) in your script. */
 UCLASS(meta = (DisplayName = "BDSM Trigger"))
 class BDSMDEVKIT_API ABDSMTrigger : public ABDSMBox
 {
@@ -109,6 +111,10 @@ class BDSMDEVKIT_API ABDSMTrigger : public ABDSMBox
 
 public:
 	ABDSMTrigger();
+
+	/** A player entered the box. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMEvent OnEntered;
 
 	/** Off: again each time that a player enters the empty box. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
@@ -119,7 +125,7 @@ public:
 	FString OpensGate;
 };
 
-/** Starts an event in your script when a player uses it with the game's interaction key. It can't be seen: place it on a mesh. */
+/** Starts an event when a player uses it with the game's interaction key: On Used in the Level Blueprint, or in your script as for a trigger. It can't be seen: place it on a mesh. */
 UCLASS(meta = (DisplayName = "BDSM Button"))
 class BDSMDEVKIT_API ABDSMButton : public ABDSMActor
 {
@@ -127,6 +133,10 @@ class BDSMDEVKIT_API ABDSMButton : public ABDSMActor
 
 public:
 	ABDSMButton();
+
+	/** A player used the button. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMEvent OnUsed;
 
 	/** What the key does, up to 40 characters. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")

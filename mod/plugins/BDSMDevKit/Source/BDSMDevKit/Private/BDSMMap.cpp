@@ -13,6 +13,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/LevelScriptActor.h"
 #include "Engine/Brush.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -57,18 +58,6 @@ namespace
 		return true;
 	}
 
-	// Actors with the tag "Gate" are a gate of their name, and those with "Gate:name" belong to that one.
-	FString GateOf(const AActor* Actor)
-	{
-		for (const FName& Tag : Actor->Tags)
-		{
-			FString Text = Tag.ToString();
-			if (Text.Equals(TEXT("Gate"), ESearchCase::IgnoreCase)) return Actor->GetActorLabel();
-			if (Text.RemoveFromStart(TEXT("Gate:"))) return Text.TrimStartAndEnd();
-		}
-		return FString();
-	}
-
 	FString Number(double Value) { return FString::SanitizeFloat(FMath::RoundToDouble(Value * 1000) / 1000 + 0.0, 0); }
 
 	FString List(double A, double B, double C) { return FString::Printf(TEXT("[%s, %s, %s]"), *Number(A), *Number(B), *Number(C)); }
@@ -100,6 +89,18 @@ namespace
 	}
 }
 
+// Actors with the tag "Gate" are a gate of their name, and those with "Gate:name" belong to that one.
+FString BDSMGateOf(const AActor* Actor)
+{
+	for (const FName& Tag : Actor->Tags)
+	{
+		FString Text = Tag.ToString();
+		if (Text.Equals(TEXT("Gate"), ESearchCase::IgnoreCase)) return Actor->GetActorLabel();
+		if (Text.RemoveFromStart(TEXT("Gate:"))) return Text.TrimStartAndEnd();
+	}
+	return FString();
+}
+
 FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 {
 	TArray<AActor*> Spawns;
@@ -119,7 +120,7 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 		else if (ABDSMGameAsset* Asset = Cast<ABDSMGameAsset>(Actor))
 		{
 			Assets.Add(Asset);
-			const FString Gate = GateOf(Asset);
+			const FString Gate = BDSMGateOf(Asset);
 			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
 		}
 		else AddActor(Actor);
@@ -135,7 +136,8 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 
 void FBDSMMap::AddActor(AActor* Actor)
 {
-	if (Actor->IsEditorOnly() || Actor->HasAnyFlags(RF_Transient)) return;
+	// The Level Blueprint is an actor too, and is translated instead.
+	if (Actor->IsEditorOnly() || Actor->HasAnyFlags(RF_Transient) || Actor->IsA<ALevelScriptActor>()) return;
 	const ABrush* Brush = Cast<ABrush>(Actor);
 	if (Brush && !Brush->IsVolumeBrush())
 	{
@@ -212,7 +214,7 @@ void FBDSMMap::AddPiece(UPrimitiveComponent* Component, const FTransform& Transf
 	const FString Wanted = Name;
 	for (int32 Next = 2; Names.Contains(Name); ++Next) Name = FString::Printf(TEXT("%s_%d"), *Wanted, Next);
 	Names.Add(Name);
-	const FString Gate = GateOf(Owner);
+	const FString Gate = BDSMGateOf(Owner);
 	if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate).Add(Name);
 	Pieces.Add({ Component, Name, Transform, Triangles, bSolid, Gate });
 }
@@ -556,7 +558,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);
 		// As the gate itself is written: capital letters make a difference in the game, but not in this map.
-		const FString Gate = GateOf(Asset);
+		const FString Gate = BDSMGateOf(Asset);
 		for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Gate) Json->WriteValue(TEXT("gate"), One.Key);
 	});
 	Each(TEXT("materials"), GetGameMaterials(), [&](const TPair<FString, FString>& One)

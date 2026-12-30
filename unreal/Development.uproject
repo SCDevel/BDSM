@@ -6,6 +6,7 @@
 	"AdditionalPluginDirectories": [ "../mod/plugins" ],
 	"Plugins": [
 		{ "Name": "BDSMDevKit", "Enabled": true },
+		{ "Name": "DevKitTests", "Enabled": true },
 		{ "Name": "GLTFExporter", "Enabled": true },
 		{ "Name": "PythonScriptPlugin", "Enabled": true },
 		{ "Name": "ModelingToolsEditorMode", "Enabled": true, "TargetAllowList": [ "Editor" ] }
