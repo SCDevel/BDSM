@@ -5,6 +5,7 @@
 - For authors: mods can add [maps and game modes](docs/api/maps-and-modes.md) with `BDSM.add_map` and `BDSM.add_mode`. They appear on the PLAY page and in `bdsm maps`, and work with `bdsm host`. Mods can place zombie spawns and walkable ground, and start events for all players.
 - For authors: mods can include maps created in other programs. A `.glb` file supplies the geometry, and `map.json` defines lights, player and zombie spawn points, triggers, buttons, gates, and the game's own doors and weapon boxes. See [Map files](docs/modding/map-files.md).
 - For authors: imported maps can also use Bodycam's built-in meshes and materials. Nothing is copied from the game.
+- For authors: mods can load Bodycam's own assets with [`BDSM.game_asset`](docs/api/game-assets.md) and place its meshes with `BDSM.place_asset`.
 - For authors: pages of mods can show [pictures](docs/api/settings-page.md#pictures): a grid to choose from with `page:tiles`, and a large one with `page:picture`, which a mod can draw itself. `page:copy` shows a text to copy.
 
 ## 9.4.1-beta.2

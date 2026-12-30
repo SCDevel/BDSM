@@ -12,6 +12,7 @@ local channel = require("BDSM.channel")
 local commands = require("BDSM.commands")
 local custom = require("BDSM.custom")
 local game = require("BDSM.game")
+local game_assets = require("BDSM.game_assets")
 local installed = require("BDSM.installed")
 local matching = require("BDSM.matching")
 local menu_page = require("BDSM.menu_page")
@@ -33,6 +34,9 @@ return {
     -- docs/api/assets.md
     asset = assets.asset,
     file = assets.file,
+    -- docs/api/game-assets.md
+    game_asset = game_assets.game_asset,
+    place_asset = game_assets.place_asset,
     -- docs/api/models.md
     model = require("BDSM.models").model,
     -- docs/api/sounds.md

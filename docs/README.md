@@ -19,6 +19,7 @@
 - [Settings page](api/settings-page.md): `settings_page`
 - [Menu page](api/menu-page.md): `menu_page`, `open_menu`
 - [Files](api/assets.md): `asset`, `file`
+- [Bodycam's assets](api/game-assets.md): `game_asset`, `place_asset`
 - [Models](api/models.md): `model`
 - [Sounds](api/sounds.md): `sound`
 - [Keys](api/keys.md): `on_key`

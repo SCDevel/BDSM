@@ -6,6 +6,7 @@
 -- invisible copy of the triangles, which does, is what players walk on.
 
 local core = require("BDSM.core")
+local game_assets = require("BDSM.game_assets")
 local map_file = require("BDSM.map_file")
 local UEHelpers = require("UEHelpers")
 
@@ -31,9 +32,8 @@ function map_loader.place(place) return { X = place.X + ORIGIN.X, Y = place.Y + 
 
 -- Something of the game, which may not be loaded yet. Returns nil if there is no such thing.
 local function from_game(path, class)
-    local found = StaticFindObject(path)
-    if not core.valid(found) then found = LoadAsset(path) end
-    if core.valid(found) and found:IsA(class) then return found end
+    local found = game_assets.find(path, class)
+    if found then return found end
     print(("[BDSM] map: the game has no %s %s\n"):format(class:match("[^.]+$"), path:match("^[^.]+")))
 end
 
@@ -75,8 +75,8 @@ local function show(world, mesh, materials)
     return actor
 end
 
--- Places the game's own meshes. They come with their own collision. Returns how many there are,
--- and makes the box from `low` to `high` larger where needed.
+-- Places the game's own meshes. Returns how many there are, and makes the box from `low` to
+-- `high` larger where needed.
 local function add_assets(world, map)
     local assets, low, high = map.assets, map.low, map.high
     local meshes, count = {}, 0
@@ -84,15 +84,8 @@ local function add_assets(world, map)
         if meshes[one.asset] == nil then meshes[one.asset] = from_game(one.asset, "/Script/Engine.StaticMesh") or false end
         local mesh = meshes[one.asset]
         if mesh then
-            local actor = spawn(world, "/Script/Engine.StaticMeshActor", map_loader.place(one.place))
-            local component = actor.StaticMeshComponent
-            component:SetMobility(MOVABLE)
-            component:SetStaticMesh(mesh)
-            actor:SetActorScale3D(one.scale)
-            actor:K2_SetActorRotation(one.rotation, false) -- SpawnActor mixes up pitch and roll
-            component:SetMobility(STATIC)
-            -- After that: it goes back to the mesh's own setting.
-            component:SetCollisionProfileName(FName(one.solid and "BlockAll" or "NoCollision"), true)
+            local actor = game_assets.spawn(world, mesh, { place = map_loader.place(one.place),
+                rotation = one.rotation, scale = one.scale, solid = one.solid })
             local middle, half = {}, {}
             actor:GetActorBounds(false, middle, half, false)
             for axis in pairs(low) do

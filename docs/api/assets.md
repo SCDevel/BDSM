@@ -35,4 +35,5 @@ local texture = library:ImportFileAsTexture2D(UEHelpers.GetWorld(), path)
 - Texts and other data can be read with Lua's `io.open`.
 - Models: `.glb` files, see [Models](models.md).
 - Sounds: WAV files, see [Sounds](sounds.md).
+- Assets that come with Bodycam: see [Bodycam's assets](game-assets.md).
 - `.pak` files don't load.

@@ -47,11 +47,15 @@ local function name(value, what)
     return value
 end
 
--- A path to something that the game has. Returns it as the engine wants it: folder/name.name
-local function asset(value, what)
+---A path to something that the game has. Returns it as the engine wants it, folder/name.name, or nil.
+function map_file.asset_path(value)
     local own = type(value) == "string" and #value <= 256 and value:match("^/Game/[%w_/-]*[%w_-]$")
-    if not own or value:find("//", 1, true) then fail(what .. " must be a path that starts with /Game/, without a file ending") end
+    if not own or value:find("//", 1, true) then return nil end
     return own .. "." .. own:match("[^/]+$")
+end
+
+local function asset(value, what)
+    return map_file.asset_path(value) or fail(what .. " must be a path that starts with /Game/, without a file ending")
 end
 
 local function flag(value, what, default)
