@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.." || exit 1
 fail() { echo "FAILED: $*"; exit 1; }
 
 bash -n scripts/*.sh unreal/*.sh || fail "a script has a mistake"
+if command -v luac >/dev/null; then luac -p mod/Scripts/*.lua mod/templates/*/Scripts/*.lua || fail "a Lua file has a mistake"; fi
 while IFS= read -r file; do
     case $file in
         *.pak|*.ucas|*.utoc|*.ubulk|*.uexp|*.usmap|*assets.txt|*previews/*) fail "$file belongs to the game" ;;

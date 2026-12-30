@@ -1,0 +1,12 @@
+id = "project-id"
+name = "Project"
+version = "0.1.0"
+side = "client"  # "client": it only affects the player who has it. "required": everyone needs it
+
+# An option that players can change in the menu:
+# [options.speed]
+# name = "Speed"
+# type = "number"
+# default = 1.0
+# min = 0.5
+# max = 2.0

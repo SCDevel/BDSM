@@ -1,0 +1,39 @@
+id = "project-id"
+name = "Project"
+version = "0.1.0"
+side = "client"  # "client": it only affects the player who has it. "required": everyone needs it
+# modes = ["zb"]      # with "required": only in these modes
+# files = ["sounds"]  # more files and folders that belong to the mod, besides Scripts
+settings_page = true  # SETTINGS opens the page that main.lua draws; leave out for a plain list
+
+# One option of each type. Players change them in the menu, and BDSM saves them.
+[options.greeting]
+name = "Greeting"
+type = "toggle"
+default = true
+
+[options.speed]
+name = "Speed"
+section = "Movement"  # options with the same section are in one group
+type = "number"
+default = 1.0
+min = 0.5
+max = 2.0
+step = 0.1
+
+[options.colour]
+name = "Colour"
+section = "Looks"
+type = "choice"
+default = "red"
+choices = ["red", "green", "blue"]
+
+[options.wave_key]
+name = "Wave"
+type = "key"
+default = "G"
+
+# Named settings. Players can save their own too.
+[presets.fast]
+name = "Fast and blue"
+options = { speed = 2.0, colour = "blue" }

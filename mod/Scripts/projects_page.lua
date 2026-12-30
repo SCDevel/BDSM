@@ -1,0 +1,198 @@
+-- The part PROJECTS of the DEVKIT page: makes projects, changes their details, opens them in
+-- an editor and makes mods of them.
+
+local BDSM = require("BDSM")
+local projects = require("projects")
+
+local projects_page = {}
+
+-- Folders in `templates`.
+local TEMPLATES = {
+    { id = "lua-empty", name = "Lua: empty" },
+    { id = "lua-examples", name = "Lua: with examples" },
+}
+local MODES = {
+    { "tdm", "Team Deathmatch" }, { "dm", "Deathmatch" }, { "gg", "Gun Game" }, { "hp", "Hardpoint" },
+    { "vs", "Versus" }, { "bb", "Body Bomb" }, { "wm", "Wingman" }, { "zb", "Zombies" },
+}
+local EVERYONE, PLAYER = "Everyone", "Only the player"
+
+local creating = false
+local template = TEMPLATES[1]
+local managed -- ID of the project that is shown
+local draft = {} -- changes to it that are not saved yet
+local forms = 0 -- so that a new form has empty fields
+
+function projects_page.refresh(_) end
+function projects.changed(message) projects_page.refresh(message) end
+
+local function names_of(items)
+    local names = {}
+    for index, item in ipairs(items) do names[index] = item.name end
+    return names
+end
+local function by_name(items, name)
+    for _, item in ipairs(items) do
+        if item.name == name then return item end
+    end
+end
+
+local function manage(id) managed, draft, creating, forms = id, {}, false, forms + 1 end
+
+local function draw_form(page)
+    page:group("New project")
+    local name = page:input("new-name-" .. forms, "Name", "My mod")
+    local typed = page:input("new-id-" .. forms, "ID", "made from the name")
+    local id = typed ~= "" and typed or projects.id_for(name)
+    page:choice("Start from", template.name, names_of(TEMPLATES), function(new) template = by_name(TEMPLATES, new) end)
+    page:text("The ID is the name of the folder in projects, and later in mods. It has a-z, 0-9, - and _.", true)
+    page:buttons("", {
+        { text = "CREATE", run = function()
+            if name == "" then return "Enter a name." end
+            if id == "" then return "Enter an ID." end
+            projects.ask("create-project", { id = id, name = name, from = "devkit", template = template.id }, function(ok)
+                if ok then manage(id) end
+            end)
+        end },
+        { text = "CANCEL", run = function() creating = false end },
+    })
+end
+
+local function has(items, wanted)
+    for _, item in ipairs(items) do
+        if item == wanted then return true end
+    end
+    return false
+end
+
+-- A copy with `item` in it or not.
+local function with(items, item, on)
+    local new = {}
+    for _, other in ipairs(items) do
+        if other ~= item then new[#new + 1] = other end
+    end
+    if on then new[#new + 1] = item end
+    return new
+end
+
+local function draw_needs(page, project, needs)
+    page:group("Mods that it can't run without", #needs == 0 and "None" or nil)
+    local listed = {}
+    local function add(id, name)
+        if id == project.id or listed[id] then return end
+        listed[id] = true
+        page:toggle(name, has(needs, id), function(on) draft.needs = with(needs, id, on) end)
+    end
+    for _, mod in ipairs(BDSM.mods()) do add(mod.id, mod.name) end
+    for _, id in ipairs(needs) do add(id, id .. " (not installed)") end
+end
+
+local function draw_details(page, project)
+    local function now(key)
+        if draft[key] ~= nil then return draft[key] end
+        return project[key]
+    end
+    page:group("Details", next(draft) and "Not saved" or nil)
+    local name = page:input("name-" .. forms, "Name", project.name)
+    local version = page:input("version-" .. forms, "Version", project.version)
+    page:text("Leave a field empty to keep what it shows.", true)
+    page:choice("Who needs the mod", now("required") and EVERYONE or PLAYER, { EVERYONE, PLAYER }, function(new)
+        draft.required = new == EVERYONE
+    end)
+    if now("required") then
+        page:group("Modes in which everyone needs it", #now("modes") == 0 and "All" or nil)
+        for _, mode in ipairs(MODES) do
+            page:toggle(mode[2], has(now("modes"), mode[1]), function(on) draft.modes = with(now("modes"), mode[1], on) end)
+        end
+    end
+    draw_needs(page, project, now("needs"))
+    page:group("Start without a restart")
+    page:toggle("Players can turn it on in the main lobby", now("live_start"), function(on) draft.live_start = on end)
+    page:text("Only for Lua mods whose main.lua uses BDSM.start.", true)
+    page:group("Changes", next(draft) and "Not saved" or nil)
+    page:buttons("mod.toml", {
+        { text = "SAVE", run = function()
+            local details = { modes = draft.modes, needs = draft.needs, live_start = draft.live_start }
+            if draft.required ~= nil then details.side = draft.required and "required" or "client" end
+            -- Or they would stay in the file, and count again later.
+            if draft.required == false and #project.modes > 0 then details.modes = {} end
+            if name ~= "" and name ~= project.name then details.name = name end
+            if version ~= "" and version ~= project.version then details.version = version end
+            if not next(details) then return "There is nothing to save." end
+            projects.ask("edit-project", { id = project.id, details = details }, function(ok)
+                if ok then manage(project.id) end
+            end)
+        end },
+        { text = "DISCARD", run = function() manage(project.id) end },
+    })
+end
+
+local function draw_mod(page, project)
+    local function ask(request)
+        return function() projects.ask(request, { id = project.id }) end
+    end
+    page:group("Mod", not project.installed and "Not installed"
+        or project.current and project.installed .. ", the same as the project"
+        or project.installed .. ", older than the project")
+    page:button("In your own mods folder", project.installed and "UPDATE" or "INSTALL", ask("install-project"))
+    if project.installed then
+        page:toggle("On from the next start", project.enabled, function(on) projects.enable(project.id, on) end)
+    end
+    page:button("ZIP file for others", "PACKAGE", ask("package-project"))
+    page:text("Raise the version before you share a change: players in one game need the same version.", true)
+end
+
+local function draw_project(page, project)
+    local function ask(request)
+        return function() projects.ask(request, { id = project.id }) end
+    end
+    page:group(project.name, project.version)
+    page:buttons("projects/" .. project.id, {
+        { text = "BACK", run = function() managed = nil end },
+        { text = "OPEN", run = ask("open-project") },
+        { text = "FOLDER", run = ask("show-project") },
+    })
+    if project.problem then
+        page:group("Problem")
+        page:text(project.problem)
+    else
+        draw_mod(page, project)
+    end
+    -- Without a version, BDSM couldn't read mod.toml at all.
+    if project.version ~= "" then draw_details(page, project) end
+end
+
+local function draw_list(page, list)
+    page:group("Projects", #list.projects)
+    page:button("Create a mod", "NEW PROJECT", function() creating, forms = true, forms + 1 end)
+    for _, project in ipairs(list.projects) do
+        local state = project.problem and "PROBLEM" or not project.installed and "not installed"
+            or not project.current and "changed" or project.enabled and "on" or "off"
+        page:button(project.name, "MANAGE", function() manage(project.id) end, project.version .. "   " .. state)
+    end
+    page:group("Editor")
+    if #list.editors == 0 then
+        return page:text("No supported editor was found: VS Code, VSCodium, Zed, Kate or Sublime Text. On Linux, start BDSM with the run-proton.sh that came with this version.")
+    end
+    local chosen = "Not chosen"
+    for _, editor in ipairs(list.editors) do
+        if editor.id == list.editor then chosen = editor.name end
+    end
+    page:choice("Projects open in", chosen, names_of(list.editors), function(new)
+        projects.ask("set-editor", { editor = by_name(list.editors, new).id })
+    end)
+end
+
+function projects_page.draw(page)
+    local list, problem = projects.list()
+    if problem then return page:text("The projects could not be listed: " .. problem) end
+    if not list then return page:text("Reading the projects folder...") end
+    if creating then return draw_form(page) end
+    local project = managed and projects.find(managed)
+    if project then return draw_project(page, project) end
+    draw_list(page, list)
+end
+
+function projects_page.is_inside() return creating or managed ~= nil and projects.find(managed) ~= nil end
+
+return projects_page

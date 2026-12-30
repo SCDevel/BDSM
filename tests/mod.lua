@@ -120,6 +120,7 @@ local place, draw, refreshed = "lobby", nil, nil
 package.loaded.UEHelpers = { GetWorld = function() return world end }
 package.loaded.BDSM = {
     game = function() return { place = place } end,
+    mods = function() return { { id = "devkit", name = "BDSM DevKit" }, { id = "lib", name = "Library" } } end,
     menu_page = function(id, title, run)
         same(id .. title, "devkitDEVKIT")
         draw = run
@@ -127,14 +128,27 @@ package.loaded.BDSM = {
     end,
 }
 require("BDSM.core").session = function() return { build = 7 } end
+-- What BDSM.exe is asked for, and what it answers.
+local asked, answers, projects_now = {}, {}, "[]"
+package.loaded["BDSM.actions"] = { ask = function(action, details, done)
+    if details.request == "list-projects" then
+        return done(true, ('{"projects":%s,"editors":[{"id":"zed","name":"Zed"},{"id":"kate","name":"Kate"}],"editor":null}'):format(projects_now))
+    end
+    asked[#asked + 1] = { action = action, details = details }
+    local answer = answers[details.request or action] or { true, "Done." }
+    done(answer[1], answer[2])
+end }
 dofile("mod/Scripts/main.lua")
 
 -- The page, as rows with what they do.
-local typed, rows = "", {}
+local typed, texts, rows = "", {}, {}
 local Page = setmetatable({}, { __index = function(_, kind)
     return function(_, ...) rows[#rows + 1] = { kind = kind, ... } end
 end })
-function Page.input() return typed end
+function Page.input(_, name, label, hint)
+    rows[#rows + 1] = { kind = "input", label, hint, name = name }
+    return name == "search" and typed or texts[label] or ""
+end
 function Page.tiles(_, tiles, run) rows[#rows + 1] = { kind = "tiles", tiles = tiles, run = run } end
 local function show()
     rows = {}
@@ -156,6 +170,96 @@ local function press(label, button)
     end
     error("no button " .. button)
 end
+
+-- Projects ---------------------------------------------------------------------
+
+show()
+same(row("group", "Projects")[2], 0)
+row("button", "Create a mod")[3]()
+show()
+same(press("", "CREATE"), "Enter a name.")
+texts = { Name = "  My Mod! 2 " }
+show()
+row("choice", "Start from")[4]("Lua: with examples")
+show()
+projects_now = '[{"id":"my-mod-2","name":"My Mod! 2","version":"0.1.0","required":false,"modes":[],"needs":["gone"],'
+    .. '"live_start":false,"installed":null,"current":false,"enabled":false,"problem":null},'
+    .. '{"id":"bad","name":"bad","version":"","required":false,"modes":[],"needs":[],"live_start":false,"installed":null,'
+    .. '"current":false,"enabled":false,"problem":"unknown field `sied`"}]'
+press("", "CREATE")
+same(asked[1].details.request, "create-project")
+same(asked[1].details.id, "my-mod-2")
+same(asked[1].details.template, "lua-examples")
+same(asked[1].details.from, "devkit")
+same(refreshed, "Done.")
+-- Then it is shown.
+texts = {}
+show()
+show()
+same(row("group", "My Mod! 2")[2], "0.1.0")
+same(row("buttons", "Show"), nil)
+same(row("group", "Mod")[2], "Not installed")
+same(row("toggle", "On from the next start"), nil)
+same(row("toggle", "Team Deathmatch"), nil)
+same(row("toggle", "BDSM DevKit")[2], false)
+same(row("toggle", "gone (not installed)")[2], true)
+same(press("mod.toml", "SAVE"), "There is nothing to save.")
+row("choice", "Who needs the mod")[4]("Everyone")
+row("toggle", "Library")[3](true)
+show()
+row("toggle", "Zombies")[3](true)
+row("toggle", "gone (not installed)")[3](false)
+texts = { Version = "0.2.0" }
+show()
+same(row("group", "Details")[2], "Not saved")
+press("mod.toml", "SAVE")
+local saved = asked[2].details
+same(saved.request, "edit-project")
+same(saved.details.side, "required")
+same(saved.details.version, "0.2.0")
+same(saved.details.name, nil)
+same(table.concat(saved.details.modes, " "), "zb")
+same(table.concat(saved.details.needs, " "), "lib")
+-- A refused change is still there.
+texts = {}
+show()
+row("toggle", "Library")[3](true)
+answers["edit-project"] = { false, "mod.toml can't be saved" }
+show()
+press("mod.toml", "SAVE")
+show()
+same(row("toggle", "Library")[2], true)
+press("mod.toml", "DISCARD")
+show()
+same(row("toggle", "Library")[2], false)
+row("button", "In your own mods folder")[3]()
+row("button", "ZIP file for others")[3]()
+press("projects/my-mod-2", "OPEN")
+press("projects/my-mod-2", "FOLDER")
+local requests = {}
+for index = 4, #asked do requests[#requests + 1] = asked[index].details.request end
+same(table.concat(requests, " "), "install-project package-project open-project show-project")
+press("projects/my-mod-2", "BACK")
+show()
+-- One that BDSM can't read.
+row("button", "bad")[3]()
+show()
+same(row("text")[1], "unknown field `sied`")
+same(row("group", "Details"), nil)
+press("projects/bad", "BACK")
+show()
+row("choice", "Projects open in")[4]("Kate")
+same(asked[#asked].details.editor, "kate")
+for _, name in ipairs({ "lua-empty", "lua-examples" }) do
+    local file = assert(io.open("mod/templates/" .. name .. "/mod.toml"))
+    local manifest = file:read("a")
+    file:close()
+    assert(manifest:find('id = "project-id"', 1, true) and manifest:find('version = "0.1.0"', 1, true), name)
+end
+
+-- Assets -----------------------------------------------------------------------
+
+press("Show", "ASSETS")
 
 -- Folders, then what is in them.
 show()

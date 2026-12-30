@@ -1,8 +1,8 @@
 # BDSM DevKit
 
-Tools for making maps for [BDSM](https://github.com/SCDevel/BDSM), the mod loader for Bodycam:
+Tools for making mods and maps for [BDSM](https://github.com/SCDevel/BDSM), the mod loader for Bodycam:
 
-- **`mod/`** is a mod for BDSM. It adds the page DEVKIT to the BDSM menu, where you can look at the game's own meshes and materials and make preview pictures of them.
+- **`mod/`** is a mod for BDSM. It adds the page DEVKIT to the BDSM menu, where you create and maintain your own mods, look at the game's own meshes and materials, and make preview pictures of them.
 - **`unreal/`** is an Unreal Engine 5.7.4 project. You build a level, place spawn points for players and zombies, use Bodycam's meshes and materials, and export the level as a BDSM mod.
 
 The DevKit has no files from Bodycam, and doesn't take models or textures out of the game. Unreal shows a box with preview pictures, which each author makes on their own computer. In the game, each player's copy of Bodycam shows the real mesh.
@@ -18,9 +18,23 @@ The DevKit has no files from Bodycam, and doesn't take models or textures out of
 5. Open `unreal/BDSMDevKit.uproject`. On our computer, the first launch took about 6 minutes while Unreal compiled shaders. Subsequent launches took less than 30 seconds.
 6. In the level editor's toolbar, open the **BDSM** menu, select **Settings** and choose the folder with `BDSM.exe`.
 
+## Projects
+
+You work on a **project**, in the folder `projects` next to `BDSM.exe`. A **mod** is made of it, which players install. Open DEVKIT in the BDSM menu:
+
+1. **NEW PROJECT**: enter a name and choose what to start from, an empty Lua mod or one with examples.
+2. Under **Editor**, choose the program that opens your projects: VS Code, VSCodium, Zed, Kate or Sublime Text.
+3. Select **MANAGE** next to a project:
+   - **OPEN** shows it in your editor, **FOLDER** in the file manager.
+   - **INSTALL** puts it into your own `mods` folder. Turn it on, and restart the game from the MODS page. After a change, select **UPDATE** and restart again.
+   - **PACKAGE** writes a ZIP file to `packages`. Others extract it into their `mods` folder.
+   - **Details** changes the name, the version, who needs the mod, the mods it needs and other entries of `mod.toml`. Comments in the file are kept.
+
+Only `mod.toml`, `Scripts`, `dlls` and what `files` in `mod.toml` names become part of the mod. Notes and other files in the project stay with you.
+
 ## Bodycam's meshes and materials
 
-In the main lobby, open DEVKIT in the BDSM menu:
+In the main lobby, open DEVKIT in the BDSM menu and select **ASSETS**:
 
 - Search, or open folders, to find meshes and materials. **Show** switches between meshes, materials, all and your favourites.
 - Select one to see it as a live picture that you can turn and zoom, with its size, triangles, collision and path.

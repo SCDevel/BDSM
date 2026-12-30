@@ -2,6 +2,8 @@
 
 - DevKit = a mod for BDSM: mod/ is the mod (Lua), unreal/ is the Unreal project with its plugin
 - users never need a shell script or a window of our own in Unreal: everything is in the DEVKIT tab in the game or in Unreal's own menus; scripts are for development
+- project = what an author works on, in projects/<id>; mod = what players install, in mods/<id>; a project becomes a mod by INSTALL or PACKAGE
+- everything about projects is here, templates too (mod/templates/); BDSM.exe only does what Lua can't: copy folders, check mod.toml, ZIP, start editors
 - link between the game and Unreal: files in data/devkit/, a fixed list of actions, every value checked
 - pictures of game assets (previews) stay on the user's computer
 - Unreal 5.7.4 only, same as Bodycam
