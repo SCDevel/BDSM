@@ -17,7 +17,10 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CommutativeAssociativeBinaryOperator.h"
 #include "K2Node_Composite.h"
+#include "K2Node_CreateDelegate.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_EnumEquality.h"
+#include "K2Node_EnumInequality.h"
 #include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_FormatText.h"
@@ -29,14 +32,20 @@
 #include "K2Node_Literal.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_MakeArray.h"
+#include "K2Node_MultiGate.h"
 #include "K2Node_PromotableOperator.h"
+#include "K2Node_Select.h"
+#include "K2Node_SwitchEnum.h"
 #include "K2Node_SwitchInteger.h"
 #include "K2Node_SwitchName.h"
 #include "K2Node_SwitchString.h"
 #include "K2Node_TemporaryVariable.h"
+#include "K2Node_Timeline.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
 #include "K2Node_VariableSetRef.h"
+#include "K2Node_Self.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "KismetCompiler.h"
@@ -48,6 +57,15 @@ namespace
 	using FSchema = UEdGraphSchema_K2;
 
 	const TCHAR* const NotSupported = TEXT("can't be used in Bodycam");
+
+	/** The same, with what can be used instead. */
+	FString Refusal(const UEdGraphNode* Node)
+	{
+		const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
+		if (Event && Event->GetFunctionName() == TEXT("ReceiveTick")) return TEXT("can't be used in Bodycam. For something that is done again and again, use Set Timer by Event after Event BeginPlay");
+		if (Node->IsA<UK2Node_Timeline>()) return TEXT("can't be used in Bodycam. To move something, use Move Object");
+		return NotSupported;
+	}
 
 	FString Quoted(const FString& Text)
 	{
@@ -172,7 +190,8 @@ bool FBDSMBlueprint::IsKnown(const FEdGraphPinType& Type)
 	const FName Kind = Type.PinCategory;
 	return Kind == FSchema::PC_Boolean || Kind == FSchema::PC_Int || Kind == FSchema::PC_Int64 || Kind == FSchema::PC_Byte || Kind == FSchema::PC_Real
 		|| Kind == FSchema::PC_String || Kind == FSchema::PC_Name || Kind == FSchema::PC_Text
-		|| IsStruct(Type, TBaseStructure<FVector>::Get()) || IsStruct(Type, TBaseStructure<FRotator>::Get()) || (Kind == FSchema::PC_Object && Type.PinSubCategoryObject == UBDSMPlayer::StaticClass());
+		|| IsStruct(Type, TBaseStructure<FVector>::Get()) || IsStruct(Type, TBaseStructure<FRotator>::Get()) || IsStruct(Type, FTimerHandle::StaticStruct())
+		|| (Kind == FSchema::PC_Object && Type.PinSubCategoryObject == UBDSMPlayer::StaticClass());
 }
 
 FString FBDSMBlueprint::Default(const FEdGraphPinType& Type)
@@ -197,6 +216,7 @@ bool FBDSMBlueprint::Constant(const FEdGraphPinType& Type, const FString& Text, 
 	else if (Kind == FSchema::PC_Real) Lua = NumberText(FCString::Atod(*Text));
 	else if (Kind == FSchema::PC_Name) Lua = NameText(Text);
 	else if (Kind == FSchema::PC_Object) Lua = TEXT("false"); // nobody
+	else if (IsStruct(Type, FTimerHandle::StaticStruct())) Lua = TEXT("false"); // no timer
 	else if (IsStruct(Type, TBaseStructure<FRotator>::Get()))
 	{
 		// Unreal writes both P=0 and Pitch=0, or only the numbers in this order.
@@ -235,6 +255,7 @@ FString FBDSMBlueprint::ToLua(const FProperty* Property, const void* Value)
 	{
 		return Number->IsFloatingPoint() ? NumberText(Number->GetFloatingPointPropertyValue(Value)) : FString::Printf(TEXT("%lld"), Number->GetSignedIntPropertyValue(Value));
 	}
+	if (const FEnumProperty* Enum = CastField<FEnumProperty>(Property)) return FString::Printf(TEXT("%lld"), Enum->GetUnderlyingProperty()->GetSignedIntPropertyValue(Value));
 	if (const FStrProperty* String = CastField<FStrProperty>(Property)) return Quoted(String->GetPropertyValue(Value));
 	if (const FNameProperty* Name = CastField<FNameProperty>(Property)) return NameText(Name->GetPropertyValue(Value).ToString());
 	if (const FTextProperty* Text = CastField<FTextProperty>(Property)) return Quoted(Text->GetPropertyValue(Value).ToString());
@@ -246,6 +267,7 @@ FString FBDSMBlueprint::ToLua(const FProperty* Property, const void* Value)
 	{
 		return RotatorText(*static_cast<const FRotator*>(Value));
 	}
+	if (const FStructProperty* Struct = CastField<FStructProperty>(Property); Struct && Struct->Struct == FTimerHandle::StaticStruct()) return TEXT("false");
 	if (const FObjectProperty* Object = CastField<FObjectProperty>(Property); Object && Object->PropertyClass == UBDSMPlayer::StaticClass()) return TEXT("false");
 	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
 	{
@@ -370,7 +392,10 @@ FBDSMBlueprint::FPlacedPin FBDSMBlueprint::Follow(const UEdGraphPin* Pin, const 
 FString FBDSMBlueprint::Go(const UEdGraphPin* Pin, const FScope* Scope)
 {
 	const FPlacedPin Next = Pin ? Follow(Pin, Scope) : FPlacedPin();
-	return Next.Pin ? FString::Printf(TEXT("N[%d]()"), Use(Next.Pin->GetOwningNode(), Next.Scope)) : FString();
+	if (!Next.Pin) return FString();
+	const UK2Node_MultiGate* Gate = Cast<UK2Node_MultiGate>(Next.Pin->GetOwningNode());
+	if (Gate && Next.Pin->PinName == TEXT("Reset")) return FString::Printf(TEXT("B.reset_gate(%s, %d)"), Next.Scope && Next.Scope->bFunction ? TEXT("L") : TEXT("V"), NumberOf(Gate, Next.Scope));
+	return FString::Printf(TEXT("N[%d]()"), Use(Next.Pin->GetOwningNode(), Next.Scope));
 }
 
 // Nodes with a white wire -----------------------------------------------------
@@ -399,9 +424,10 @@ void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node, const FScope* Scope)
 		const int32 Next = Use(First.Pin->GetOwningNode(), First.Scope), Own = NumberOf(Node, Scope);
 		const FName Name = Bound->DelegatePropertyName;
 		const bool bJoined = Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerJoined);
-		if (Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnEntered) || Name == GET_MEMBER_NAME_CHECKED(ABDSMButton, OnUsed))
+		const bool bLeft = Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnLeft);
+		if (bLeft || Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnEntered) || Name == GET_MEMBER_NAME_CHECKED(ABDSMButton, OnUsed))
 		{
-			Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) B.used(event, N[%d], %d) end) -- %s"), *Quoted(Actor->GetActorLabel()), Next, Own, *TitleOf(Node)));
+			Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) B.used(event, N[%d], %d) end) -- %s"), *Quoted(Actor->GetActorLabel() + (bLeft ? TEXT(".left") : TEXT(""))), Next, Own, *TitleOf(Node)));
 		}
 		else if (bJoined || Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerLeft))
 		{
@@ -411,7 +437,7 @@ void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node, const FScope* Scope)
 		return;
 	}
 	const UK2Node_Event* Event = CastChecked<UK2Node_Event>(Node);
-	if (Event->GetClass() != UK2Node_Event::StaticClass() || Event->GetFunctionName() != TEXT("ReceiveBeginPlay")) return Fail(Node, Scope, NotSupported);
+	if (Event->GetClass() != UK2Node_Event::StaticClass() || Event->GetFunctionName() != TEXT("ReceiveBeginPlay")) return Fail(Node, Scope, Refusal(Node));
 	Start = Use(First.Pin->GetOwningNode(), First.Scope);
 }
 
@@ -466,9 +492,18 @@ FString FBDSMBlueprint::Statement(const UEdGraphNode* Node, const FScope* Scope,
 		for (const FString& One : Parts) Body.Lines.Add(One + (Scope && Scope->bFunction ? TEXT(" if L[0] then return end") : TEXT("")));
 		return TEXT("return ") + Final;
 	}
+	if (const UK2Node_MultiGate* Gate = Cast<UK2Node_MultiGate>(Node))
+	{
+		const TArray<UEdGraphPin*> Outs = Node->Pins.FilterByPredicate([](const UEdGraphPin* Pin) { return Pin->Direction == EGPD_Output; });
+		Body.Lines.Add(FString::Printf(TEXT("local out = B.multi_gate(%s, %d, %d, %s, %s, %s)"), Store, NumberOf(Node, Scope), Outs.Num(), *Value(Gate->FindPin(TEXT("IsRandom")), Scope, Body),
+			*Value(Gate->FindPin(TEXT("Loop")), Scope, Body), *Value(Gate->FindPin(TEXT("StartIndex")), Scope, Body)));
+		for (int32 Index = 0; Index < Outs.Num(); ++Index) Body.Lines.Add(FString::Printf(TEXT("if out == %d then return %s end"), Index, *Go(Outs[Index], Scope)));
+		return {};
+	}
 	if (const UK2Node_Switch* Switch = Cast<UK2Node_Switch>(Node))
 	{
-		const bool bNumber = Node->IsA<UK2Node_SwitchInteger>(), bName = Node->IsA<UK2Node_SwitchName>();
+		const UK2Node_SwitchEnum* Enum = Cast<UK2Node_SwitchEnum>(Node);
+		const bool bNumber = Node->IsA<UK2Node_SwitchInteger>() || (Enum && Enum->Enum), bName = Node->IsA<UK2Node_SwitchName>();
 		const UK2Node_SwitchString* String = Cast<UK2Node_SwitchString>(Node);
 		if (!bNumber && !bName && !String)
 		{
@@ -480,7 +515,7 @@ FString FBDSMBlueprint::Statement(const UEdGraphNode* Node, const FScope* Scope,
 		for (const UEdGraphPin* Pin : Node->Pins)
 		{
 			if (Pin->Direction != EGPD_Output || !IsExec(Pin) || Pin == Switch->GetDefaultPin()) continue;
-			const FString Case = bNumber ? Pin->PinName.ToString() : Quoted(Pin->PinName);
+			const FString Case = Enum ? FString::Printf(TEXT("%lld"), Enum->Enum->GetValueByNameString(Pin->PinName.ToString())) : bNumber ? Pin->PinName.ToString() : Quoted(Pin->PinName);
 			const FString Test = bExact ? TEXT("case == ") + Case : TEXT("B.same_text(case, ") + Case + TEXT(")");
 			Body.Lines.Add(FString::Printf(TEXT("if %s then return %s end"), *Test, *Go(Pin, Scope)));
 		}
@@ -527,7 +562,7 @@ FString FBDSMBlueprint::Statement(const UEdGraphNode* Node, const FScope* Scope,
 		Body.Lines.Add(bNeeded ? FString::Printf(TEXT("%s[%d] = %s"), Store, NumberOf(Node, Scope), *Text) : Text);
 		return Next;
 	}
-	Fail(Node, Scope, NotSupported);
+	Fail(Node, Scope, Refusal(Node));
 	return {};
 }
 
@@ -581,6 +616,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 	const UFunction* Function = Node->GetTargetFunction();
 	const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
 	if (Node->FunctionReference.IsSelfContext()) return OwnFunction(Node, Scope, Body, bMany);
+	if (const FString Known = Timer(Node, Scope, Body); !Known.IsEmpty()) return Known;
 	const bool bOwn = Owner == UBDSMNodes::StaticClass();
 	const FString* Known = Owner && Owner->GetOutermost()->GetName() == TEXT("/Script/Engine") ? GetBDSMFunctions().Find(Function->GetFName()) : nullptr;
 	FString Text = bOwn ? Function->GetMetaData(TEXT("BDSMLua")) : Known ? *Known : FString();
@@ -610,7 +646,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -640,12 +676,22 @@ FString FBDSMBlueprint::OwnFunction(const UK2Node_CallFunction* Node, const FSco
 	}
 	const FString Frame = Inputs.IsEmpty() ? FString(TEXT("{}")) : TEXT("{ ") + Joined(Inputs) + TEXT(" }");
 	bMany = true;
+	FString Before, Run;
+	if (!FindOwn(Name, Frame, Node, Scope, Before, Run)) return TEXT("nil");
+	if (!Before.IsEmpty()) Body.Lines.Add(Before);
+	return Run;
+}
+
+bool FBDSMBlueprint::FindOwn(FName Name, const FString& Frame, const UEdGraphNode* Node, const FScope* Scope, FString& Before, FString& Run)
+{
 	for (const UEdGraph* Graph : Blueprint.FunctionGraphs)
 	{
 		if (!Graph || Graph->GetFName() != Name) continue;
 		TArray<UK2Node_FunctionEntry*> Entries;
 		Graph->GetNodesOfClass(Entries);
-		if (!Entries.IsEmpty()) return FString::Printf(TEXT("B.call(N[%d], %s)"), Use(Entries[0], Inside(Entries[0], nullptr, true)), *Frame);
+		if (Entries.IsEmpty()) continue;
+		Run = FString::Printf(TEXT("B.call(N[%d], %s)"), Use(Entries[0], Inside(Entries[0], nullptr, true)), *Frame);
+		return true;
 	}
 	TArray<UK2Node_CustomEvent*> Own;
 	FBlueprintEditorUtils::GetAllNodesOfClass(&Blueprint, Own);
@@ -658,12 +704,61 @@ FString FBDSMBlueprint::OwnFunction(const UK2Node_CallFunction* Node, const FSco
 		TArray<const UEdGraphNode*> Around;
 		for (const UObject* Outer = Event->GetOuter(); Outer; Outer = Outer->GetOuter()) if (const UK2Node_Composite* Composite = Cast<UK2Node_Composite>(Outer)) Around.Insert(Composite, 0);
 		for (const UEdGraphNode* One : Around) Place = Inside(One, Place);
-		const FString Next = Go(Event->FindPin(FSchema::PN_Then), Place);
-		Body.Lines.Add(FString::Printf(TEXT("V[%d] = %s"), NumberOf(Event, Place), *Frame));
-		return Next.IsEmpty() ? FString(TEXT("B.step()")) : Next;
+		Before = FString::Printf(TEXT("V[%d] = %s"), NumberOf(Event, Place), *Frame);
+		Run = Go(Event->FindPin(FSchema::PN_Then), Place);
+		if (Run.IsEmpty()) Run = TEXT("B.step()");
+		return true;
 	}
 	Fail(Node, Scope, NotSupported);
-	return TEXT("nil");
+	return false;
+}
+
+FString FBDSMBlueprint::Timer(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body)
+{
+	const UFunction* Function = Node->GetTargetFunction();
+	if (!Function || Function->GetOwnerClass() != UKismetSystemLibrary::StaticClass()) return {};
+	const FName Name = Function->GetFName();
+	const bool bNext = Name == TEXT("K2_SetTimerForNextTickDelegate") || Name == TEXT("K2_SetTimerForNextTick");
+	const bool bSet = bNext || Name == TEXT("K2_SetTimerDelegate") || Name == TEXT("K2_SetTimer");
+	if (!bSet && Name != TEXT("K2_ClearTimerDelegate") && Name != TEXT("K2_ClearTimer")) return {};
+	// What it runs: by the red wire of an event, by Create Event, or by a name.
+	FName Own;
+	bool bSelf = true;
+	if (const UEdGraphPin* Red = Node->FindPin(TEXT("Delegate")))
+	{
+		const FPlacedPin Source = Follow(Red, Scope);
+		const UEdGraphNode* From = Source.Pin ? Source.Pin->GetOwningNode() : nullptr;
+		if (const UK2Node_CustomEvent* Event = Cast<UK2Node_CustomEvent>(From)) Own = Event->CustomFunctionName;
+		else if (const UK2Node_CreateDelegate* Create = Cast<UK2Node_CreateDelegate>(From))
+		{
+			Own = Create->GetFunctionName();
+			const UEdGraphPin* Object = Create->GetObjectInPin();
+			bSelf = !Object || Object->LinkedTo.IsEmpty() || Object->LinkedTo[0]->GetOwningNode()->IsA<UK2Node_Self>();
+		}
+	}
+	else
+	{
+		const FPlacedPin Source = Follow(Node->FindPin(TEXT("FunctionName")), Scope);
+		if (Source.Pin && Source.Pin->Direction == EGPD_Input) Own = FName(*Source.Pin->DefaultValue);
+		const UEdGraphPin* Object = Node->FindPin(TEXT("Object"));
+		bSelf = !Object || Object->LinkedTo.IsEmpty() || Object->LinkedTo[0]->GetOwningNode()->IsA<UK2Node_Self>();
+	}
+	if (Own.IsNone() || !bSelf)
+	{
+		Fail(Node, Scope, TEXT("needs a custom event or function of this Level Blueprint"));
+		return TEXT("nil");
+	}
+	const FString Key = Quoted(Own.ToString().ToLower()); // capital letters make no difference in names
+	if (!bSet) return FString::Printf(TEXT("B.clear_timer(B.timer_of(%s))"), *Key);
+	FString Before, Run;
+	if (!FindOwn(Own, TEXT("{}"), Node, Scope, Before, Run)) return TEXT("nil");
+	const UFunction* Target = Blueprint.SkeletonGeneratedClass ? Blueprint.SkeletonGeneratedClass->FindFunctionByName(Own) : nullptr;
+	if (Target && Target->NumParms > 0) Fail(Node, Scope, TEXT("can't start something that has inputs or outputs"));
+	const FString Code = FString::Printf(TEXT("function() %s return %s end"), *Before, *Run);
+	if (bNext) return FString::Printf(TEXT("B.set_timer(%s, %s, 0.0001, false, 0.0)"), *Key, *Code);
+	const FString Vary = Value(Node->FindPin(TEXT("InitialStartDelayVariance")), Scope, Body), First = Value(Node->FindPin(TEXT("InitialStartDelay")), Scope, Body);
+	return FString::Printf(TEXT("B.set_timer(%s, %s, %s, %s, %s + B.random_float(-(%s), %s))"), *Key, *Code, *Value(Node->FindPin(TEXT("Time")), Scope, Body),
+		*Value(Node->FindPin(TEXT("bLooping")), Scope, Body), *First, *Vary, *Vary);
 }
 
 FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const FScope* Scope)
@@ -700,6 +795,14 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		if (bMover) Movers.Add(Actor);
 		if (Gate.IsEmpty()) Objects.Add(Actor);
 		return Quoted(Gate.IsEmpty() ? Label : Gate);
+	}
+	if (Kind == TEXT("BDSMLight"))
+	{
+		if (!Actor || Actor->IsA<ABDSMActor>() || !Actor->FindComponentByClass<ULightComponentBase>()) return Wrong(TEXT("needs a light: drag one from the level into this graph, and connect it"));
+		const FString Gate = BDSMGateOf(Actor);
+		if (!Gate.IsEmpty()) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
+		Objects.Add(Actor);
+		return Quoted(Label);
 	}
 	const bool bZone = Kind == TEXT("BDSMZone");
 	if (!Actor || !Actor->IsA(bZone ? ABDSMZombieZone::StaticClass() : ABDSMMarker::StaticClass()))
@@ -848,9 +951,29 @@ FString FBDSMBlueprint::Output(const FPlacedPin& Place, FBody& Body)
 			for (const UEdGraphPin* One : Node->Pins) if (One->Direction == EGPD_Input && !One->ParentPin) Items.Add(Value(One, Scope, Body));
 			Text = TEXT("{ ") + Joined(Items) + TEXT(" }");
 		}
+		else if (const UK2Node_EnumEquality* Same = Cast<UK2Node_EnumEquality>(Node))
+		{
+			Text = Value(Same->GetInput1Pin(), Scope, Body);
+			Text += (Node->IsA<UK2Node_EnumInequality>() ? TEXT(" ~= ") : TEXT(" == ")) + Value(Same->GetInput2Pin(), Scope, Body);
+		}
+		else if (const UK2Node_Select* Select = Cast<UK2Node_Select>(Node))
+		{
+			const UEdGraphPin* Index = Select->GetIndexPin();
+			const bool bBoolean = TypeOf(Index, Scope).PinCategory == FSchema::PC_Boolean;
+			TArray<UEdGraphPin*> Options;
+			Select->GetOptionPins(Options);
+			TArray<FString> Items;
+			for (int32 Number = 0; Number < Options.Num(); ++Number)
+			{
+				const FString Key = bBoolean ? FString(Number ? TEXT("true") : TEXT("false"))
+					: FString::Printf(TEXT("%lld"), Select->GetEnum() ? Select->GetEnum()->GetValueByNameString(Options[Number]->PinName.ToString()) : int64(Number));
+				Items.Add(FString::Printf(TEXT("[%s] = %s"), *Key, *Value(Options[Number], Scope, Body)));
+			}
+			Text = FString::Printf(TEXT("B.known(({ %s })[%s], %s)"), *Joined(Items), *Value(Index, Scope, Body), *First);
+		}
 		else
 		{
-			Fail(Node, Scope, NotSupported);
+			Fail(Node, Scope, Refusal(Node));
 			Text = TEXT("nil");
 		}
 		Body.Open.Remove(Placed);

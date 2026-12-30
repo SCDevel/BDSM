@@ -16,6 +16,8 @@
 #include "K2Node_CommutativeAssociativeBinaryOperator.h"
 #include "K2Node_Composite.h"
 #include "K2Node_CustomEvent.h"
+#include "K2Node_EnumEquality.h"
+#include "K2Node_EnumInequality.h"
 #include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
 #include "K2Node_FormatText.h"
@@ -26,6 +28,9 @@
 #include "K2Node_Knot.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_MakeArray.h"
+#include "K2Node_MultiGate.h"
+#include "K2Node_Select.h"
+#include "K2Node_SwitchEnum.h"
 #include "K2Node_SwitchInteger.h"
 #include "K2Node_SwitchString.h"
 #include "Kismet/KismetArrayLibrary.h"
@@ -258,7 +263,7 @@ namespace
 			{ UEdGraphSchema_K2::PC_Text, { { TEXT("Hello"), TEXT("hello") }, { TEXT("  a b "), TEXT("c") }, { TEXT(""), TEXT("") }, { TEXT("Same"), TEXT("Same") } } },
 			{ UEdGraphSchema_K2::PC_Struct, { { TEXT("1.0,2.0,3.0"), TEXT("4.0,-5.0,6.5") }, { TEXT("-0.5,100.25,0.0"), TEXT("2.0,0.0,1.0") }, { TEXT("0.0,0.0,0.0"), TEXT("0.0,0.0,0.0") }, { TEXT("3.0,4.0,0.0"), TEXT("3.0,4.0,0.0") } } },
 		};
-		const TSet<FName> Others = { TEXT("Delay"), TEXT("PrintString"), TEXT("PrintText"), TEXT("PrintWarning"), TEXT("LogString") };
+		const TSet<FName> Others = { TEXT("Delay"), TEXT("PrintString"), TEXT("PrintText"), TEXT("PrintWarning"), TEXT("LogString"), TEXT("K2_IsValidTimerHandle"), TEXT("K2_InvalidateTimerHandle") };
 		UEdGraphPin* Last = Need(Make.Begin(), UEdGraphSchema_K2::PN_Then);
 		TArray<FName> Names;
 		GetBDSMFunctions().GetKeys(Names);
@@ -284,7 +289,7 @@ namespace
 				}
 			}
 			// Lists are in Flow, and chance can't be compared.
-			if (Function->GetOwnerClass() == UKismetArrayLibrary::StaticClass() || Name.ToString().StartsWith(TEXT("Random")) || Others.Contains(Name))
+			if (Function->GetOwnerClass() == UKismetArrayLibrary::StaticClass() || Name.ToString().StartsWith(TEXT("Random")) || Name.ToString().Contains(TEXT("Timer")) || Others.Contains(Name))
 			{
 				++Skipped;
 				continue;
@@ -406,7 +411,7 @@ namespace
 		FKismetEditorUtilities::GenerateBlueprintSkeleton(Make.Blueprint, true);
 
 		UEdGraphNode* Parts = Make.Add<UK2Node_ExecutionSequence>();
-		for (int32 Index = 0; Index < 30; ++Index) CastChecked<UK2Node_ExecutionSequence>(Parts)->AddInputPin();
+		for (int32 Index = 0; Index < 45; ++Index) CastChecked<UK2Node_ExecutionSequence>(Parts)->AddInputPin();
 		Make.Link(Make.Begin(), FSchema::PN_Then, Parts);
 		int32 Part = 0;
 		FStory Story{ Make };
@@ -597,6 +602,66 @@ namespace
 		}
 		Pin(Composite, TEXT("Value"))->DefaultValue = TEXT("41");
 		Story.Do(Composite, TEXT("In")).After(Composite, TEXT("Done")).Say(TEXT("outside"), Pin(Composite, TEXT("Next")));
+		// Enums: one of the old kind, and one that is a class.
+		for (UEnum* Enum : { StaticEnum<EComponentMobility::Type>(), StaticEnum<EAttachmentRule>() })
+		{
+			const FString Name = Enum->GetName();
+			FEdGraphPinType Kind = Type(FSchema::PC_Byte);
+			Kind.PinSubCategoryObject = Enum;
+			Variable(*Name, Kind, *Enum->GetNameStringByIndex(1));
+			FKismetEditorUtilities::GenerateBlueprintSkeleton(Make.Blueprint, true);
+			UK2Node_SwitchEnum* Switch = Make.Add<UK2Node_SwitchEnum>([&](UK2Node_SwitchEnum& One) { One.SetEnum(Enum); });
+			Make.Link(Make.Get(*Name)->GetValuePin(), Switch->GetSelectionPin());
+			Next().Do(Switch);
+			for (int32 Index = 0; Index < 3; ++Index) Story.After(Switch, *Enum->GetNameStringByIndex(Index)).Say(*Enum->GetNameStringByIndex(Index));
+			Next();
+			for (const bool bSame : { true, false })
+			{
+				UK2Node_EnumEquality* Equal = bSame ? Make.Add<UK2Node_EnumEquality>() : Make.Add<UK2Node_EnumInequality>();
+				Make.Link(Make.Get(*Name)->GetValuePin(), Pin(Equal, TEXT("A")));
+				Pin(Equal, TEXT("B"))->DefaultValue = Enum->GetNameStringByIndex(1);
+				Story.Say(TEXT("equal"), Pin(Equal, TEXT("ReturnValue")));
+			}
+		}
+		// Select, by a number inside and outside of its options, by a Boolean and by an enum.
+		const auto Choose = [&](UEdGraphPin* By, const TArray<const TCHAR*>& Options)
+		{
+			UEdGraphNode* Select = Make.Add<UK2Node_Select>();
+			UEdGraphNode* Join = Make.Call(UKismetStringLibrary::StaticClass(), TEXT("Concat_StrStr"));
+			Make.Link(By, Pin(Select, TEXT("Index")));
+			Select->ReconstructNode(); // gets the options of an enum, as the editor does
+			Make.Link(Need(Select, FSchema::PN_ReturnValue), Pin(Join, TEXT("A")));
+			for (int32 Index = 0; Index < Options.Num(); Index += 2) Pin(Select, Options[Index])->DefaultValue = Options[Index + 1];
+			Story.Say(TEXT("select"), Pin(Join, TEXT("ReturnValue")));
+		};
+		Next();
+		for (const TCHAR* Value : { TEXT("0"), TEXT("1"), TEXT("5") })
+		{
+			Choose(Pin(Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("MakeLiteralInt"), { { TEXT("Value"), Value } }), TEXT("ReturnValue")), { TEXT("Option 0"), TEXT("first"), TEXT("Option 1"), TEXT("second") });
+		}
+		for (const TCHAR* Value : { TEXT("true"), TEXT("false") })
+		{
+			Choose(Pin(Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("MakeLiteralBool"), { { TEXT("Value"), Value } }), TEXT("ReturnValue")), { TEXT("Option 0"), TEXT("no"), TEXT("Option 1"), TEXT("yes") });
+		}
+		Choose(Make.Get(TEXT("EAttachmentRule"))->GetValuePin(), { TEXT("KeepRelative"), TEXT("relative"), TEXT("KeepWorld"), TEXT("world") });
+		// Multi Gate: without and with a loop, with a start, and with a reset after the third time.
+		for (const TCHAR* Settings : { TEXT("false -1"), TEXT("true -1"), TEXT("true 1"), TEXT("false 2 reset") })
+		{
+			TArray<FString> Parts2;
+			FString(Settings).ParseIntoArrayWS(Parts2);
+			UEdGraphNode* Repeat = Loop(TEXT("ForLoop"));
+			Pin(Repeat, TEXT("LastIndex"))->DefaultValue = TEXT("7");
+			UK2Node_MultiGate* Ways = Make.Add<UK2Node_MultiGate>();
+			Ways->AddInputPin();
+			Pin(Ways, TEXT("Loop"))->DefaultValue = Parts2[0];
+			Pin(Ways, TEXT("StartIndex"))->DefaultValue = Parts2[1];
+			Next().Do(Repeat).After(Repeat, TEXT("LoopBody")).Do(Ways);
+			for (const TCHAR* Way : { TEXT("Out 0"), TEXT("Out 1"), TEXT("Out 2") })
+			{
+				Story.After(Ways, Way).Say(Way, Pin(Repeat, TEXT("Index")));
+				if (Parts2.Num() > 2 && FCString::Strcmp(Way, TEXT("Out 1")) == 0) Story.Do(Ways, TEXT("Reset"));
+			}
+		}
 		UE_LOG(LogTests, Display, TEXT("Flow has %d parts"), Part);
 	}
 
@@ -696,6 +761,48 @@ namespace
 		Make.Link(Make.Get(TEXT("Visitor"))->GetValuePin(), Need(Still, FName(TEXT("Object"))));
 		Make.Chain({ Left, PrintOf(Out(Left, TEXT("Name"))), PrintOf(Need(Still, UEdGraphSchema_K2::PN_ReturnValue)) });
 
+		// Leaving a trigger, where players are, lights, and sounds at a place.
+		UEdGraphNode* Gone = Make.On(TEXT("crossed"), TEXT("OnLeft"));
+		const auto Of = [&](const TCHAR* Name)
+		{
+			UEdGraphNode* Node = Make.Call(Own, Name);
+			Make.Link(Out(Gone, TEXT("Player")), Need(Node, FName(TEXT("Player"))));
+			return Need(Node, UEdGraphSchema_K2::PN_ReturnValue);
+		};
+		UEdGraphNode* Bell = With(TEXT("PlaySoundAtMarker"), TEXT("Marker"), TEXT("platform"));
+		Need(Bell, FName(TEXT("Sound")))->DefaultValue = TEXT("bell.wav");
+		Need(Bell, FName(TEXT("Distance")))->DefaultValue = TEXT("1000.0");
+		Make.Chain({ Gone, PrintOf(Of(TEXT("GetPlayerLocation"))), PrintOf(Of(TEXT("IsPlayerAlive"))), With(TEXT("TurnLightOff"), TEXT("Light"), TEXT("Sun")),
+			PrintOf(Need(With(TEXT("IsLightOn"), TEXT("Light"), TEXT("Sun")), UEdGraphSchema_K2::PN_ReturnValue)), With(TEXT("TurnLightOn"), TEXT("Light"), TEXT("Sun")), Bell });
+
+		// Timers: one again and again by its event, stopped for a second, and one by its name.
+		UClass* const System = UKismetSystemLibrary::StaticClass();
+		FEdGraphPinType Handle = Type(UEdGraphSchema_K2::PC_Struct);
+		Handle.PinSubCategoryObject = FTimerHandle::StaticStruct();
+		FBlueprintEditorUtils::AddMemberVariable(Make.Blueprint, TEXT("Clock"), Handle);
+		UK2Node_CustomEvent* Ticks = Make.Add<UK2Node_CustomEvent>([](UK2Node_CustomEvent& One) { One.CustomFunctionName = TEXT("Ticks"); });
+		UK2Node_CustomEvent* Later = Make.Add<UK2Node_CustomEvent>([](UK2Node_CustomEvent& One) { One.CustomFunctionName = TEXT("Later"); });
+		Make.Chain({ Ticks, Print(Make, TEXT("tick")) });
+		Make.Chain({ Later, Print(Make, TEXT("later")) });
+		FKismetEditorUtilities::GenerateBlueprintSkeleton(Make.Blueprint, true);
+		AActor* Watch = Make.World->SpawnActor<ABDSMButton>();
+		Watch->SetActorLabel(TEXT("watch"));
+		UEdGraphNode* SetTimer = Make.Call(System, TEXT("K2_SetTimerDelegate"), { { TEXT("Time"), TEXT("0.5") }, { TEXT("bLooping"), TEXT("true") } });
+		Make.Link(Need(Ticks, FName(TEXT("OutputDelegate"))), Need(SetTimer, FName(TEXT("Delegate"))));
+		UEdGraphNode* Keep = Make.Set(TEXT("Clock"));
+		Make.Link(Need(SetTimer, UEdGraphSchema_K2::PN_ReturnValue), Need(Keep, FName(TEXT("Clock")), EGPD_Input));
+		const auto OnClock = [&](const TCHAR* Name)
+		{
+			UEdGraphNode* Node = Make.Call(System, Name);
+			Make.Link(Make.Get(TEXT("Clock"))->GetValuePin(), Need(Node, FName(TEXT("Handle"))));
+			return Node;
+		};
+		const auto WaitFor = [&](const TCHAR* Seconds) { return Make.Call(System, TEXT("Delay"), { { TEXT("Duration"), Seconds } }); };
+		Make.Chain({ Make.On(TEXT("watch"), TEXT("OnUsed")), SetTimer, Keep, Make.Call(System, TEXT("K2_SetTimer"), { { TEXT("FunctionName"), TEXT("Later") }, { TEXT("Time"), TEXT("0.7") } }),
+			WaitFor(TEXT("1.8")), OnClock(TEXT("K2_PauseTimerHandle")), PrintOf(Need(OnClock(TEXT("K2_IsTimerPausedHandle")), UEdGraphSchema_K2::PN_ReturnValue)), WaitFor(TEXT("1.0")),
+			OnClock(TEXT("K2_UnPauseTimerHandle")), PrintOf(Need(OnClock(TEXT("K2_IsTimerActiveHandle")), UEdGraphSchema_K2::PN_ReturnValue)), WaitFor(TEXT("0.6")),
+			OnClock(TEXT("K2_ClearAndInvalidateTimerHandle")), PrintOf(Need(OnClock(TEXT("K2_IsValidTimerHandle")), UEdGraphSchema_K2::PN_ReturnValue)) });
+
 		// Movement: a button beside the first one, whose nodes go on when things have arrived.
 		AActor* Button = Make.World->SpawnActor<ABDSMButton>();
 		Button->SetActorLabel(TEXT("move"));
@@ -726,7 +833,9 @@ namespace
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Zone, FName(TEXT("Zone"))));
 		UEdGraphNode* Move = Make.Call(UBDSMNodes::StaticClass(), TEXT("MoveObject"));
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Move, FName(TEXT("Object"))));
-		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+		UEdGraphNode* Light = Make.Call(UBDSMNodes::StaticClass(), TEXT("TurnLightOff"));
+		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Light, FName(TEXT("Light"))));
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
@@ -771,7 +880,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 11 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 13 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

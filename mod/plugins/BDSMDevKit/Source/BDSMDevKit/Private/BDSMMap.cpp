@@ -38,6 +38,7 @@ namespace
 	constexpr int64 MaxTriangles = 2000000, MaxSolidTriangles = 240000;
 	constexpr double Farthest = 200000, LargestScale = 100, MaxIntensity = 1e7;
 
+	const TCHAR* const LeftEvent = TEXT(".left"); // behind the name of a trigger; also in BDSMBlueprint.cpp
 	const FString NotSolid = TEXT("NOCOL_"), NotVisible = TEXT("COL_");
 	// Heights above the floor: of a zombie spawn in the game, and of the eyes of a player.
 	constexpr double SpawnHeight = 100, EyeHeight = 160;
@@ -363,7 +364,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	for (ABDSMBox* Trigger : Triggers)
 	{
 		CheckBox(Trigger);
-		CheckName(Trigger);
+		if (!IsName(Trigger->GetActorLabel() + LeftEvent)) Error(TEXT("needs a name with up to 59 letters, digits, dots, - and _"), Trigger);
 		CheckGate(CastChecked<ABDSMTrigger>(Trigger)->OpensGate, Trigger);
 	}
 	CheckCount(Buttons.Num(), TEXT("buttons"), MaxThings);
@@ -581,6 +582,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 	Each(TEXT("triggers"), Triggers, [&](const ABDSMBox* Trigger)
 	{
 		Json->WriteValue(TEXT("event"), Trigger->GetActorLabel());
+		Json->WriteValue(TEXT("left"), Trigger->GetActorLabel() + LeftEvent);
 		Box(Trigger);
 		const ABDSMTrigger* Own = CastChecked<ABDSMTrigger>(Trigger);
 		Json->WriteValue(TEXT("once"), Own->bOnce);

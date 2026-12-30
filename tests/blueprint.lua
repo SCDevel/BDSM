@@ -121,9 +121,12 @@ end
 if not arg[2] or arg[2] == "Nodes" then
     local done = {}
     local function note(...) done[#done + 1] = table.concat({ ... }, " ") end
+    local function yes() return true end
     local function person(name)
-        local controller = { IsValid = function() return true end, GetFullName = function() return "PC_" .. name end }
-        return function() return { name = name, controller = controller } end
+        local controller = { IsValid = yes, GetFullName = function() return "PC_" .. name end }
+        controller.Pawn = { IsValid = yes, IsA = yes, K2_GetActorLocation = function() return { X = 5, Y = 6, Z = 7 } end }
+        controller.PlayerCameraManager = { IsValid = yes, GetCameraLocation = function() return { X = 1, Y = 2, Z = 253 } end }
+        return function() return { name = name, controller = controller, own = name == "Ann" } end
     end
     local ann, bob = person("Ann"), person("Bob")
     local here = { ann, bob }
@@ -133,7 +136,9 @@ if not arg[2] or arg[2] == "Nodes" then
         on_players = function(run) local before = on_players on_players = function(...) if before then before(...) end run(...) end end,
         message = function(text, controller) note("message", controller:GetFullName(), text) end,
         file = function(mod, name) return mod .. "/" .. name end,
-        sound = function(path) return { play = function() note("sound", path) end } end,
+        sound = function(path)
+            return { play = function() note("sound", path) end, set_volume = function(_, volume) if volume ~= 1 then note("volume", volume) end end }
+        end,
     }
     package.loaded.BDSM = game
     local log = print
@@ -141,6 +146,8 @@ if not arg[2] or arg[2] == "Nodes" then
     local events, open = {}, {}
     local map = { mod = "my-map", on_event = function(_, name, run) events[name] = run end }
     local clock, timers = 0, {}
+    local real = os.clock
+    os.clock = function() return clock / 1000 end
     local match = { role = "host", is_running = function() return true end }
     function match:every(ms, run) timers[#timers + 1] = { at = clock + ms, run = run } end
     local function pass(ms)
@@ -161,8 +168,8 @@ if not arg[2] or arg[2] == "Nodes" then
     function match:open_gate(name) open[name] = true note("open", name) end
     function match:close_gate(name) open[name] = nil note("close", name) end
     function match:is_gate_open(name) return open[name] == true end
-    function match:hide(name) note("hide", name) end
-    function match:show(name) note("show", name) end
+    function match:hide(name) open[name] = true note("hide", name) end
+    function match:show(name) open[name] = nil note("show", name) end
     function match:zone(name, on) note("zone", name, tostring(on)) end
     function match:teleport(player, marker) note("teleport", player.name, marker) end
     function match:marker(name) return { name = name, place = { X = 1, Y = 2, Z = 3 }, yaw = 0 } end
@@ -181,6 +188,10 @@ if not arg[2] or arg[2] == "Nodes" then
     pass(1900)
     note("still moving")
     pass(5000)
+    events["crossed.left"]({ match = match, player = ann() })
+    events.watch({ match = match, player = ann() })
+    pass(5000)
+    os.clock = real
     local guest = { role = "guest", is_running = function() return true end }
     map.on_start(guest)
     events.crossed({ match = guest })
@@ -193,6 +204,9 @@ if not arg[2] or arg[2] == "Nodes" then
         "print Cat", "print 3", "print true", "print Bob", "print false",
         "move Platform 0.0 300.0 90.0 2.0 true", "move Platform 0.0 300.0 90.0 2.0 true", "still moving", "print arrived",
         "move east 0.0 0.0 -45.0 1.0 false", "stop east", "print true", "move Platform - - - 1.0 true",
+        "print X=5.000 Y=6.000 Z=7.000", "print true", "hide Sun", "print false", "show Sun", "fire blueprint.sound bell.wav/platform/1000", "volume 0.75",
+        "sound my-map/map/sounds/bell.wav",
+        "print tick", "print later", "print tick", "print tick", "print true", "print true", "print tick", "print false",
         "sound my-map/map/sounds/bell.wav",
     }
     for index = 1, math.max(#wanted, #done) do

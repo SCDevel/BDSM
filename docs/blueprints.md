@@ -22,6 +22,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 |---|---|
 | Event BeginPlay | the match on this map has started |
 | On Entered, of a BDSM Trigger | a player entered; gives the player |
+| On Left, of a BDSM Trigger | the last player left; gives the player. If the trigger works only once, so does this |
 | On Used, of a BDSM Button | a player used it; gives the player |
 | On Player Joined, On Player Left, of BDSM Map Settings | another player joined or left; gives the player or the name. Those who were there from the start are not announced |
 
@@ -34,8 +35,11 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Hide Object, Show Object | a mesh, game asset or light of the level. Players can walk through a hidden one. To have it hidden at first, use Hide Object after Event BeginPlay |
 | Show Message, Show Message To Player | a text at the top of the screen of all players, or of one, for three seconds |
 | Get Players, Get Number Of Players, Get Player Name | who is in the game, without bots |
+| Get Player Location, Is Player Alive | where a player is in the game's world. For the distance to something, use Unreal's Distance (Vector) with Get Marker Place |
 | Teleport Player | takes a living player to a BDSM Marker, whose centre is at their feet |
 | Play Sound For All | plays a WAV file for all players. Put it into the folder `Sounds` of your project, then choose it in the node |
+| Play Sound At Marker | the same at a BDSM Marker. The farther away a player is, the quieter it is; it doesn't change while it plays |
+| Turn Light On, Turn Light Off, Is Light On | a light of the level |
 | Switch Zone On, Switch Zone Off | a BDSM Zombie Zone. Zombies that are already there stay |
 | Get Marker Place | where a marker is in the game's world |
 | Start Script Event | starts an event of your own script: `map:on_event("name", ...)` |
@@ -57,14 +61,17 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 
 | | |
 |---|---|
-| Flow | Branch, Sequence, Delay, Retriggerable Delay, For Loop, For Each Loop, While Loop, Do Once, Do N, Flip Flop, Gate, Switch on Int, String and Name |
-| Values | Boolean, Byte, Integer, Float, String, Name, Text, Vector and Rotator; variables of these types, and arrays of them |
+| Flow | Branch, Sequence, Delay, Retriggerable Delay, For Loop, For Each Loop, While Loop, Do Once, Do N, Flip Flop, Gate, Multi Gate, Select, Switch on Int, String, Name and enums |
+| Timers | Set Timer by Event and by Function Name, Clear, Pause and Unpause Timer, and the other timer nodes |
+| Values | Boolean, Byte, Integer, Float, String, Name, Text, Vector, Rotator and enums; variables of these types, and arrays of them |
 | Calculation | maths, comparisons, logic, random numbers, texts, Format Text, conversions |
 | Your own | functions, custom events and collapsed graphs |
 
 ## What doesn't work
 
-- Event Tick, timelines, input, casts, physics, widgets, sets, maps and structures other than Vector and Rotator.
+- Event Tick: for something that is done again and again, use **Set Timer by Event** with **Looping**.
+- Timelines: use [Move Object](#moving-objects).
+- Input, casts, physics, widgets, sets, maps and structures other than Vector and Rotator.
 - Blueprints of your own actors. Only the Level Blueprint is translated, and the folder `Content/Blueprints` is not exported.
 - Events of other actors than those above.
 
@@ -75,5 +82,5 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 - Gates and objects that are hidden, shown or moved count together: up to 50 on a map. Each such object needs a name of its own.
 - An object that is hidden or shown can't belong to a gate at the same time. Open Gate and Close Gate do the same with a gate.
 - Two players at the same marker get in each other's way. Use a marker for each.
-- Sounds have no direction. They are tested with 16-bit WAV files under Proton. The export copies those that are used to `map/sounds`, and removes other WAV files there.
+- Sounds have no direction, also those at a marker. They are tested with 16-bit WAV files under Proton. The export copies those that are used to `map/sounds`, and removes other WAV files there.
 - Your own code can run next to the Blueprint, in `Scripts/main.lua`. If yours is from an older project, the export tells you which line it needs.

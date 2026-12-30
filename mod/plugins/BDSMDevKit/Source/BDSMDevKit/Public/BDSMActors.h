@@ -105,7 +105,7 @@ public:
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMPlayerEvent, UBDSMPlayer*, Player);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FBDSMNameEvent, FString, Name);
 
-/** Starts an event when a player enters: On Entered in the Level Blueprint, or map:on_event("name", ...) in your script. */
+/** Starts an event when a player enters or the last one leaves: On Entered and On Left in the Level Blueprint, or map:on_event("name", ...) in your script. */
 UCLASS(meta = (DisplayName = "BDSM Trigger"))
 class BDSMDEVKIT_API ABDSMTrigger : public ABDSMBox
 {
@@ -117,6 +117,10 @@ public:
 	/** A player entered the box. */
 	UPROPERTY(BlueprintAssignable, Category = "BDSM")
 	FBDSMPlayerEvent OnEntered;
+
+	/** The last player left the box. In your script, the event has the trigger's name with .left behind it. */
+	UPROPERTY(BlueprintAssignable, Category = "BDSM")
+	FBDSMPlayerEvent OnLeft;
 
 	/** Off: again each time that a player enters the empty box. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")

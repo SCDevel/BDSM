@@ -9,6 +9,7 @@ local N = {} -- the nodes
 local B = {} -- what the nodes need
 local waiting = {} -- the Delay nodes that are running
 local moves = {} -- the last movement of each object, so that only that one completes
+local timers = {} -- those of Set Timer, by what they run
 local people = {} -- the players by the names of their controllers, so that each stays the same
 local steps, running = 0, false
 
@@ -50,6 +51,92 @@ function B.delay(id, seconds, node, again)
     end)
 end
 
+-- Timers. A handle is false, or the timer itself: a table.
+function B.timer_of(name) return timers[name] or false end
+function B.has_timer(timer) return timer and timers[timer.name] == timer or false end
+function B.is_timer(timer) return timer and not timer.forgotten or false end
+
+local function wait_for(timer, seconds)
+    local token = {}
+    timer.token, timer.due, timer.left = token, os.clock() + seconds, nil
+    after(math.max(0, seconds), function()
+        if not B.has_timer(timer) or timer.token ~= token then return end
+        -- The next time counts from when this one should have been, so that it doesn't get later and later.
+        if timer.again then wait_for(timer, math.max(0, timer.due + timer.seconds - os.clock())) else timers[timer.name] = nil end
+        B.run(timer.node)
+    end)
+end
+
+function B.set_timer(name, node, seconds, again, first)
+    if seconds <= 0 then return B.clear_timer(timers[name]) end
+    local timer = timers[name] or { name = name }
+    timers[name] = timer
+    timer.node, timer.seconds, timer.again = node, seconds, again
+    wait_for(timer, seconds + first)
+    return timer
+end
+
+function B.forget_timer(timer)
+    if timer then timer.forgotten = true end
+    return false
+end
+
+-- Always gives back that there is no timer.
+function B.clear_timer(timer, forget)
+    if B.has_timer(timer) then timers[timer.name] = nil end
+    return forget and B.forget_timer(timer) or false
+end
+
+function B.pause_timer(timer)
+    if B.has_timer(timer) and not timer.left then timer.left, timer.token = timer.due - os.clock(), nil end
+end
+
+function B.resume_timer(timer)
+    if B.has_timer(timer) and timer.left then wait_for(timer, timer.left) end
+end
+
+-- How much of the time is over, or is left; -1 without a timer.
+function B.timer_time(timer, over)
+    if not B.has_timer(timer) then return -1.0 end
+    local left = timer.left or timer.due - os.clock()
+    return over and timer.seconds - left or left
+end
+
+-- Which of `count` ways a Multi Gate takes now, or nil. `where` keeps those that were taken.
+function B.multi_gate(where, id, count, random, again, start)
+    local gate = where[id]
+    if not gate then
+        gate = { taken = {} }
+        where[id] = gate
+        if start > -1 then
+            gate.taken[start] = true
+            return start
+        end
+    end
+    local free = {}
+    for _ = 1, 2 do
+        for index = 0, count - 1 do
+            if not gate.taken[index] then free[#free + 1] = index end
+        end
+        if #free > 0 then break end
+        if not again then return nil end
+        gate.taken = {}
+    end
+    -- The start counts each time, if it is still free.
+    local index = start >= 0 and start < count and start or 0
+    if random and (index ~= start or gate.taken[index]) then
+        index = free[math.random(#free)]
+    else
+        while gate.taken[index] do index = (index + 1) % count end
+    end
+    gate.taken[index] = true
+    return index
+end
+
+function B.reset_gate(where, id)
+    if where[id] then where[id].taken = {} end
+end
+
 -- Runs a function of the Blueprint. `frame` has its inputs, and gets its outputs.
 function B.call(node, frame)
     local old = L
@@ -73,7 +160,7 @@ end
 -- Only the host runs the Blueprint. Each match starts with new variables. `values` gives the event's own.
 function B.start(now, node, id, values)
     if now.role == "guest" then return end
-    if now ~= match then match, V, waiting, moves, people = now, B.variables(), {}, {}, {} end
+    if now ~= match then match, V, waiting, moves, timers, people = now, B.variables(), {}, {}, {}, {} end
     if id then V[id] = values() end
     if node then B.run(node) end
 end
@@ -124,6 +211,19 @@ function B.is_here(person)
     return false
 end
 
+-- The player's character, or nil if they are not alive.
+function B.pawn(person)
+    local pawn = B.is_here(person) and person.controller.Pawn
+    return pawn and pawn:IsValid() and pawn:IsA("/Script/Engine.Character") and pawn or nil
+end
+
+function B.location(person)
+    local pawn = B.pawn(person)
+    if not pawn then return B.vector(0.0, 0.0, 0.0) end
+    local at = pawn:K2_GetActorLocation()
+    return B.vector(at.X, at.Y, at.Z)
+end
+
 function B.name_of(person) return person and person.name or "" end
 
 function B.message(text)
@@ -160,6 +260,22 @@ function B.stop(name)
     match:stop(name)
 end
 
+-- "/" can't be in the name of a file.
+function B.sound_at(sound, marker, distance)
+    match:fire("blueprint.sound", ("%s/%s/%d"):format(sound, marker, math.floor(B.clamp(distance, 1, 1e6))))
+end
+
+-- How loud something at a marker is for this player, from 0 to 1.
+local function loudness(now, name, distance)
+    local marker = now:marker(name)
+    if not marker then return 0 end
+    for _, player in ipairs(BDSM.players()) do
+        local camera = player.own and player.controller.PlayerCameraManager
+        if camera and camera:IsValid() then return math.max(0, 1 - B.distance(camera:GetCameraLocation(), marker.place) / distance) end
+    end
+    return 0
+end
+
 -- All players have the files, and prepare them when the first match on the map starts.
 function B.sounds(map, names)
     local own, ready = map.on_start, nil
@@ -174,8 +290,12 @@ function B.sounds(map, names)
         if own then own(now) end
     end
     map:on_event("blueprint.sound", function(event)
-        local sound = ready and ready[event.value]
-        if sound then sound:play() end
+        local name, marker, distance = event.value:match("^([^/]+)/([^/]+)/(%d+)$")
+        local sound = ready and ready[name or event.value]
+        local volume = name and loudness(event.match, marker, tonumber(distance)) or 1
+        if not sound or volume == 0 then return end
+        sound:set_volume(volume)
+        sound:play()
     end)
 end
 

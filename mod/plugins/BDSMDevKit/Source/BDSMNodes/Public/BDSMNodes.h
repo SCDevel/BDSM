@@ -68,6 +68,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM|Movement", meta = (BDSMLua = "match:is_moving({Object})", BDSMMover = "Object"))
 	static bool IsObjectMoving(AActor* Object) { return false; }
 
+	/** Turns a light of the level on for all players. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:show({Light})", BDSMLight = "Light"))
+	static void TurnLightOn(AActor* Light) {}
+
+	/** Turns a light of the level off for all players. Lights are on at first. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:hide({Light})", BDSMLight = "Light"))
+	static void TurnLightOff(AActor* Light) {}
+
+	/** Whether a light is on now. */
+	UFUNCTION(BlueprintPure, Category = "BDSM|Lights", meta = (BDSMLua = "not match:is_gate_open({Light})", BDSMLight = "Light"))
+	static bool IsLightOn(AActor* Light) { return true; }
+
 	/** Shows a text at the top of the screen of all players, for three seconds. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Messages", meta = (BDSMLua = "B.message({Text})"))
 	static void ShowMessage(const FString& Text) {}
@@ -88,6 +100,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM|Players", meta = (BDSMLua = "B.name_of({Player})"))
 	static FString GetPlayerName(UBDSMPlayer* Player) { return FString(); }
 
+	/** Where a player is in the game's world, as for Get Marker Place; 0, 0, 0 for one who is not alive. */
+	UFUNCTION(BlueprintPure, Category = "BDSM|Players", meta = (BDSMLua = "B.location({Player})"))
+	static FVector GetPlayerLocation(UBDSMPlayer* Player) { return FVector::ZeroVector; }
+
+	/** Whether a player is in the game and alive. */
+	UFUNCTION(BlueprintPure, Category = "BDSM|Players", meta = (BDSMLua = "B.pawn({Player}) ~= nil"))
+	static bool IsPlayerAlive(UBDSMPlayer* Player) { return false; }
+
 	/** Takes a living player to a marker, whose centre is at their feet. Two players at the same marker get in each other's way. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Players", meta = (BDSMLua = "B.teleport({Player}, {Marker})", BDSMMarker = "Marker"))
 	static void TeleportPlayer(UBDSMPlayer* Player, AActor* Marker) {}
@@ -95,6 +115,13 @@ public:
 	/** Plays a WAV file from the project's folder Sounds for all players. It has no direction. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "match:fire(\"blueprint.sound\", {Sound})", BDSMSound = "Sound"))
 	static void PlaySoundForAll(UPARAM(meta = (GetOptions = "GetSoundNames")) const FString& Sound) {}
+
+	/**
+	 * Plays a WAV file from the project's folder Sounds at a marker. Each player hears it as loud as their distance is at the start.
+	 * @param Distance   how far away nobody hears it any more, in centimetres
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "B.sound_at({Sound}, {Marker}, {Distance})", BDSMSound = "Sound", BDSMMarker = "Marker"))
+	static void PlaySoundAtMarker(UPARAM(meta = (GetOptions = "GetSoundNames")) const FString& Sound, AActor* Marker, double Distance = 3000) {}
 
 	/** Zombies appear in the zone again. Zones are on at first. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Zombies", meta = (BDSMLua = "match:zone({Zone}, true)", BDSMZone = "Zone"))
