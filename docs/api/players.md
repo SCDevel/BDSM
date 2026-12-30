@@ -16,4 +16,4 @@ end
 
 ## `BDSM.on_players(run)`
 
-Calls `run(event, name)` when somebody else joins or leaves, while this player hosts or is a guest. `event` is `"joined"` or `"left"`; `name` can be nil. Those who were there first are not announced.
+Calls `run(event, name)` when somebody else joins or leaves, while this player hosts or is a guest. `event` is `"joined"` or `"left"`; `name` can be nil. Those who were there first are not announced. `run` gets a third value, `change`: for `"joined"`, `change.player` is the player as in `BDSM.players()`.

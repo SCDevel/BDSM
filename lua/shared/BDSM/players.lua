@@ -33,10 +33,10 @@ function players.changes(current, list)
     end
     looks = looks + 1
     local messages, here = {}, {}
-    local function add(one, event)
+    local function add(one, event, player)
         local what = event == "joined" and " joined the game." or " left the game."
         messages[#messages + 1] = { event = event, name = one.name, text = (one.name or "A player") .. what,
-            logged = "A player" .. what }
+            logged = "A player" .. what, player = player }
     end
     for _, player in ipairs(list) do here[player.id] = true end
     -- When the map changes, the game replaces the entries of players who stay.
@@ -61,7 +61,7 @@ function players.changes(current, list)
             one.looks = one.looks + 1
             if one.name or one.looks >= PATIENCE then
                 one.told = true
-                add(one, "joined")
+                add(one, "joined", player)
             end
         end
     end
@@ -105,7 +105,7 @@ local listeners = {}
 
 ---Tells when somebody else joins or leaves the game, while this player hosts or is a guest.
 ---@param run fun(event: string, name: string?, change: table) `event` is "joined" or
----"left"; called on the game thread
+---"left"; `change.player` is as in BDSM.players(), for those who joined; called on the game thread
 function players.on_players(run)
     listeners[#listeners + 1] = run
     if #listeners > 1 then return end

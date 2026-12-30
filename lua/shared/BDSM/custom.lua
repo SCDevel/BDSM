@@ -12,6 +12,7 @@ local map_loader = require("BDSM.map_loader")
 local map_things = require("BDSM.map_things")
 local maps = require("BDSM.maps")
 local messages = require("BDSM.messages")
+local players = require("BDSM.players")
 local UEHelpers = require("UEHelpers")
 local zones = require("BDSM.zones")
 
@@ -64,12 +65,20 @@ local function check_event(name)
     end
 end
 
-local function tell(self, name, value)
+-- `player`: who started it, as in BDSM.players(), if a player did and this is the host.
+local function tell(self, name, value, player)
     for _, part in ipairs(self.parts) do
         for _, run in ipairs(part.events[name] or {}) do
-            core.try("event " .. name, run, { name = name, value = value, match = self })
+            core.try("event " .. name, run, { name = name, value = value, match = self, player = player })
         end
     end
+end
+
+local function fire(self, name, value, player)
+    if not rules(self) then return false end
+    channel.tell(owner .. "/event", name .. (value and "\n" .. value or ""))
+    tell(self, name, value, player)
+    return true
 end
 
 ---Starts an event, for this player and all guests. Only the host can do this.
@@ -79,10 +88,7 @@ end
 function Match:fire(name, value)
     check_event(name)
     if value ~= nil and type(value) ~= "string" then error("the value of an event must be a text", 2) end
-    if not rules(self) then return false end
-    channel.tell(owner .. "/event", name .. (value and "\n" .. value or ""))
-    tell(self, name, value)
-    return true
+    return fire(self, name, value)
 end
 
 ---Lets zombies find their way in a box, also on what a mod placed there.
@@ -138,10 +144,56 @@ function Match:open_gate(name) return set_gate(self, name, true) end
 ---@return boolean found
 function Match:close_gate(name) return set_gate(self, name, false) end
 
--- What a trigger or a button does. Only for the host.
-local function act(what)
+---Whether a gate of the exported map is open now. Guests can ask too.
+---@param name string
+---@return boolean open false if there is no such gate
+function Match:is_gate_open(name) return world_of(self) ~= nil and self.things ~= nil and self.things.open[name] == true end
+
+---Hides an object of the exported map for all players, who can then walk through its place. An object
+---is written in map.json as a gate.
+---@param name string
+---@return boolean found false for guests, and if there is no such object
+function Match:hide(name) return set_gate(self, name, true) end
+
+---Shows it again.
+---@param name string
+---@return boolean found
+function Match:show(name) return set_gate(self, name, false) end
+
+---Switches a zombie zone of the exported map on or off. Zombies that are already there stay.
+---@param name string
+---@param on boolean
+---@return boolean found false for guests, in modes without zombies, and if there is no such zone
+function Match:zone(name, on)
+    if type(name) ~= "string" then error("a zone has a name", 2) end
+    return rules(self) ~= nil and self.zones ~= nil and self.zones:set(name, on == true)
+end
+
+---Takes a player to a marker of the exported map.
+---@param player table from BDSM.players() or an event
+---@param marker string the name of the marker, whose place is where the feet will be
+---@return boolean done false for guests, for players without a living character, and if there is no such marker
+function Match:teleport(player, marker)
+    if type(player) ~= "table" then error("`teleport` needs a player from BDSM.players()", 2) end
+    local to = self:marker(marker)
+    if not to or not rules(self) then return false end
+    if not core.valid(player.controller) then return false end
+    local pawn = player.controller.Pawn
+    if not core.valid(pawn) or not pawn:IsA("/Script/Engine.Character") then return false end
+    map_host.move(pawn, player.controller, to.place, to.yaw)
+    return true
+end
+
+-- What a trigger or a button does, and for whom. Only for the host.
+local function act(what, player)
     if what.opens then match:open_gate(what.opens) end
-    match:fire(what.event)
+    fire(match, what.event, nil, player)
+end
+
+local function player_of(controller)
+    for _, player in ipairs(players.players()) do
+        if core.valid(player.controller) and player.controller:GetFullName() == controller:GetFullName() then return player end
+    end
 end
 
 -- Builds the exported map, and returns whether the match can go on.
@@ -161,7 +213,8 @@ local function build(map)
         changed = function() channel.tell(owner .. "/things", match.things:state()) end,
         pressed = function(index)
             if not host then return channel.tell(owner .. "/press", tostring(index)) end
-            match.things:press(index, UEHelpers.GetPlayerController().Pawn)
+            local controller = UEHelpers.GetPlayerController()
+            match.things:press(index, controller.Pawn, player_of(controller))
         end,
     })
     if host then
@@ -258,7 +311,7 @@ local function watch(id)
     channel.listen(id .. "/press", function(text, controller)
         local index = math.tointeger(tonumber(text))
         if controller and index and match and match.things and rules(match) then
-            match.things:press(index, controller.Pawn)
+            match.things:press(index, controller.Pawn, player_of(controller))
         end
     end)
     channel.listen(id .. "/event", function(text, controller)
@@ -300,7 +353,7 @@ local function add(kind, mod, options, shared)
     local problem = maps.add(shared)
     if problem then error(problem, 3) end
     watch(mod)
-    local entry = setmetatable({ id = options.id, name = shared.name, on_start = options.on_start, events = {} }, Entry)
+    local entry = setmetatable({ mod = mod, id = options.id, name = shared.name, on_start = options.on_start, events = {} }, Entry)
     own[kind][options.id] = entry
     return entry
 end

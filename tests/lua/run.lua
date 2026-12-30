@@ -921,6 +921,7 @@ local function changes(game, ...)
     local texts = {}
     for index, change in ipairs(players.changes(game, list)) do
         texts[index] = change.text
+        same(change.player ~= nil, change.event == "joined")
         same(change.logged:find("^A player ") ~= nil, true)
     end
     return table.concat(texts, "|")

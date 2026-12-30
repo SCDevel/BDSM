@@ -39,12 +39,39 @@ local function add_ground(match, map)
     for _, area in ipairs(areas) do match:walkable({ place = map_loader.place(area.place), size = area.size }) end
 end
 
+-- The zombie zones of the map, by name: what they are made from, and `running` while they are on.
+local Zones = {}
+Zones.__index = Zones
+
+-- Returns whether there is such a zone.
+function Zones:set(name, on)
+    local zone = self.list[name]
+    if not zone then return false end
+    if on and not zone.running then
+        zone.running = self.match:zombie_zone(zone.options)
+    elseif not on and zone.running then
+        local running = zone.running
+        zone.running = nil
+        running:remove()
+    end
+    return true
+end
+
 local function add_zones(match, map)
+    match.zones = setmetatable({ match = match, list = {} }, Zones)
     for _, zone in ipairs(map.zones) do
         local spawns = {}
         for index, spawn in ipairs(zone.spawns) do spawns[index] = map_loader.place(spawn) end
-        match:zombie_zone({ place = map_loader.place(zone.place), size = zone.size, spawns = spawns })
+        match.zones.list[zone.name] = { options = { place = map_loader.place(zone.place), size = zone.size, spawns = spawns } }
+        match.zones:set(zone.name, true)
     end
+end
+
+-- Takes a character to a place, which is where the feet will be.
+function map_host.move(pawn, controller, place, yaw)
+    pawn:K2_SetActorLocation({ X = place.X, Y = place.Y, Z = place.Z + pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() + 5 },
+        false, {}, true)
+    controller:ClientSetRotation({ Pitch = 0, Yaw = yaw, Roll = 0 }, true)
 end
 
 -- The characters of the players who live, each with the player's `controller`.
@@ -53,7 +80,7 @@ local function characters()
     for _, player in ipairs(players.players()) do
         local pawn = core.valid(player.controller) and player.controller.Pawn
         if core.valid(pawn) and pawn:IsA("/Script/Engine.Character") then
-            list[#list + 1] = { pawn = pawn, controller = player.controller, own = player.own }
+            list[#list + 1] = { pawn = pawn, controller = player.controller, own = player.own, player = player }
         end
     end
     return list
@@ -62,7 +89,7 @@ end
 ---@param match table
 ---@param map table from map_loader.build
 ---@param is_ready fun(controller: any): boolean whether a guest's computer has built the map
----@param act fun(trigger: table) does what a trigger does
+---@param act fun(trigger: table, player: table) does what a trigger does, for the player who entered
 function map_host.start(match, map, is_ready, act)
     if match:is_zombies() then
         core.try("the ground of the map", add_ground, match, map)
@@ -83,11 +110,7 @@ function map_host.start(match, map, is_ready, act)
             if one.own or hidden or is_ready(one.controller) or waited[name] > PATIENCE then
                 local start = map.starts[next_start % #map.starts + 1]
                 next_start = next_start + 1
-                -- The place is where the feet are.
-                local place = map_loader.place(start.place)
-                place.Z = place.Z + one.pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() + 5
-                one.pawn:K2_SetActorLocation(place, false, {}, true)
-                one.controller:ClientSetRotation({ Pitch = 0, Yaw = start.yaw, Roll = 0 }, true)
+                map_host.move(one.pawn, one.controller, map_loader.place(start.place), start.yaw)
             else
                 waiting = true
             end
@@ -101,11 +124,11 @@ function map_host.start(match, map, is_ready, act)
         end
         for index, trigger in ipairs(map.triggers) do
             if fired[index] ~= "done" then
-                local place, entered = map_loader.place(trigger.place), false
+                local place, entered = map_loader.place(trigger.place), nil
                 for _, one in ipairs(list) do
-                    if core.valid(one.pawn) and inside(one.pawn:K2_GetActorLocation(), place, trigger.size) then entered = true end
+                    if not entered and core.valid(one.pawn) and inside(one.pawn:K2_GetActorLocation(), place, trigger.size) then entered = one.player end
                 end
-                if entered and not fired[index] then act(trigger) end
+                if entered and not fired[index] then act(trigger, entered) end
                 fired[index] = entered and (trigger.once and "done" or "in") or nil
             end
         end

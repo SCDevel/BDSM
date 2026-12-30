@@ -70,7 +70,7 @@ function Things:set_gate(name, open)
 end
 
 -- Only for the host: a player pressed a button.
-function Things:press(index, pawn)
+function Things:press(index, pawn, player)
     local button = self.map.buttons[index]
     if not button or self.used[index] or not core.valid(pawn) then return end
     local place, at = map_loader.place(button.place), pawn:K2_GetActorLocation()
@@ -80,7 +80,7 @@ function Things:press(index, pawn)
         if self.prompts[index] then self.prompts[index]:close() end
         self.changed()
     end
-    self.fire(button)
+    self.fire(button, player)
 end
 
 local function spawn(world, kind, one)
@@ -98,7 +98,7 @@ end
 ---@param world any
 ---@param map table from map_loader.build
 ---@param host boolean whether this player is in charge
----@param hooks { pressed: fun(index: integer), fire: fun(button: table), changed: fun() } `pressed`: this player
+---@param hooks { pressed: fun(index: integer), fire: fun(button: table, player: table?), changed: fun() } `pressed`: this player
 ---used a button. The others are only for the host: do what a button does, and tell the guests.
 ---@return table things
 function map_things.start(world, map, host, hooks)

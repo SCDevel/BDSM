@@ -105,6 +105,7 @@ An open gate can't be seen, and everyone can walk through. Players who join late
 - `buttons` can't be seen. They have a `text` of up to 40 characters, and start an event when a player uses them. With `"once": false` they can be used again and again.
 - `opens` is the name of a gate that opens at the same time. Triggers can have it too.
 - Your mod can use [`match:open_gate` and `match:close_gate`](../api/maps-and-modes.md#the-match).
+- Objects that your mod hides and shows with `match:hide` and `match:show` are written in the same way, and count as gates.
 
 A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
 

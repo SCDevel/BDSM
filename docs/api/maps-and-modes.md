@@ -69,6 +69,10 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 | `match:place(place)` | turns a place of the exported map into one in the game's world |
 | `match:marker(name)` | a marker of the exported map with its `place` in the game's world, `yaw` and `size`, or nil |
 | `match:open_gate(name)`, `match:close_gate(name)` | opens or closes a [gate](../modding/map-files.md#gates-and-buttons) of the exported map for all players. Only the host or a solo player can do this. Returns `false` for guests or if the gate does not exist |
+| `match:is_gate_open(name)` | whether the gate is open. Guests can ask too |
+| `match:hide(name)`, `match:show(name)` | hides or shows an object of the exported map for all players. Players can walk through a hidden one. In `map.json`, such an object is written [as a gate](../modding/map-files.md#gates-and-buttons). Returns as for gates |
+| `match:teleport(player, marker)` | takes a player to a marker of the exported map. `player` is from [`BDSM.players()`](players.md) or an event. Returns `false` for guests, for a player who is not alive, or if the marker does not exist |
+| `match:zone(name, on)` | switches a zombie zone of the exported map on or off. Zombies that are already there stay. Returns `false` for guests, in modes without zombies, or if the zone does not exist |
 | `match:is_running()` | false once another map is loaded |
 | `match:every(milliseconds, run)` | calls `run` again and again until the match is over, or `run` returns true |
 
@@ -87,7 +91,7 @@ The game doesn't use a spawn that a living player can see. Put spawns behind wal
 
 ## Events
 
-- `map:on_event(name, run)` and `mode:on_event(name, run)`: `run(event)` is called on the computers of all players who have the mod. `event` has the `name`, the `value` and the `match`.
+- `map:on_event(name, run)` and `mode:on_event(name, run)`: `run(event)` is called on the computers of all players who have the mod. `event` has the `name`, the `value` and the `match`. For triggers and buttons, the host also gets the `player` who started them, as in [`BDSM.players()`](players.md); for guests it is nil.
 - `match:fire(name, value?)`: starts an event. `value` is a string. Only the host, or a player who is alone, can do this. It returns false for guests and after the match.
 
 ```lua
