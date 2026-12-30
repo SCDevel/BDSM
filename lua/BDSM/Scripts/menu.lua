@@ -385,6 +385,10 @@ function menu.start(current_session, on_ready)
         local shown = shown_view()
         if shown then shown:tick() end
     end))
+    LoopInGameThreadWithDelay(20, repeated("following a picture", function()
+        local shown = state.live_picture and shown_view()
+        if shown then shown:follow() end
+    end))
     LoopInGameThreadWithDelay(2000, repeated("looking for errors of mods", function() errors.step(session) end))
     LoopInGameThreadWithDelay(100, repeated("doing what mods ask", function()
         answers.step(session, state)

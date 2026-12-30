@@ -122,10 +122,19 @@ function window.rows(state, made)
             local option = find_option(open.mod, fields.label)
             row = option and made.option(option) or { text = "unknown option " .. tostring(fields.label) }
             redraw_after(row)
+        elseif fields.kind == "tiles" then
+            row = { tiles = {}, size = fields.size }
+            for place, tile in ipairs(fields.tiles) do
+                row.tiles[place] = { label = tile.label, file = tile.file, object = tile.object, marked = tile.marked,
+                    press = act("tile" .. place) }
+            end
+        elseif fields.kind == "picture" then
+            row = { picture = fields, follow = fields.live and function(x, y) menu_side.follow_picture(open.key, x, y) end }
         elseif fields.kind == "progress" then
             row = { label = fields.label, progress = function() return menu_side.page_progress(open.key) end }
         else
-            row = { label = fields.label or "", value = fields.value, button = fields.button, title = fields.title }
+            row = { label = fields.label or "", value = fields.value, button = fields.button, title = fields.title,
+                copy = fields.copy }
             if fields.input then made.input(input_name(open, fields.input), fields, row) end
             if fields.press then row.press = act("press") end
             if fields.change then row.less, row.more = act("less"), act("more") end

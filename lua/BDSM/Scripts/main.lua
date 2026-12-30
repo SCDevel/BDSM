@@ -1,7 +1,6 @@
 -- BDSM's own in-game mod: the menu, and what other mods need. Hosting and joining games is
 -- a mod of its own, mods/online_play.
 
-local asset_list = require("asset_list")
 local menu_side = require("menu_side")
 local game = require("BDSM.game")
 local installed = require("BDSM.installed")
@@ -15,16 +14,11 @@ local session = menu_side.session()
 local USAGE = {
     "bdsm settings             open the menu",
     "bdsm restart              restart Bodycam",
-    "bdsm assets [text]        list the game's meshes and materials in data/assets.txt, for map makers",
     "bdsm help                 list these commands",
 }
 
 -- Each command gets a function that shows a line of text.
 local COMMANDS = {
-    assets = function(say, text)
-        if game.now().place ~= "lobby" then return say("This works in the lobby only") end
-        asset_list.write((text or ""):lower(), say)
-    end,
     restart = function(say) game.restart(say) end,
     settings = function() menu.open() end,
     help = function(say)

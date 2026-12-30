@@ -133,7 +133,4 @@ Each `materials` entry replaces the material with the matching `name` in `map.gl
 
 BDSM skips missing meshes and materials and logs their names. An update of Bodycam can remove or change what your map uses.
 
-To get a list of all meshes and materials, enter `bdsm assets` in the console while you are in the main lobby. The command takes a few minutes to write `data/assets.txt`. To list only paths that contain `asylum`, use `bdsm assets asylum`. Each line has these parts, separated by tabs:
-
-- `mesh`, path, middle of its box, size of its box, number of triangles, and `solid` or `open` (no collision). The box centre is measured relative to the mesh's own centre. The box centre and box size are both in centimetres.
-- `material`, path.
+To find meshes and materials, use the DEVKIT page of the mod BDSM DevKit. It shows them with pictures, sizes and paths, and makes them available in Unreal Engine.

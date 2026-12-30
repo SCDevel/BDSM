@@ -44,7 +44,10 @@ end)
 | `page:button(label, button, run, value?)` | a button that calls `run()`, with a value before it |
 | `page:buttons(label, buttons, value?)` | several buttons; each is `{ text = "KICK", run = function() end }` |
 | `page:input(name, label, hint?, secret?)` | a text field; returns what the player typed so far |
+| `page:copy(label, text)` | a text that the player can select and copy with Ctrl+C |
 | `page:progress(label, read)` | a bar; `read()` returns the part that is done, from 0 to 1, and a text. One per page |
+| `page:tiles(items, run, size?)` | a grid of pictures with names; see [Pictures](#pictures) |
+| `page:picture(picture, width, height, update?)` | a large picture |
 | `page:toggle(label, value, run)` | a box to tick; calls `run(value)` |
 | `page:number(label, value, limits, run)` | a number with - and +; `limits` is `{ min = 0, max = 9, step = 1 }` |
 | `page:choice(label, value, choices, run)` | one of several texts; calls `run(value)` |
@@ -54,6 +57,21 @@ end)
 What is typed into an `input` reaches your mod with the next press on any button of the page: `draw` runs with the new text first, and then the button's `run`. `name` tells the fields of a page apart. The tablet can't take typed text; it shows a button that opens the page on the screen instead.
 
 `toggle`, `number` and `choice` are not saved: your mod keeps their value. Use an option for what should be kept.
+
+## Pictures
+
+```lua
+page:tiles({
+    { label = "Red", picture = BDSM.file("my-mod", "red.png") },
+    { label = "Blue", picture = BDSM.file("my-mod", "blue.png"), marked = true },
+}, function(index) chosen = index end)
+```
+
+`picture` is the path of a PNG file. A tile without one, or whose file doesn't exist, stays dark. `marked` tiles stand out. `size` is the width of a picture; 160 if left out. Tiles show a square: of a wider picture, only the left part is visible.
+
+`page:picture` shows a PNG file or a texture of the game, such as a render target that your mod draws to. With `update(x, y)`, your mod can change a render target while the player looks at it: it is called up to 50 times a second, with how far the mouse was dragged across the picture since the last call. A page can have one picture with `update`.
+
+Unreal deletes objects that only Lua knows, about once a minute, and the game can hang when your mod then uses a deleted render target. Let an object in the game hold it, for example with `SetTextureParameterValue` of a material instance on one of your actors.
 
 To add a page next to MODS and the others instead, see [Menu page](menu-page.md).
 

@@ -28,6 +28,9 @@ local PASS_THROUGH = 3 -- visible, but gets no clicks, and neither does what it 
 local TEXT_SIZE, TITLE_SIZE, CHILD_SIZE = 22, 26, 20
 local INDENT, NESTED_INDENT = 56, 84
 local PROGRESS_WIDTH = 800.0
+local CLIP = 1 -- to its own edges
+local ANYWHERE = 1 -- lines may break inside of words
+local TILE_TEXT, TILE_LINES = 13, 46.0 -- two lines
 
 -- Buttons can only call engine functions, so each one calls this harmless
 -- function on itself, and the hook below finds out which button it was.
@@ -165,12 +168,12 @@ function View:action(run)
     end
 end
 
-function View:input(row)
+function View:text_field(text, hint, width)
     local box = create("SizeBox", self.tree)
-    box:SetWidthOverride(420.0)
+    box:SetWidthOverride(width)
     local input = create("EditableTextBox", self.tree)
-    input:SetText(FText(self.state[row.input] or ""))
-    input:SetHintText(FText(row.hint or ""))
+    input:SetText(FText(text))
+    input:SetHintText(FText(hint))
     -- The game's style writes in light grey on white. It only counts before the field
     -- is shown.
     local style = input.WidgetStyle
@@ -181,7 +184,13 @@ function View:input(row)
         style.TextStyle.ColorAndOpacity.SpecifiedColor, style.TextStyle.ColorAndOpacity.ColorUseRule = BLACK, 0
     end
     box:SetContent(input)
-    self.inputs[row.input], self.typed[row.input] = input, self.state[row.input] or ""
+    return box, input
+end
+
+function View:input(row)
+    local text = self.state[row.input] or ""
+    local box, input = self:text_field(text, row.hint or "", 420.0)
+    self.inputs[row.input], self.typed[row.input] = input, text
     return box
 end
 
@@ -192,6 +201,91 @@ function View:read_inputs()
         local text = input:IsValid() and input:GetText():ToString()
         if text and text ~= self.typed[name] then self.state[name], self.typed[name] = text, text end
     end
+end
+
+-- Pictures from files, by path. The engine forgets those that nothing shows anymore.
+local textures = {}
+
+local function find_texture(picture)
+    if picture.object then return StaticFindObject(picture.object) end
+    if not picture.file then return nil end
+    local known = textures[picture.file]
+    if known and known:IsValid() then return known end
+    local file = io.open(picture.file, "rb")
+    if not file then return nil end
+    file:close()
+    local library = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    textures[picture.file] = library:ImportFileAsTexture2D(UEHelpers.GetWorld(), picture.file)
+    return textures[picture.file]
+end
+
+-- A picture as high as its place. What is wider is cut off on the right.
+function View:picture(picture, width, height)
+    local place = create("SizeBox", self.tree)
+    place:SetWidthOverride(width)
+    place:SetHeightOverride(height)
+    local canvas = create("CanvasPanel", self.tree)
+    canvas:SetClipping(CLIP)
+    place:SetContent(canvas)
+    local texture = find_texture(picture)
+    local image = create("Image", self.tree)
+    local wide = width
+    if texture and texture:IsValid() then
+        image:SetBrushResourceObject(texture)
+        if picture.file then wide = height * texture:Blueprint_GetSizeX() / texture:Blueprint_GetSizeY() end
+    else
+        image:SetColorAndOpacity(BACKGROUND)
+    end
+    canvas:AddChildToCanvas(image):SetSize({ X = wide, Y = height })
+    return place
+end
+
+function View:tiles(row)
+    local whole = create("WrapBox", self.tree)
+    whole:SetInnerSlotPadding({ X = 8.0, Y = 8.0 })
+    for _, tile in ipairs(row.tiles) do
+        local lines = create("VerticalBox", self.tree)
+        lines:AddChildToVerticalBox(self:picture(tile, row.size, row.size))
+        local width = create("SizeBox", self.tree)
+        width:SetWidthOverride(row.size - 4.0)
+        width:SetClipping(CLIP)
+        local text = self:text(tile.label, TILE_TEXT)
+        width:SetHeightOverride(TILE_LINES)
+        text:SetAutoWrapText(true)
+        text.WrappingPolicy = ANYWHERE
+        width:SetContent(text)
+        lines:AddChildToVerticalBox(width):SetPadding(margin(2, 4))
+        local button = self:button(lines, tile.marked and ACCENT or BUTTON, self:action(tile.press))
+        self.row_buttons[#self.row_buttons + 1] = button:GetAddress()
+        whole:AddChildToWrapBox(button)
+    end
+    return whole
+end
+
+-- A large picture. With `follow`, the mod draws it, and the player can drag it.
+function View:large_picture(row)
+    local picture = self:picture(row.picture, row.picture.width, row.picture.height)
+    if not row.follow then return picture end
+    local button = self:button(picture, BUTTON, function() end)
+    self.row_buttons[#self.row_buttons + 1] = button:GetAddress()
+    self.live, self.state.live_picture = { button = button, follow = row.follow }, true
+    local line = create("HorizontalBox", self.tree) -- or the button would be as wide as the page
+    line:AddChildToHorizontalBox(button)
+    return line
+end
+
+-- Call many times a second while the menu is shown and `state.live_picture` is set.
+function View:follow()
+    local live = self.live
+    if not live or not live.button:IsValid() then return end
+    local x, y, at = 0, 0, nil
+    if live.button:IsPressed() then
+        at = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary"):GetMousePositionOnViewport(UEHelpers.GetWorld())
+        at = { X = at.X, Y = at.Y }
+        if live.at then x, y = at.X - live.at.X, at.Y - live.at.Y end
+    end
+    live.at = at
+    live.follow(x, y)
 end
 
 -- A text with a bar below it, which `tick` moves without drawing the page again.
@@ -242,6 +336,8 @@ function View:row(row, first)
         return text
     end
     if row.progress then return self:progress(row) end
+    if row.tiles then return self:tiles(row) end
+    if row.picture then return self:large_picture(row) end
     if row.section then
         local button = self:button(
             self:arrow_label(row.section, TEXT_SIZE, row.open), SECTION_ROW, self:action(row.press), nil, true)
@@ -274,6 +370,12 @@ function View:row(row, first)
             self:arrow_label(row.unfold_label or "SETTINGS", CHILD_SIZE, row.open), BUTTON, self:action(row.unfold), nil, true))
     end
     if row.input then add(self:input(row)) end
+    if row.copy then
+        local box, field = self:text_field(row.copy, "", 900.0)
+        field:SetIsReadOnly(true)
+        field.SelectAllTextWhenFocused = true
+        add(box)
+    end
     if row.less then add_button("-", row.less) end
     if row.value and (row.button or row.ticked ~= nil or not row.press) then add(self:text(row.value, size)) end
     if row.ticked ~= nil then
@@ -362,6 +464,7 @@ function View:show(message)
     local page = self:find_page()
     window.show_page(state, page.key and page or nil, page.mod)
     self.inputs, self.typed, self.moving = {}, {}, nil
+    self.live, state.live_picture = nil, nil
     self:navigate()
     local open = state.window
     local offset = self.content:GetScrollOffset()

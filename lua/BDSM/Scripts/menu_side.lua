@@ -65,6 +65,16 @@ function menu_side.page_progress(key)
     return now and tonumber(now.part) or 0.0, now and now.text or ""
 end
 
+-- Tells a mod that the player sees the picture on its page, and how far the mouse was dragged
+-- across it since the last time.
+local pictures = {}
+function menu_side.follow_picture(key, x, y)
+    local now = pictures[key] or { count = 0, x = 0, y = 0 }
+    pictures[key] = now
+    now.count, now.x, now.y = now.count + 1, now.x + x, now.y + y
+    core.set(core.page_variable(key, "picture"), core.pack(now))
+end
+
 -- Differs after the mod wants its page drawn again.
 function menu_side.page_changes(key) return core.get(core.page_variable(key, "changed")) or 0 end
 

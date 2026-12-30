@@ -13,7 +13,7 @@ local options = require("BDSM.options")
 
 local page = {}
 
-local INTERVAL = 50 -- milliseconds
+local INTERVAL, PICTURE_INTERVAL = 50, 20 -- milliseconds
 
 ---What a mod's page can show. `draw` gets one and adds rows to it, from top to bottom.
 ---Texts that a `run` function returns are shown at the bottom of the menu.
@@ -93,6 +93,47 @@ function Page:input(name, label, hint, secret)
     local text = self.inputs[name] or ""
     add(self, { kind = "row", label = plain(label), input = name, hint = plain(hint or ""), secret = secret == true or nil })
     return text
+end
+
+---A text that the player can select and copy with Ctrl+C.
+---@param label string
+---@param text string
+function Page:copy(label, text) add(self, { kind = "row", label = plain(label), copy = plain(text) }) end
+
+-- A PNG file, or a texture that is in the game, such as a render target.
+local function source(fields, picture)
+    if type(picture) == "string" then
+        fields.file = picture
+    elseif core.valid(picture) then
+        fields.object = picture:GetFullName():match("%S+$")
+    end
+    return fields
+end
+
+---A grid of pictures with a name below each. Pressing one calls `run`. Pictures are squares:
+---of a wider one, the left part is shown.
+---@param items { label: string, picture?: string, marked?: boolean }[] `picture` is the
+---path of a PNG file; `marked` ones stand out
+---@param run fun(index: integer): string? gets the place in `items`
+---@param size? number how wide a picture is; 160 if left out
+function Page:tiles(items, run, size)
+    local tiles, runs = {}, {}
+    for index, item in ipairs(items) do
+        tiles[index] = source({ label = plain(item.label), marked = item.marked == true or nil }, item.picture)
+        runs["tile" .. index] = function() return run(index) end
+    end
+    add(self, { kind = "tiles", tiles = tiles, size = size or 160 }, runs)
+end
+
+---A large picture: the path of a PNG file, or a texture of the game.
+---@param picture string|UObject
+---@param width number
+---@param height number
+---@param update? fun(x: number, y: number) called many times a second while the player sees
+---the picture, with how far the mouse was dragged across it. One per page.
+function Page:picture(picture, width, height, update)
+    self.update = update or self.update
+    add(self, source({ kind = "picture", width = width, height = height, live = update ~= nil or nil }, picture))
 end
 
 ---A bar that shows how much is done. It moves without drawing the page again. One per page.
@@ -183,6 +224,8 @@ function Page:presets() add(self, { kind = "presets" }) end
 function page.serve(key, mod, draw, has_tabs)
     local ASK, ANSWER, CHANGED, MOVED = core.page_variable(key, "ask"), core.page_variable(key, "answer"),
         core.page_variable(key, "changed"), core.page_variable(key, "progress")
+    local PICTURE = core.page_variable(key, "picture")
+    local following = false
     local current, drawings, last, inputs, note = nil, 0, nil, {}, nil
 
     local function draw_page(wanted)
@@ -198,6 +241,23 @@ function page.serve(key, mod, draw, has_tabs)
         if ok then return result end
         print(("[%s] %s: %s\n"):format(mod.id, what, tostring(result)))
         return nil, true
+    end
+
+    -- Lets the page update its picture while the player sees it.
+    local function follow()
+        if following then return end
+        following = true
+        local last, last_x, last_y = nil, 0, 0
+        LoopInGameThreadWithDelay(PICTURE_INTERVAL, function()
+            local seen = core.unpack(core.get(PICTURE))
+            if not seen or seen.count == last then return end
+            local x, y = seen.x - last_x, seen.y - last_y
+            local first = not last
+            last, last_x, last_y = seen.count, seen.x, seen.y
+            if first or not current or not current.update then return end
+            local _, broken = safely("page, picture", current.update, x, y)
+            if broken then current.update = nil end
+        end)
     end
 
     -- Returns what a press does, or nil, and a message if the player has to press again.
@@ -252,6 +312,7 @@ function page.serve(key, mod, draw, has_tabs)
             new = { tabs = {}, rows = { { kind = "text", label = "This page could not be shown. See data/ue4ss/UE4SS.log." } }, actions = {} }
         end
         current = new
+        if new.update then follow() end
         if failed then message = "Action failed. See data/ue4ss/UE4SS.log." end
         if type(message) ~= "string" then message = note end
         note = nil

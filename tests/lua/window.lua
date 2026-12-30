@@ -39,7 +39,7 @@ function widget_methods:GetScrollOffset() return self.offset or 0.0 end
 function widget_methods:SetScrollOffset(offset) self.offset = offset end
 function widget_methods:ScrollToStart() self.offset = 0.0 end
 function widget_methods:SetBackgroundColor(color) self.color = color end
-for _, name in ipairs({ "AddChild", "AddChildToHorizontalBox", "AddChildToVerticalBox", "AddChildToOverlay" }) do
+for _, name in ipairs({ "AddChild", "AddChildToHorizontalBox", "AddChildToVerticalBox", "AddChildToOverlay", "AddChildToWrapBox", "AddChildToCanvas" }) do
     widget_methods[name] = function(self, child)
         self.children[#self.children + 1] = child
         return widget("Slot")
@@ -400,6 +400,67 @@ state.download = nil
 BDSM.open_menu("radar")
 same(require("menu_side").page_to_open(), "RADAR")
 same(require("menu_side").page_to_open(), "")
+
+-- Pictures: tiles to press, and one that the mod draws while the player sees it.
+do
+    local file = os.tmpname()
+    local imported, pressed_tile, moved_x, updates = 0, nil, 0, 0
+    local find_object = StaticFindObject
+    local texture = widget("Texture")
+    function StaticFindObject(path)
+        if path:find("KismetRenderingLibrary", 1, true) then
+            return { ImportFileAsTexture2D = function(_, _, name)
+                same(name, file)
+                imported = imported + 1
+                texture.Blueprint_GetSizeX, texture.Blueprint_GetSizeY = function() return 640 end, function() return 256 end
+                return texture
+            end }
+        end
+        if path:find("WidgetLayoutLibrary", 1, true) then
+            return { GetMousePositionOnViewport = function() return { X = moved_x, Y = 0 } end }
+        end
+        if path == "/Engine/Transient.Target_1" then return texture end
+        return find_object(path)
+    end
+    local target = { IsValid = function() return true end, GetFullName = function() return "TextureRenderTarget2D /Engine/Transient.Target_1" end }
+    local turned_by = 0
+    BDSM.menu_page("hud", "Pictures", function(page)
+        page:tiles({ { label = "One", picture = file }, { label = "Two", marked = true }, { label = "Three", picture = file .. "-none" } },
+            function(index) pressed_tile = index return "Tile " .. index end)
+        page:copy("Path", "/Game/A")
+        page:picture(target, 320, 200, function(x) updates, turned_by = updates + 1, turned_by + x end)
+    end)
+    steps()
+    menu.page = "PICTURES"
+    menu:show()
+    steps()
+    shows("Three")
+    shows("/Game/A")
+    same(imported, 1)
+    press("Two")
+    steps()
+    same(pressed_tile, 2)
+    same(menu.message.text, "Tile 2")
+    same(imported, 1) -- known by now
+    same(state.live_picture, true)
+    local held = false
+    widget_methods.IsPressed = function() return held end
+    for _, at in ipairs({ 10, 25, 40 }) do
+        menu:follow()
+        held, moved_x = true, at
+        steps(1)
+    end
+    menu:follow()
+    steps(1)
+    same(turned_by, 30)
+    same(updates, 3)
+    steps(5)
+    same(updates, 3) -- not while the menu is closed
+    menu:select("MODS")
+    same(state.live_picture, nil)
+    StaticFindObject = find_object
+    os.remove(file)
+end
 
 local errors = 0
 for _, line in ipairs(log) do

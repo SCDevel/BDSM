@@ -50,7 +50,6 @@ F10 opens the console.
 | `bdsm lobby` | host only: take everyone in the match back to the main lobby |
 | `bdsm leave` | go back to the main lobby |
 | `bdsm maps` | list maps and their modes |
-| `bdsm assets [text]` | for [map makers](../modding/map-files.md): list the game's meshes and materials in `data/assets.txt` |
 | `bdsm restart` | close Bodycam and start it again |
 | `bdsm settings` | open the menu |
 | `bdsm help` | list the commands, also those of mods |
