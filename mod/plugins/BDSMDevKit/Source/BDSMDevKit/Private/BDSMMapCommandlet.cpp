@@ -1,6 +1,7 @@
 #include "BDSMMapCommandlet.h"
 
 #include "BDSMMapLibrary.h"
+#include "BDSMProject.h"
 #include "Editor.h"
 #include "FileHelpers.h"
 #include "Misc/PackageName.h"
@@ -42,6 +43,11 @@ int32 UBDSMMapCommandlet::Main(const FString& Params)
 	TArray<FBDSMProblem> Problems;
 	if (bExport) UBDSMMapLibrary::ExportMap(Mod, Problems);
 	else Problems = UBDSMMapLibrary::CheckMap();
+	if (FParse::Param(*Params, TEXT("Install")) && !Problems.ContainsByPredicate([](const FBDSMProblem& One) { return One.bError; }))
+	{
+		const FString Refused = BDSMProject::AskToInstall();
+		if (!Refused.IsEmpty()) Problems.Add({ true, Refused, nullptr });
+	}
 	int32 Errors = 0;
 	for (const FBDSMProblem& One : Problems)
 	{

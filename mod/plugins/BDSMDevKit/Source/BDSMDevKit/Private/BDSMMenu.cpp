@@ -5,12 +5,16 @@
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
 #include "BDSMMapLibrary.h"
+#include "BDSMProject.h"
+#include "Containers/Ticker.h"
 #include "ContentBrowserModule.h"
+#include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "IContentBrowserSingleton.h"
 #include "IPlacementModeModule.h"
 #include "ISettingsModule.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Logging/MessageLog.h"
 #include "Logging/TokenizedMessage.h"
 #include "MessageLogInitializationOptions.h"
@@ -27,10 +31,27 @@
 
 static const FName Name(TEXT("BDSMDevKit"));
 
-static void Notify(const FText& Text, bool bGood)
+/** Shows the actor or node that a problem is about. */
+static void Show(TWeakObjectPtr<const UObject> Object)
+{
+	if (const AActor* Actor = Cast<AActor>(Object.Get()))
+	{
+		GEditor->SelectNone(false, true);
+		GEditor->SelectActor(const_cast<AActor*>(Actor), true, true);
+		GEditor->MoveViewportCamerasToActor(*const_cast<AActor*>(Actor), false);
+	}
+	else if (Object.IsValid()) FKismetEditorUtilities::BringKismetToFocusAttentionOnObject(Object.Get());
+}
+
+static void Notify(const FText& Text, bool bGood, const UObject* About = nullptr)
 {
 	FNotificationInfo Info(Text);
 	Info.ExpireDuration = 6;
+	if (About)
+	{
+		Info.Hyperlink = FSimpleDelegate::CreateStatic(&Show, TWeakObjectPtr<const UObject>(About));
+		Info.HyperlinkText = LOCTEXT("ShowProblem", "Show the first problem");
+	}
 	if (const TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info))
 		Item->SetCompletionState(bGood ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
 }
@@ -44,9 +65,15 @@ static void Report(const TArray<FBDSMProblem>& Problems, const FText& Summary, b
 		const TSharedRef<FTokenizedMessage> Message = One.bError ? Log.Error() : Log.Warning();
 		if (One.Actor) Message->AddToken(FUObjectToken::Create(One.Actor, FText::FromString(One.Actor->GetActorLabel())));
 		Message->AddToken(FTextToken::Create(FText::FromString(One.Text)));
+		if (One.Node) Message->AddToken(FActionToken::Create(LOCTEXT("ShowNode", "Show"), LOCTEXT("ShowNodeHelp", "Opens the Level Blueprint at this node"),
+			FOnActionTokenExecuted::CreateStatic(&Show, TWeakObjectPtr<const UObject>(One.Node))));
 	}
+	// Errors come first, because they stop the export.
+	const auto Find = [&Problems](bool bError) { return Problems.FindByPredicate([bError](const FBDSMProblem& One) { return One.bError == bError && (One.Actor || One.Node); }); };
+	const FBDSMProblem* First = Find(true) ? Find(true) : Find(false);
+	const UObject* About = !First ? nullptr : First->Actor ? static_cast<const UObject*>(First->Actor) : First->Node.Get();
 	if (!Problems.IsEmpty()) Log.Open(EMessageSeverity::Info, true);
-	Notify(Summary, bGood);
+	Notify(Summary, bGood, About);
 }
 
 static void Check()
@@ -57,12 +84,34 @@ static void Check()
 		: FText::Format(LOCTEXT("Problems", "{0} {0}|plural(one=problem,other=problems) found"), Problems.Num()), bGood);
 }
 
-static void Export()
+static bool ExportLevel()
 {
 	TArray<FBDSMProblem> Problems;
 	const bool bGood = UBDSMMapLibrary::ExportMap(FString(), Problems);
 	Report(Problems, bGood ? FText::Format(LOCTEXT("Exported", "Exported to {0}"), FText::FromString(UBDSMMapLibrary::GetDefaultModFolder()))
 		: LOCTEXT("NotExported", "The map was not exported"), bGood);
+	return bGood;
+}
+
+static void Export() { ExportLevel(); }
+
+static void ExportAndInstall()
+{
+	if (!ExportLevel()) return;
+	const FString Refused = BDSMProject::AskToInstall();
+	if (!Refused.IsEmpty()) return Notify(FText::FromString(Refused), false);
+	static FTSTicker::FDelegateHandle Waiting; // only one at a time
+	FTSTicker::RemoveTicker(Waiting);
+	Waiting = FTSTicker::GetCoreTicker().AddTicker(TEXT("BDSMInstall"), 0.5f, [Until = FPlatformTime::Seconds() + 15](float)
+	{
+		FString Problem;
+		const BDSMProject::EInstall Result = BDSMProject::GetInstall(Problem);
+		if (Result == BDSMProject::EInstall::Done) Notify(LOCTEXT("Installed", "Installed. Restart Bodycam from the MODS page to play the new version."), true);
+		else if (Result == BDSMProject::EInstall::Failed) Notify(FText::Format(LOCTEXT("NotInstalled", "The mod was not installed: {0}"), FText::FromString(Problem)), false);
+		else if (FPlatformTime::Seconds() < Until) return true;
+		else Notify(LOCTEXT("InstallLater", "BDSM installs the map when it starts the next time."), true);
+		return false;
+	});
 }
 
 static void ShowAssets()
@@ -87,6 +136,7 @@ static void Fill(UToolMenu* Menu)
 	};
 	Add(TEXT("Check"), LOCTEXT("Check", "Check Map"), LOCTEXT("CheckHelp", "Lists what would not work in the game"), TEXT("Icons.Check"), &Check);
 	Add(TEXT("Export"), LOCTEXT("Export", "Export Map"), LOCTEXT("ExportHelp", "Checks the map and writes it to the folder map of this project"), TEXT("Icons.Save"), &Export);
+	Add(TEXT("Install"), LOCTEXT("Install", "Export And Install"), LOCTEXT("InstallHelp", "Exports the map and updates the mod in your BDSM folder"), TEXT("Icons.Import"), &ExportAndInstall);
 	Add(TEXT("Assets"), LOCTEXT("Assets", "Bodycam Assets"), LOCTEXT("AssetsHelp", "Shows the game's meshes and materials in the Content Browser"), TEXT("Icons.FolderOpen"), &ShowAssets);
 	Add(TEXT("Settings"), LOCTEXT("Settings", "Settings"), LOCTEXT("SettingsHelp", "Opens the settings of BDSM DevKit"), TEXT("Icons.Settings"), &ShowSettings);
 }

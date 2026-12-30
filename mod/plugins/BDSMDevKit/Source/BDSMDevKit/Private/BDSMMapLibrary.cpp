@@ -31,7 +31,7 @@ static FString TranslateBlueprint(UWorld* World, TArray<FBDSMProblem>& Problems,
 	for (const FBDSMNodeProblem& One : Own.Problems)
 	{
 		const FString Title = One.Node ? One.Node->GetNodeTitle(ENodeTitleType::ListView).ToString() : FString();
-		Problems.Add({ true, FString::Printf(TEXT("Level Blueprint: '%s' %s"), *Title, *One.Text), nullptr });
+		Problems.Add({ true, FString::Printf(TEXT("Level Blueprint: '%s' %s"), *Title, *One.Text), nullptr, One.Node });
 	}
 	if (Own.Problems.IsEmpty() && Blueprint->Status == BS_Error) Problems.Add({ true, TEXT("The Level Blueprint has errors. Compile it to see them"), nullptr });
 	if (Sounds) *Sounds = Own.Sounds;

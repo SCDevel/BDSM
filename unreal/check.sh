@@ -11,10 +11,12 @@ trap 'rm -r "$out"' EXIT
 # A new project, as the DEVKIT page makes it.
 new=$out/projects/check-map
 ./new.sh "$new" || fail "no project can be made"
-./export.sh "$new"; project=$?
+mkdir -p "$out/data/devkit"
+./export.sh "$new" "$out"; project=$?
 for file in mod.toml Scripts/main.lua map/map.glb map/map.json; do [ -s "$out/example-map/$file" ] || fail "no $file"; done
 [ $project = 0 ] || fail "a new project can't be exported"
 for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file in a new project"; done
+[ -f "$new/.install" ] && [ "$(cat "$out/data/devkit/install.txt")" = check-map ] || fail "BDSM is not asked to install a project"
 # Blueprints: Unreal runs them, and Lua runs their scripts.
 if command -v lua >/dev/null; then
     log=$out/blueprints.log

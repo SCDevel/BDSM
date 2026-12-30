@@ -8,6 +8,8 @@
 class ABDSMGameAsset;
 
 /** Something that the check found. */
+class UEdGraphNode;
+
 USTRUCT(BlueprintType)
 struct FBDSMProblem
 {
@@ -23,6 +25,10 @@ struct FBDSMProblem
 	/** What it is about, or empty. */
 	UPROPERTY(BlueprintReadOnly, Category = "BDSM")
 	TObjectPtr<AActor> Actor;
+
+	/** The node of the Level Blueprint that it is about, or empty. */
+	UPROPERTY()
+	TObjectPtr<const UEdGraphNode> Node;
 };
 
 /** For Editor Utility Blueprints and Python. Each works with the level that is open in the editor. */

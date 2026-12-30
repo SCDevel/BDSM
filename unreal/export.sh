@@ -2,8 +2,9 @@
 # export.sh <level> <mod folder>   checks a level of the development project and exports it, without a window
 # export.sh <level>                only checks it
 # export.sh <project folder>       exports the level Levels/Map of a project from BDSM
+# export.sh <project folder> <BDSM folder>   also asks BDSM to install it
 # Example: ./export.sh /Game/Example/Example ../BDSM/mods/example-map
-[ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,5s/^# //p' "$0"; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,6s/^# //p' "$0"; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 UE=${UE:-$HOME/UnrealEngine/5.7.4}
 log=$(mktemp -t bdsm-export-XXXX.log)
@@ -13,7 +14,8 @@ case $1 in
         project=$here/Development.uproject level=$1
         # Materials are drawn onto textures. A check alone doesn't need the graphics card.
         if [ -n "$2" ]; then args=("${export[@]}" "-Mod=$(realpath -m "$2")"); else args=(-nullrhi); fi ;;
-    *) project=$(realpath "$1"/*.uproject) level=/Game/Levels/Map args=("${export[@]}" -Export) ;;
+    *) project=$(realpath "$1"/*.uproject) level=/Game/Levels/Map args=("${export[@]}" -Export)
+        [ -n "$2" ] && args+=(-Install "-BDSMFolder=$(realpath "$2")") ;;
 esac
 # Without -notracethreading, about 1 of 10 starts crashes in the thread of Unreal's profiler.
 "$UE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$project" -run=BDSMMap "-Map=$level" "${args[@]}" \

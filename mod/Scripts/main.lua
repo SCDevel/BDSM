@@ -18,3 +18,4 @@ local refresh = BDSM.menu_page("devkit", "DEVKIT", function(page)
     shown.page.draw(page)
 end)
 for _, part in ipairs(PARTS) do part.page.refresh = refresh end
+require("installing")

@@ -145,7 +145,24 @@ package.loaded["BDSM.actions"] = { ask = function(action, details, done)
     local answer = answers[details.request or action] or { true, "Done." }
     done(answer[1], answer[2])
 end }
+local function ask_from_unreal(id)
+    local file = assert(io.open(ROOT .. "install.txt", "w"))
+    file:write(id)
+    file:close()
+end
+ask_from_unreal("before-the-start")
 dofile("mod/Scripts/main.lua")
+
+-- Unreal asks to install a project. What was asked before the start, BDSM.exe has done.
+pass(1)
+same(#asked, 0)
+ask_from_unreal("my-map")
+pass(2)
+same(#asked, 1)
+same(asked[1].details.request .. asked[1].details.id, "install-projectmy-map")
+same(refreshed, "Done.")
+same(read("install.txt"), nil)
+asked = {}
 
 -- The page, as rows with what they do.
 local typed, texts, rows = "", {}, {}

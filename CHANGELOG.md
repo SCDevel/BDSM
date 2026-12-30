@@ -4,6 +4,8 @@
 
 It needs a BDSM that is newer than 9.4.1-beta.3.
 
+- **Export And Install** in the **BDSM** menu of Unreal exports the map and updates the mod in one step.
+- Problems of a Level Blueprint have a link to the node, and the message after a check has a link to the first problem.
 - Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.
 - Animate objects with Unreal's Level Sequences, and start them with Play Sequence.
 - New item BDSM Character: one of Bodycam's own characters or other animated meshes, with one of the game's animations. Update the asset list on the DEVKIT page once to choose them.

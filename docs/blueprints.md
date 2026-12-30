@@ -12,7 +12,7 @@ The template **Unreal: map** has an example: its button opens the gate after two
 2. Right-click in the graph and add its event, **On Used** or **On Entered**.
 3. Right-click and choose nodes from the category **BDSM**. For a node that needs something from the level, such as a gate, drag it from the Outliner into the graph and connect it.
 4. Select **Compile**. Nodes that can't work in Bodycam are marked, with the reason. The export stops until they are fixed.
-5. Select **Export Map** in the **BDSM** menu, and **UPDATE** on the project's page in the game.
+5. Select **Export And Install** in the **BDSM** menu, and restart the game from the MODS page.
 
 What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log` with `[Blueprint]` in front.
 

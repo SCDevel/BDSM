@@ -68,8 +68,8 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Character | one of Bodycam's own [characters](#characters) or other animated meshes |
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
-4. Select **Export Map**. The map is written to the folder `map` of your project.
-5. In the game, select **INSTALL** or **UPDATE** on the project's page, turn the mod on, restart the game and choose the map under PLAY.
+4. Select **Export And Install**. It writes the map to the folder `map` of your project, and puts the mod into your `mods` folder: at once if the game runs, or else when BDSM starts the next time. **Export Map** only does the first part.
+5. The first time, turn the mod on under MODS. Restart the game from that page, and choose the map under PLAY.
 
 The name in the Outliner is the name in your script. An export only replaces the folder `map` and `Scripts/blueprint.lua`, so your changes to `Scripts/main.lua` stay.
 
@@ -98,7 +98,7 @@ To open it, enter its name under **Opens Gate** in a button or trigger, use **Op
 
 ### Characters
 
-A BDSM Character shows one of Bodycam's animated meshes, such as a person, and can play one of the game's animations. It is only scenery: it doesn't walk, fight or take damage.
+A BDSM Character shows one of Bodycam's animated meshes, such as a person, and can play one of the game's animations. It is only scenery: it doesn't walk or react, can't be hit, and players walk through it.
 
 1. In the game, make or update the **Asset list for Unreal** on the page ASSETS. Lists from older versions have no characters.
 2. Place a **BDSM Character** in the level, and choose its **Mesh** in the Details panel. Then choose an **Animation**. The list only offers animations for the same skeleton.
