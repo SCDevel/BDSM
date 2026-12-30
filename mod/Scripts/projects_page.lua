@@ -10,10 +10,7 @@ local projects_page = {}
 local TEMPLATES = {
     { id = "lua-empty", name = "Lua: empty" },
     { id = "lua-examples", name = "Lua: with examples" },
-}
-local MODES = {
-    { "tdm", "Team Deathmatch" }, { "dm", "Deathmatch" }, { "gg", "Gun Game" }, { "hp", "Hardpoint" },
-    { "vs", "Versus" }, { "bb", "Body Bomb" }, { "wm", "Wingman" }, { "zb", "Zombies" },
+    { id = "unreal-map", name = "Unreal: map" },
 }
 local EVERYONE, PLAYER = "Everyone", "Only the player"
 
@@ -99,12 +96,6 @@ local function draw_details(page, project)
     page:choice("Who needs the mod", now("required") and EVERYONE or PLAYER, { EVERYONE, PLAYER }, function(new)
         draft.required = new == EVERYONE
     end)
-    if now("required") then
-        page:group("Modes in which everyone needs it", #now("modes") == 0 and "All" or nil)
-        for _, mode in ipairs(MODES) do
-            page:toggle(mode[2], has(now("modes"), mode[1]), function(on) draft.modes = with(now("modes"), mode[1], on) end)
-        end
-    end
     draw_needs(page, project, now("needs"))
     page:group("Start without a restart")
     page:toggle("Players can turn it on in the main lobby", now("live_start"), function(on) draft.live_start = on end)
@@ -112,7 +103,7 @@ local function draw_details(page, project)
     page:group("Changes", next(draft) and "Not saved" or nil)
     page:buttons("mod.toml", {
         { text = "SAVE", run = function()
-            local details = { modes = draft.modes, needs = draft.needs, live_start = draft.live_start }
+            local details = { needs = draft.needs, live_start = draft.live_start }
             if draft.required ~= nil then details.side = draft.required and "required" or "client" end
             -- Or they would stay in the file, and count again later.
             if draft.required == false and #project.modes > 0 then details.modes = {} end
@@ -142,19 +133,29 @@ local function draw_mod(page, project)
     page:text("Raise the version before you share a change: players in one game need the same version.", true)
 end
 
+local function not_exported(project) return project.unreal and not project.exported end
+
 local function draw_project(page, project)
     local function ask(request)
         return function() projects.ask(request, { id = project.id }) end
     end
     page:group(project.name, project.version)
-    page:buttons("projects/" .. project.id, {
+    local buttons = {
         { text = "BACK", run = function() managed = nil end },
         { text = "OPEN", run = ask("open-project") },
         { text = "FOLDER", run = ask("show-project") },
-    })
+    }
+    if project.unreal then
+        buttons[2].text = "UNREAL"
+        table.insert(buttons, 3, { text = "CODE", run = function() projects.ask("open-project", { id = project.id, code = true }) end })
+    end
+    page:buttons("projects/" .. project.id, buttons)
     if project.problem then
         page:group("Problem")
         page:text(project.problem)
+    elseif not_exported(project) then
+        page:group("Mod", "Not exported")
+        page:text("Open the project in Unreal, and select Export Map in the BDSM menu there. Then you can install it here.")
     else
         draw_mod(page, project)
     end
@@ -166,11 +167,11 @@ local function draw_list(page, list)
     page:group("Projects", #list.projects)
     page:button("Create a mod", "NEW PROJECT", function() creating, forms = true, forms + 1 end)
     for _, project in ipairs(list.projects) do
-        local state = project.problem and "PROBLEM" or not project.installed and "not installed"
+        local state = project.problem and "PROBLEM" or not_exported(project) and "not exported" or not project.installed and "not installed"
             or not project.current and "changed" or project.enabled and "on" or "off"
         page:button(project.name, "MANAGE", function() manage(project.id) end, project.version .. "   " .. state)
     end
-    page:group("Editor")
+    page:group("Code editor")
     if #list.editors == 0 then
         return page:text("No supported editor was found: VS Code, VSCodium, Zed, Kate or Sublime Text. On Linux, start BDSM with the run-proton.sh that came with this version.")
     end

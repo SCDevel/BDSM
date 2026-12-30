@@ -16,19 +16,20 @@ The DevKit has no files from Bodycam, and doesn't take models or textures out of
    - Linux: `unreal/build.sh`. If Unreal is not in `~/UnrealEngine/5.7.4`, use `UE=/path/to/unreal unreal/build.sh`
    - Windows: open `unreal/BDSMDevKit.uproject` and let Unreal compile it. This requires Visual Studio with C++ support. The Windows build has not been tested yet.
 5. Open `unreal/BDSMDevKit.uproject`. On our computer, the first launch took about 6 minutes while Unreal compiled shaders. Subsequent launches took less than 30 seconds.
-6. In the level editor's toolbar, open the **BDSM** menu, select **Settings** and choose the folder with `BDSM.exe`.
+
+From then on, the DEVKIT page opens your projects in Unreal, and tells it where BDSM is. If you start Unreal yourself, choose the folder with `BDSM.exe` once under **Settings** in the **BDSM** menu of the level editor's toolbar.
 
 ## Projects
 
 You work on a **project**, in the folder `projects` next to `BDSM.exe`. A **mod** is made of it, which players install. Open DEVKIT in the BDSM menu:
 
-1. **NEW PROJECT**: enter a name and choose what to start from, an empty Lua mod or one with examples.
-2. Under **Editor**, choose the program that opens your projects: VS Code, VSCodium, Zed, Kate or Sublime Text.
+1. **NEW PROJECT**: enter a name and choose what to start from: an empty Lua mod, one with examples, or a map for Unreal.
+2. Under **Code editor**, choose the program that opens your projects: VS Code, VSCodium, Zed, Kate or Sublime Text.
 3. Select **MANAGE** next to a project:
-   - **OPEN** shows it in your editor, **FOLDER** in the file manager.
+   - **OPEN** shows it in your editor, **FOLDER** in the file manager. A map has **UNREAL** and **CODE** instead of OPEN.
    - **INSTALL** puts it into your own `mods` folder. Turn it on, and restart the game from the MODS page. After a change, select **UPDATE** and restart again.
    - **PACKAGE** writes a ZIP file to `packages`. Others extract it into their `mods` folder.
-   - **Details** changes the name, the version, who needs the mod, the mods it needs and other entries of `mod.toml`. Comments in the file are kept.
+   - **Details** changes the name, the version, who needs the mod, the mods it needs and whether it can start without a restart. Everything else in `mod.toml` stays as it is, comments too.
 
 Only `mod.toml`, `Scripts`, `dlls` and what `files` in `mod.toml` names become part of the mod. Notes and other files in the project stay with you.
 
@@ -50,10 +51,8 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 ## Make a map
 
-`unreal/Content/Example/Example` is a small finished map. For a new one:
-
-1. Create a level in `Content` and add meshes, materials and lights.
-2. Search for `BDSM` in **Place Actors**, and add these:
+1. Make a project with the template **Unreal: map**, and select **UNREAL**. If Unreal is not running, it starts, which can take a few minutes. The first time, you get a small level with walls, lights, player and zombie spawns, a button and a gate. It is saved as `Content/Mods/<id>/Map`.
+2. Change it as you like. Add meshes, materials and lights. Search for `BDSM` in **Place Actors**, and add these:
 
 | Actor | |
 |---|---|
@@ -70,9 +69,14 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Game Asset | one of Bodycam's own meshes |
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
-4. Select **Export Map**. The mod is written to `mods/<id>` in the BDSM folder. Turn it on under MODS, and choose the map under PLAY.
+4. Select **Export Map**. The map is written to `projects/<id>` in the BDSM folder.
+5. In the game, select **INSTALL** or **UPDATE** on the project's page, turn the mod on, restart the game and choose the map under PLAY.
 
-The name in the Outliner is the name in your script. The first export creates `mod.toml` and `Scripts/main.lua`. Subsequent exports replace only the `map` folder, preserving your edits to those two files.
+The name in the Outliner is the name in your script. The first export creates `Scripts/main.lua`. Later exports only replace the `map` folder, so your changes to the script stay.
+
+`unreal/Content/Example/Example` is a larger finished map. You can also export a level that you made without a project: the export makes one, with the ID in **BDSM Map Settings**. If `mods/<id>` already has that map, its files are copied to the new project first.
+
+`devkit.toml` in a project tells which level belongs to it. Change `level` there if you move the level.
 
 ### Gates
 
@@ -97,7 +101,7 @@ unreal/export.sh /Game/Example/Example <BDSM>/mods/example-map     check and exp
 unreal/check.sh                                                    check this repo
 ```
 
-`unreal/Tools/make_example.py` shows how to build a level with a script. Blueprints and Python can use the functions of `BDSMMapLibrary`, such as `CheckMap`, `ExportMap`, `FindGameMeshes` and `PlaceGameAsset`.
+`unreal/Tools/make_levels.py` makes the example and the template, and shows how to build a level with a script. Blueprints and Python can use the functions of `BDSMMapLibrary`, such as `CheckMap`, `ExportMap`, `OpenProject`, `FindGameMeshes` and `PlaceGameAsset`.
 
 ## Licence
 

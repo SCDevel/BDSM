@@ -1,11 +1,16 @@
 #include "BDSMAssetList.h"
 
 #include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
 
 FString UBDSMSettings::GetBDSMFolder()
 {
+	// For checks with a script.
+	FString Given;
+	if (FParse::Value(FCommandLine::Get(), TEXT("BDSMFolder="), Given)) return Given;
 	const FString& Chosen = GetDefault<UBDSMSettings>()->BDSMFolder.Path;
 	if (!Chosen.IsEmpty()) return Chosen;
 	const FString Above = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT(".."));

@@ -16,21 +16,38 @@ UBDSMMapCommandlet::UBDSMMapCommandlet()
 	LogToConsole = true;
 }
 
+// Unreal often crashes in a normal exit if it is still compiling shaders, as it is after an export.
+static int32 Exit(int32 Code)
+{
+	GLog->Flush();
+	FPlatformMisc::RequestExitWithStatus(true, Code);
+	return Code;
+}
+
 int32 UBDSMMapCommandlet::Main(const FString& Params)
 {
-	FString Map, Mod;
-	if (!FParse::Value(*Params, TEXT("Map="), Map) || !FPackageName::DoesPackageExist(Map))
+	FString Map, Mod, Project, Problem;
+	const bool bProject = FParse::Value(*Params, TEXT("ModProject="), Project);
+	if (bProject)
+	{
+		if (!UBDSMMapLibrary::OpenProject(Project, Problem))
+		{
+			UE_LOG(LogBDSM, Error, TEXT("%s"), *Problem);
+			return Exit(1);
+		}
+	}
+	else if (!FParse::Value(*Params, TEXT("Map="), Map) || !FPackageName::DoesPackageExist(Map))
 	{
 		UE_LOG(LogBDSM, Error, TEXT("There is no level '%s'. Use -Map=/Game/Folder/Level"), *Map);
-		return 1;
+		return Exit(1);
 	}
-	if (!UEditorLoadingAndSavingUtils::LoadMap(Map))
+	else if (!UEditorLoadingAndSavingUtils::LoadMap(Map))
 	{
 		UE_LOG(LogBDSM, Error, TEXT("The level %s can't be opened"), *Map);
-		return 1;
+		return Exit(1);
 	}
 	GEditor->GetEditorWorldContext().World()->UpdateWorldComponents(true, false);
-	const bool bExport = FParse::Value(*Params, TEXT("Mod="), Mod);
+	const bool bExport = FParse::Value(*Params, TEXT("Mod="), Mod) || bProject;
 	TArray<FBDSMProblem> Problems;
 	if (bExport) UBDSMMapLibrary::ExportMap(Mod, Problems);
 	else Problems = UBDSMMapLibrary::CheckMap();
@@ -43,9 +60,5 @@ int32 UBDSMMapCommandlet::Main(const FString& Params)
 		UE_LOG(LogBDSM, Display, TEXT("%s: %s"), One.bError ? TEXT("ERROR") : TEXT("WARNING"), *Text);
 	}
 	UE_LOG(LogBDSM, Display, TEXT("RESULT: %s, %d errors, %d warnings"), Errors ? TEXT("failed") : bExport ? TEXT("exported") : TEXT("fine"), Errors, Problems.Num() - Errors);
-	// Everything is written. Unreal often crashes in a normal exit if it is still compiling shaders,
-	// as it is after an export.
-	GLog->Flush();
-	FPlatformMisc::RequestExitWithStatus(true, Errors ? 1 : 0);
-	return Errors ? 1 : 0;
+	return Exit(Errors ? 1 : 0);
 }

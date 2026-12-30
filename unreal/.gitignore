@@ -12,3 +12,5 @@ Content/KitTest/
 # the list of the game's assets
 assets.txt
 Content/Recovered/
+# each author's own levels
+Content/Mods/

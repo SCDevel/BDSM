@@ -185,7 +185,9 @@ show()
 projects_now = '[{"id":"my-mod-2","name":"My Mod! 2","version":"0.1.0","required":false,"modes":[],"needs":["gone"],'
     .. '"live_start":false,"installed":null,"current":false,"enabled":false,"problem":null},'
     .. '{"id":"bad","name":"bad","version":"","required":false,"modes":[],"needs":[],"live_start":false,"installed":null,'
-    .. '"current":false,"enabled":false,"problem":"unknown field `sied`"}]'
+    .. '"current":false,"enabled":false,"problem":"unknown field `sied`"},'
+    .. '{"id":"bunker","name":"Bunker","version":"0.1.0","required":true,"modes":[],"needs":[],"live_start":false,'
+    .. '"installed":null,"current":false,"enabled":false,"problem":null,"unreal":true,"exported":false}]'
 press("", "CREATE")
 same(asked[1].details.request, "create-project")
 same(asked[1].details.id, "my-mod-2")
@@ -200,14 +202,13 @@ same(row("group", "My Mod! 2")[2], "0.1.0")
 same(row("buttons", "Show"), nil)
 same(row("group", "Mod")[2], "Not installed")
 same(row("toggle", "On from the next start"), nil)
-same(row("toggle", "Team Deathmatch"), nil)
 same(row("toggle", "BDSM DevKit")[2], false)
 same(row("toggle", "gone (not installed)")[2], true)
 same(press("mod.toml", "SAVE"), "There is nothing to save.")
 row("choice", "Who needs the mod")[4]("Everyone")
 row("toggle", "Library")[3](true)
 show()
-row("toggle", "Zombies")[3](true)
+same(row("toggle", "Zombies"), nil)
 row("toggle", "gone (not installed)")[3](false)
 texts = { Version = "0.2.0" }
 show()
@@ -218,7 +219,7 @@ same(saved.request, "edit-project")
 same(saved.details.side, "required")
 same(saved.details.version, "0.2.0")
 same(saved.details.name, nil)
-same(table.concat(saved.details.modes, " "), "zb")
+same(saved.details.modes, nil)
 same(table.concat(saved.details.needs, " "), "lib")
 -- A refused change is still there.
 texts = {}
@@ -247,6 +248,21 @@ show()
 same(row("text")[1], "unknown field `sied`")
 same(row("group", "Details"), nil)
 press("projects/bad", "BACK")
+show()
+-- One for Unreal: it can be installed after the export.
+row("button", "Bunker")[3]()
+show()
+same(row("group", "Mod")[2], "Not exported")
+same(row("button", "In your own mods folder"), nil)
+press("projects/bunker", "UNREAL")
+same(asked[#asked].details.code, nil)
+press("projects/bunker", "CODE")
+same(asked[#asked].details.code, true)
+projects_now = projects_now:gsub('"exported":false', '"exported":true')
+show()
+show()
+same(row("button", "In your own mods folder")[2], "INSTALL")
+press("projects/bunker", "BACK")
 show()
 row("choice", "Projects open in")[4]("Kate")
 same(asked[#asked].details.editor, "kate")

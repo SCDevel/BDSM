@@ -1,0 +1,3 @@
+# For BDSM DevKit. Not part of the mod.
+kind = "unreal"
+level = "/Game/Mods/project-id/Map"
