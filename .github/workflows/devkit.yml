@@ -29,7 +29,7 @@ jobs:
       - run: scripts/check-files.sh
       - id: compare
         run: |
-          version=$(jq -r .VersionName unreal/Plugins/BDSMDevKit/BDSMDevKit.uplugin)
+          version=$(jq -r .VersionName mod/plugins/BDSMDevKit/BDSMDevKit.uplugin)
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "no version found"; exit 1; }
           tag=$(git ls-remote --tags origin "refs/tags/devkit-$version")
           if [[ -n $tag ]]; then

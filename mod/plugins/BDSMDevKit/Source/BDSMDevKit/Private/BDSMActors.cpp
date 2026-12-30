@@ -1,5 +1,6 @@
 #include "BDSMActors.h"
 
+#include "BDSMProject.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
 #include "Components/ArrowComponent.h"
@@ -208,3 +209,19 @@ bool ABDSMGameAsset::SetAsset(const FString& Path)
 }
 
 ABDSMMapSettings::ABDSMMapSettings() {}
+
+void ABDSMMapSettings::PostRegisterAllComponents()
+{
+	Super::PostRegisterAllComponents();
+	const FString File = BDSMProject::GetFolder() / TEXT("mod.toml");
+	if (BDSMProject::GetFolder().IsEmpty() || IsTemplate()) return;
+	Id = BDSMProject::ReadValue(File, TEXT("id"));
+	Title = BDSMProject::ReadValue(File, TEXT("name"));
+}
+
+bool ABDSMMapSettings::CanEditChange(const FProperty* Property) const
+{
+	const FName Name = Property ? Property->GetFName() : NAME_None;
+	const bool bGiven = Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, Id) || Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, Title);
+	return Super::CanEditChange(Property) && !(bGiven && !BDSMProject::GetFolder().IsEmpty());
+}

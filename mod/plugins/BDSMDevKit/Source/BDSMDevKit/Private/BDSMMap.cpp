@@ -1,5 +1,6 @@
 #include "BDSMMap.h"
 
+#include "BDSMProject.h"
 #include "BDSMActors.h"
 #include "BDSMAssetList.h"
 #include "BDSMMapLibrary.h"
@@ -244,10 +245,12 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	if (AllSettings.Num() != 1) Error(TEXT("The level needs exactly one BDSM Map Settings actor"), AllSettings.IsEmpty() ? nullptr : AllSettings[1]);
 	if (Settings)
 	{
+		// Otherwise both come from mod.toml, which BDSM checks.
+		const bool bOwn = BDSMProject::GetFolder().IsEmpty();
 		bool bGood = !Settings->Id.IsEmpty() && Settings->Id.Len() <= MaxTitle && Settings->Id[0] != '-' && Settings->Id[0] != '_';
 		for (const TCHAR Letter : Settings->Id) bGood &= Letter == '-' || Letter == '_' || FChar::IsDigit(Letter) || (Letter >= 'a' && Letter <= 'z');
 		if (!bGood) Error(TEXT("The Id can have up to 40 lower case letters, digits, - and _, and starts with a letter or digit"), Settings);
-		if (Settings->Title.TrimStartAndEnd().IsEmpty() || FTCHARToUTF8(*Settings->Title).Length() > MaxTitle) Error(TEXT("The map needs a Title with up to 40 characters"), Settings);
+		if (bOwn && (Settings->Title.TrimStartAndEnd().IsEmpty() || FTCHARToUTF8(*Settings->Title).Length() > MaxTitle)) Error(TEXT("The map needs a Title with up to 40 characters"), Settings);
 		if (!IsName(Settings->Base)) Error(TEXT("Base must be the name of one of the game's maps, such as Asylum"), Settings);
 		for (const FBDSMMaterial& One : Settings->Materials)
 		{

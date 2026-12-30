@@ -2,7 +2,8 @@
 	"FileVersion": 3,
 	"EngineAssociation": "5.7",
 	"Category": "",
-	"Description": "Maps for BDSM, the mod loader for Bodycam",
+	"Description": "For work on the DevKit itself. Projects for maps are made of mod/templates/unreal-map",
+	"AdditionalPluginDirectories": [ "../mod/plugins" ],
 	"Plugins": [
 		{ "Name": "BDSMDevKit", "Enabled": true },
 		{ "Name": "GLTFExporter", "Enabled": true },

@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# export.sh <level> <mod folder>   checks a level and exports it, without opening the editor
+# export.sh <level> <mod folder>   checks a level of the development project and exports it, without a window
 # export.sh <level>                only checks it
-# export.sh project:<id> <BDSM>      opens a project of this BDSM folder and exports into it
+# export.sh <project folder>       exports the level Map of a project from BDSM
 # Example: ./export.sh /Game/Example/Example ../BDSM/mods/example-map
-cd "$(dirname "$0")" || exit 1
 [ $# -ge 1 ] && [ $# -le 2 ] || { sed -n '2,5s/^# //p' "$0"; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
 UE=${UE:-$HOME/UnrealEngine/5.7.4}
 log=$(mktemp -t bdsm-export-XXXX.log)
-# Materials are drawn onto textures. A check alone doesn't need the graphics card.
-args=(-nullrhi)
-[ -n "$2" ] && args=(-RenderOffscreen -AllowCommandletRendering "-Mod=$(realpath -m "$2")")
-what=-Map=$1
-case $1 in project:*) what=-ModProject=${1#project:}; args=(-RenderOffscreen -AllowCommandletRendering "-BDSMFolder=$(realpath -m "$2")") ;; esac
-"$UE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PWD/BDSMDevKit.uproject" -run=BDSMMap "$what" "${args[@]}" \
+export=(-RenderOffscreen -AllowCommandletRendering)
+case $1 in
+    /Game/*)
+        project=$here/Development.uproject level=$1
+        # Materials are drawn onto textures. A check alone doesn't need the graphics card.
+        if [ -n "$2" ]; then args=("${export[@]}" "-Mod=$(realpath -m "$2")"); else args=(-nullrhi); fi ;;
+    *) project=$(realpath "$1"/*.uproject) level=/Game/Map args=("${export[@]}" -Export) ;;
+esac
+"$UE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$project" -run=BDSMMap "-Map=$level" "${args[@]}" \
     -unattended -nosplash -nosound "-abslog=$log" >/dev/null 2>&1
 grep -o 'LogBDSM: .*' "$log" | sed -E 's/^LogBDSM: (Display: |Error: )?//'
 grep -Eq 'LogBDSM: Display: RESULT: (exported|fine)' "$log" || { echo "Not successful. The full log is $log"; exit 1; }

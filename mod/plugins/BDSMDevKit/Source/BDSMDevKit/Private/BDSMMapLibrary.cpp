@@ -2,10 +2,9 @@
 
 #include "BDSMActors.h"
 #include "BDSMMap.h"
-#include "BDSMProjects.h"
+#include "BDSMProject.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
-#include "HAL/PlatformFileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
@@ -25,10 +24,7 @@ TArray<FBDSMProblem> UBDSMMapLibrary::CheckMap()
 
 FString UBDSMMapLibrary::GetDefaultModFolder()
 {
-	UWorld* World = GetLevel();
-	const FString Folder = UBDSMSettings::GetBDSMFolder();
-	const ABDSMMapSettings* Settings = World ? FBDSMMap(World).Settings : nullptr;
-	return Folder.IsEmpty() || !Settings || Settings->Id.IsEmpty() ? FString() : Folder / TEXT("projects") / Settings->Id;
+	return BDSMProject::GetFolder();
 }
 
 // As text for Lua and TOML, which have the same rules for these letters.
@@ -71,18 +67,9 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	Map.Check(Problems);
 	if (HasErrors(Problems)) return false;
 	const FString Folder = ModFolder.IsEmpty() ? GetDefaultModFolder() : FPaths::ConvertRelativePathToFull(ModFolder);
-	if (Folder.IsEmpty()) return Fail(TEXT("Set the BDSM folder in the BDSM DevKit settings first"));
+	if (Folder.IsEmpty()) return Fail(TEXT("This is not a project from BDSM. Make one on the DEVKIT page of the game"));
 
 	IFileManager& Files = IFileManager::Get();
-	if (ModFolder.IsEmpty())
-	{
-		// A map from before there were projects: its author's own files continue in the project.
-		const FString Mod = UBDSMSettings::GetBDSMFolder() / TEXT("mods") / Map.Settings->Id;
-		if (!Files.DirectoryExists(*Folder) && Files.FileExists(*(Mod / TEXT("map/map.json")))
-			&& !FPlatformFileManager::Get().GetPlatformFile().CopyDirectoryTree(*Folder, *Mod, true))
-			return Fail(TEXT("The mod can't be copied to the project: ") + Folder);
-		if (!Files.MakeDirectory(*Folder, true) || !BDSMProjects::Describe(Folder, World->GetOutermost()->GetName())) return Fail(TEXT("The project can't be made: ") + Folder);
-	}
 	if (!Files.MakeDirectory(*(Folder / TEXT("map")), true) || !Files.MakeDirectory(*(Folder / TEXT("Scripts")), true))
 		return Fail(TEXT("The folder can't be made: ") + Folder);
 	if (!Map.WriteModel(Folder / TEXT("map/map.glb"), Problems)) return HasErrors(Problems) ? false : Fail(TEXT("map.glb can't be written"));
@@ -95,11 +82,6 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	if (!AddNew(TEXT("mod.toml"), MakeManifest(*Map.Settings)) || !AddNew(TEXT("Scripts/main.lua"), MakeScript(*Map.Settings, Map.GetEvents())))
 		return Fail(TEXT("The mod's files can't be written"));
 	return !HasErrors(Problems);
-}
-
-bool UBDSMMapLibrary::OpenProject(const FString& Id, FString& Problem)
-{
-	return BDSMProjects::Open(UBDSMSettings::GetBDSMFolder(), Id, Problem);
 }
 
 TArray<FBDSMMeshInfo> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int32 Limit)

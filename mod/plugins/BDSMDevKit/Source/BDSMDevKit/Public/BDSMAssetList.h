@@ -13,11 +13,11 @@ class BDSMDEVKIT_API UBDSMSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 
-	/** The folder with BDSM.exe. OPEN in the DEVKIT page of the game sets it. The asset list is read from there, and maps are exported to its projects folder. */
+	/** The folder with BDSM.exe, for the list of the game's assets. Only needed if this project is not in its folder projects. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM")
 	FDirectoryPath BDSMFolder;
 
-	/** The chosen folder, or the one above this project if BDSM is there; "" if neither. */
+	/** The folder that this project is in, or else the chosen one, which can be empty. */
 	static FString GetBDSMFolder();
 };
 

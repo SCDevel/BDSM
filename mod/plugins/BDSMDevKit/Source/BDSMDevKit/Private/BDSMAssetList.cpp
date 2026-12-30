@@ -11,11 +11,10 @@ FString UBDSMSettings::GetBDSMFolder()
 	// For checks with a script.
 	FString Given;
 	if (FParse::Value(FCommandLine::Get(), TEXT("BDSMFolder="), Given)) return Given;
-	const FString& Chosen = GetDefault<UBDSMSettings>()->BDSMFolder.Path;
-	if (!Chosen.IsEmpty()) return Chosen;
-	const FString Above = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT(".."));
+	// A project is in the folder "projects" next to BDSM.exe, unless its author has moved it.
+	const FString Above = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../.."));
 	for (const TCHAR* Name : { TEXT("BDSM.exe"), TEXT("BDSM_PACKED.exe") }) if (FPaths::FileExists(Above / Name)) return Above;
-	return FString();
+	return GetDefault<UBDSMSettings>()->BDSMFolder.Path;
 }
 
 FString FBDSMAssetList::GetFolder()

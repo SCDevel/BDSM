@@ -8,10 +8,10 @@ if command -v luac >/dev/null; then luac -p mod/Scripts/*.lua mod/templates/*/Sc
 while IFS= read -r file; do
     case $file in
         *.pak|*.ucas|*.utoc|*.ubulk|*.uexp|*.usmap|*assets.txt|*previews/*) fail "$file belongs to the game" ;;
-        *.uasset|*.umap) case $file in unreal/Content/*) ;; *) fail "$file is not in unreal/Content" ;; esac ;;
+        *.uasset|*.umap) case $file in unreal/Content/*|mod/templates/*/Content/*) ;; *) fail "$file is not in a Content folder" ;; esac ;;
     esac
     [ -f "$file" ] && [ "$(stat -c %s "$file")" -gt 20000000 ] && fail "$file is larger than 20 MB"
 done < <(git ls-files -co --exclude-standard)
 # Unreal adds this by itself for Android, with a token made on this computer.
-git grep -q 'SecurityToken=' -- unreal/Config && fail "remove the AndroidFileServer section from unreal/Config/DefaultEngine.ini"
+git grep -q 'SecurityToken=' -- unreal/Config mod/templates && fail "remove the AndroidFileServer section from DefaultEngine.ini"
 echo "The files are fine"

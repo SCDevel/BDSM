@@ -21,15 +21,13 @@
 
 static const FName Name(TEXT("BDSMDevKit"));
 
-void BDSMMenu::Notify(const FText& Text, bool bGood)
+static void Notify(const FText& Text, bool bGood)
 {
 	FNotificationInfo Info(Text);
 	Info.ExpireDuration = 6;
 	if (const TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info))
 		Item->SetCompletionState(bGood ? SNotificationItem::CS_Success : SNotificationItem::CS_Fail);
 }
-
-using BDSMMenu::Notify;
 
 static void Report(const TArray<FBDSMProblem>& Problems, const FText& Summary, bool bGood)
 {
@@ -82,7 +80,7 @@ static void Fill(UToolMenu* Menu)
 		Section->AddMenuEntry(Id, Label, Help, FSlateIcon(FAppStyle::GetAppStyleSetName(), Icon), FUIAction(FExecuteAction::CreateStatic(Run)));
 	};
 	Add(TEXT("Check"), LOCTEXT("Check", "Check Map"), LOCTEXT("CheckHelp", "Lists what would not work in the game"), TEXT("Icons.Check"), &Check);
-	Add(TEXT("Export"), LOCTEXT("Export", "Export Map"), LOCTEXT("ExportHelp", "Checks the map and writes it to its project in the BDSM folder"), TEXT("Icons.Save"), &Export);
+	Add(TEXT("Export"), LOCTEXT("Export", "Export Map"), LOCTEXT("ExportHelp", "Checks the map and writes it to the folder map of this project"), TEXT("Icons.Save"), &Export);
 	Add(TEXT("Assets"), LOCTEXT("Assets", "Bodycam Assets"), LOCTEXT("AssetsHelp", "Shows the game's meshes and materials in the Content Browser"), TEXT("Icons.FolderOpen"), &ShowAssets);
 	Add(TEXT("Settings"), LOCTEXT("Settings", "Settings"), LOCTEXT("SettingsHelp", "Opens the settings of BDSM DevKit"), TEXT("Icons.Settings"), &ShowSettings);
 }

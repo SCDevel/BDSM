@@ -38,18 +38,14 @@ public:
 
 	/**
 	 * Checks the map and writes it into the folder of a project or mod. A new one gets a manifest and a script; existing ones stay as they are.
-	 * @param ModFolder  empty: the project with the map's id in the BDSM folder
+	 * @param ModFolder  empty: this Unreal project, if BDSM made it
 	 */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static bool ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& Problems);
 
-	/** Where ExportMap writes to without a folder, or empty if the BDSM folder isn't set. */
+	/** Where ExportMap writes to without a folder, or empty if BDSM didn't make this Unreal project. */
 	UFUNCTION(BlueprintPure, Category = "BDSM")
 	static FString GetDefaultModFolder();
-
-	/** Opens the level of a project in the BDSM folder. The first time, it is made of a template. */
-	UFUNCTION(BlueprintCallable, Category = "BDSM")
-	static bool OpenProject(const FString& Id, FString& Problem);
 
 	/** The game's meshes whose path has all of these words. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")

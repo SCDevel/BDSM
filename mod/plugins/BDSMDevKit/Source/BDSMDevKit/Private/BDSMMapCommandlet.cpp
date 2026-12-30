@@ -26,28 +26,19 @@ static int32 Exit(int32 Code)
 
 int32 UBDSMMapCommandlet::Main(const FString& Params)
 {
-	FString Map, Mod, Project, Problem;
-	const bool bProject = FParse::Value(*Params, TEXT("ModProject="), Project);
-	if (bProject)
-	{
-		if (!UBDSMMapLibrary::OpenProject(Project, Problem))
-		{
-			UE_LOG(LogBDSM, Error, TEXT("%s"), *Problem);
-			return Exit(1);
-		}
-	}
-	else if (!FParse::Value(*Params, TEXT("Map="), Map) || !FPackageName::DoesPackageExist(Map))
+	FString Map, Mod;
+	if (!FParse::Value(*Params, TEXT("Map="), Map) || !FPackageName::DoesPackageExist(Map))
 	{
 		UE_LOG(LogBDSM, Error, TEXT("There is no level '%s'. Use -Map=/Game/Folder/Level"), *Map);
 		return Exit(1);
 	}
-	else if (!UEditorLoadingAndSavingUtils::LoadMap(Map))
+	if (!UEditorLoadingAndSavingUtils::LoadMap(Map))
 	{
 		UE_LOG(LogBDSM, Error, TEXT("The level %s can't be opened"), *Map);
 		return Exit(1);
 	}
 	GEditor->GetEditorWorldContext().World()->UpdateWorldComponents(true, false);
-	const bool bExport = FParse::Value(*Params, TEXT("Mod="), Mod) || bProject;
+	const bool bExport = FParse::Value(*Params, TEXT("Mod="), Mod) || FParse::Param(*Params, TEXT("Export"));
 	TArray<FBDSMProblem> Problems;
 	if (bExport) UBDSMMapLibrary::ExportMap(Mod, Problems);
 	else Problems = UBDSMMapLibrary::CheckMap();

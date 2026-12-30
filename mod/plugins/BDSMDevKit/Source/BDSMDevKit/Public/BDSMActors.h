@@ -256,12 +256,14 @@ class BDSMDEVKIT_API ABDSMMapSettings : public ABDSMActor
 
 public:
 	ABDSMMapSettings();
+	virtual void PostRegisterAllComponents() override;
+	virtual bool CanEditChange(const FProperty* Property) const override;
 
-	/** The mod's folder and id: lower case letters, digits, - and _. */
+	/** The mod's folder and id: lower case letters, digits, - and _. In a project from BDSM, it comes from mod.toml. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	FString Id = TEXT("my-map");
 
-	/** The name that players see. */
+	/** The name that players see. In a project from BDSM, it comes from mod.toml; change it on the DEVKIT page. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	FString Title = TEXT("My Map");
 

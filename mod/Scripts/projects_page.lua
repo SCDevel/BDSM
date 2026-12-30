@@ -144,7 +144,7 @@ local function draw_project(page, project)
     page:group(project.name, project.version)
     local buttons = {
         { text = "BACK", run = function() managed = nil end },
-        { text = "OPEN", run = ask("open-project") },
+        { text = "OPEN", run = function() projects.ask("open-project", { id = project.id, from = "devkit" }) end },
         { text = "FOLDER", run = ask("show-project") },
     }
     if project.unreal then

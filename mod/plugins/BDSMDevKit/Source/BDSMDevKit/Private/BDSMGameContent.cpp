@@ -72,7 +72,8 @@ namespace
 	void Announce(UObject* Asset)
 	{
 		FAssetRegistryModule::AssetCreated(Asset);
-		Asset->GetOutermost()->ClearPackageFlags(PKG_NewlyCreated);
+		// Unreal would ask to save it otherwise. It stays "newly created": the Content Browser only
+		// shows assets without a file if they are that or unsaved.
 		Asset->GetOutermost()->SetDirtyFlag(false);
 	}
 

@@ -1,17 +1,18 @@
 # rules
 
-- DevKit = a mod for BDSM: mod/ is the mod (Lua), unreal/ is the Unreal project with its plugin
+- DevKit = a mod for BDSM: mod/ is the mod (Lua) with the templates and the Unreal plugin (mod/plugins); unreal/ is only for development and has an example map
 - users never need a shell script or a window of our own in Unreal: everything is in the DEVKIT tab in the game or in Unreal's own menus; scripts are for development
 - project = what an author works on, in projects/<id>; mod = what players install, in mods/<id>; a project becomes a mod by INSTALL or PACKAGE
 - everything about projects is here, templates too (mod/templates/); BDSM.exe only does what Lua can't: copy folders, check mod.toml, ZIP, start editors
-- link between the game and Unreal: lists and pictures in data/devkit/; opening projects through the user's settings folder (BDSMDevKit/ in ~/.config/Epic or %LOCALAPPDATA%), see BDSMProjects.cpp and src/unreal.rs in main; a fixed list of actions, every value checked
+- a project has everything that its mod is made of, also its own .uproject, Content and copy of the plugin; only game assets are not in it. No files of other projects or templates are shown to its author
+- link between the game and Unreal: lists and pictures in data/devkit/; every value checked. An open project holds Saved/running (BDSMProject.cpp; src/unreal.rs in main)
 - pictures of game assets (previews) stay on the user's computer
 - Unreal 5.7.4 only, same as Bodycam
 - facts only: check the engine's source or a log, or say "unknown"
 - no files, assets or lists of assets from Bodycam in the repo (scripts/check-files.sh)
 - game assets: by path and size only, nothing extracted
 - map format and limits belong to BDSM: docs/modding/map-files.md there; change both together
-- maps: levels in unreal/Content/, made in the editor or with a script like unreal/Tools/make_levels.py; Content/Template is copied for new projects, Content/Mods is the author's and not in the repo
+- maps: levels in unreal/Content/, made in the editor or with a script like unreal/Tools/make_levels.py; the template's level: unreal/make_template.sh
 - after a change of a level: unreal/export.sh <level>, no errors
 - after a change of the plugin: unreal/build.sh, then unreal/check.sh
 - C++ that users need: also for Blueprints (UFUNCTION, UPROPERTY)

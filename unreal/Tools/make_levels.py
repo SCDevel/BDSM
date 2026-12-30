@@ -1,13 +1,13 @@
 """Makes levels from the engine's basic shapes: Example, and Template for new projects.
 
 It also shows how to build a map with a script. Run it with the name of the level:
-  UnrealEditor-Cmd BDSMDevKit.uproject -run=pythonscript -script="/full/path/to/Tools/make_levels.py Template"
+  UnrealEditor-Cmd Development.uproject -run=pythonscript -script="/full/path/to/Tools/make_levels.py Example"
+The template is made by make_template.sh.
 """
 import sys
 
 import unreal
 
-FOLDER = "/Game/Example"
 levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 assets = unreal.EditorAssetLibrary
@@ -15,10 +15,10 @@ materials = unreal.MaterialEditingLibrary
 
 
 def material(name, colour, roughness):
-    path = f"{FOLDER}/{name}"
+    path = f"{materials_in}/{name}"
     if assets.does_asset_exist(path):
         return unreal.load_asset(path)
-    made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, FOLDER, unreal.Material, unreal.MaterialFactoryNew())
+    made = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, materials_in, unreal.Material, unreal.MaterialFactoryNew())
     base = materials.create_material_expression(made, unreal.MaterialExpressionConstant3Vector, -300, 0)
     base.constant = unreal.LinearColor(*colour, 1)
     materials.connect_material_property(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
@@ -114,8 +114,9 @@ def template():
     gate_with_button((750, 0), wood, concrete)
 
 
-LEVELS = {"Example": (example, "/Game/Example/Example", "example-map", "Example Map"), "Template": (template, "/Game/Template/Template", "my-map", "My Map")}
-build, path, map_id, title = LEVELS[sys.argv[1]]
+LEVELS = {"Example": (example, "/Game/Example/Example", "/Game/Example", "example-map", "Example Map"),
+          "Template": (template, "/Game/Map", "/Game/Materials", "my-map", "My Map")}
+build, path, materials_in, map_id, title = LEVELS[sys.argv[1]]
 if assets.does_asset_exist(path):
     assets.delete_asset(path)
 levels.new_level(path)

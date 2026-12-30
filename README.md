@@ -3,21 +3,19 @@
 Tools for making mods and maps for [BDSM](https://github.com/SCDevel/BDSM), the mod loader for Bodycam:
 
 - **`mod/`** is a mod for BDSM. It adds the page DEVKIT to the BDSM menu, where you create and maintain your own mods, look at the game's own meshes and materials, and make preview pictures of them.
-- **`unreal/`** is an Unreal Engine 5.7.4 project. You build a level, place spawn points for players and zombies, use Bodycam's meshes and materials, and export the level as a BDSM mod.
+- A map gets its own Unreal Engine 5.7.4 project, with a plugin from the DevKit. You build a level, place spawn points for players and zombies, use Bodycam's meshes and materials, and export the level as a BDSM mod.
 
 The DevKit has no files from Bodycam, and doesn't take models or textures out of the game. Unreal shows a box with preview pictures, which each author makes on their own computer. In the game, each player's copy of Bodycam shows the real mesh.
 
 ## Set up
 
 1. Clone this branch: `git clone -b devkit --single-branch https://github.com/SCDevel/BDSM.git BDSM-DevKit`
-2. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs a version of BDSM newer than 9.4.1-beta.2.
-3. Install Unreal Engine **5.7.4**. Other versions are incompatible with the game.
-4. Compile the plugin:
+2. For maps, install Unreal Engine **5.7.4**. Other versions are incompatible with the game. Then compile the plugin:
    - Linux: `unreal/build.sh`. If Unreal is not in `~/UnrealEngine/5.7.4`, use `UE=/path/to/unreal unreal/build.sh`
-   - Windows: open `unreal/BDSMDevKit.uproject` and let Unreal compile it. This requires Visual Studio with C++ support. The Windows build has not been tested yet.
-5. Open `unreal/BDSMDevKit.uproject`. On our computer, the first launch took about 6 minutes while Unreal compiled shaders. Subsequent launches took less than 30 seconds.
+   - Windows: Unreal compiles it when you open a project. This requires Visual Studio with C++ support. The Windows build has not been tested yet.
+3. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs a version of BDSM newer than 9.4.1-beta.2.
 
-From then on, the DEVKIT page opens your projects in Unreal, and tells it where BDSM is. If you start Unreal yourself, choose the folder with `BDSM.exe` once under **Settings** in the **BDSM** menu of the level editor's toolbar.
+The first start of Unreal took about 6 minutes on our computer, because it compiles shaders. Later starts took less than 40 seconds.
 
 ## Projects
 
@@ -31,7 +29,7 @@ You work on a **project**, in the folder `projects` next to `BDSM.exe`. A **mod*
    - **PACKAGE** writes a ZIP file to `packages`. Others extract it into their `mods` folder.
    - **Details** changes the name, the version, who needs the mod, the mods it needs and whether it can start without a restart. Everything else in `mod.toml` stays as it is, comments too.
 
-Only `mod.toml`, `Scripts`, `dlls` and what `files` in `mod.toml` names become part of the mod. Notes and other files in the project stay with you.
+Only `mod.toml`, `Scripts`, `dlls` and what `files` in `mod.toml` names become part of the mod. Notes, the Unreal project and other files stay with you.
 
 ## Bodycam's meshes and materials
 
@@ -51,12 +49,12 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 ## Make a map
 
-1. Make a project with the template **Unreal: map**, and select **UNREAL**. If Unreal is not running, it starts, which can take a few minutes. The first time, you get a small level with walls, lights, player and zombie spawns, a button and a gate. It is saved as `Content/Mods/<id>/Map`.
+1. Make a project with the template **Unreal: map**, and select **UNREAL**. Its level `Map` is a small example with walls, lights, player and zombie spawns, a button and a gate.
 2. Change it as you like. Add meshes, materials and lights. Search for `BDSM` in **Place Actors**, and add these:
 
 | Actor | |
 |---|---|
-| BDSM Map Settings | the mod's id and the map's name; one is required |
+| BDSM Map Settings | the game's map below this one, and materials to replace; one is required |
 | BDSM Player Start | where players start; at least one is required |
 | BDSM Zombie Zone | zombies appear while a player is in this box |
 | BDSM Zombie Spawn | where zombies spawn. Place it inside a zombie zone and out of players' sight |
@@ -69,14 +67,22 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Game Asset | one of Bodycam's own meshes |
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
-4. Select **Export Map**. The map is written to `projects/<id>` in the BDSM folder.
+4. Select **Export Map**. The map is written to the folder `map` of your project.
 5. In the game, select **INSTALL** or **UPDATE** on the project's page, turn the mod on, restart the game and choose the map under PLAY.
 
-The name in the Outliner is the name in your script. The first export creates `Scripts/main.lua`. Later exports only replace the `map` folder, so your changes to the script stay.
+The name in the Outliner is the name in your script. An export only replaces the folder `map`, so your changes to the script stay.
 
-`unreal/Content/Example/Example` is a larger finished map. You can also export a level that you made without a project: the export makes one, with the ID in **BDSM Map Settings**. If `mods/<id>` already has that map, its files are copied to the new project first.
+### What is in the project
 
-`devkit.toml` in a project tells which level belongs to it. Change `level` there if you move the level.
+| `projects/<id>` | |
+|---|---|
+| `mod.toml`, `Scripts`, `map` | the mod. Unreal writes `map` |
+| `<id>.uproject`, `Config` | the Unreal project |
+| `Content` | your level, materials and other assets |
+| `Plugins/BDSMDevKit` | the DevKit's plugin. **UNREAL** on the DEVKIT page replaces it with a newer one, so don't change it |
+| `Saved`, `Intermediate`, `DerivedDataCache` | made by Unreal; you can delete them while it is closed |
+
+You can also open the `.uproject` file yourself. If you move the project out of `projects`, choose the folder with `BDSM.exe` under **Settings** in the **BDSM** menu to see Bodycam's assets.
 
 ### Gates
 
@@ -96,12 +102,14 @@ Limits and the file format are in [Map files](https://github.com/SCDevel/BDSM/bl
 ## For development
 
 ```
+unreal/new.sh <folder>                                             make a project, as the DEVKIT page does
+unreal/make_template.sh                                            make the template's level again
 unreal/export.sh /Game/Example/Example                             check a level
 unreal/export.sh /Game/Example/Example <BDSM>/mods/example-map     check and export it
 unreal/check.sh                                                    check this repo
 ```
 
-`unreal/Tools/make_levels.py` makes the example and the template, and shows how to build a level with a script. Blueprints and Python can use the functions of `BDSMMapLibrary`, such as `CheckMap`, `ExportMap`, `OpenProject`, `FindGameMeshes` and `PlaceGameAsset`.
+`unreal/Development.uproject` is for work on the plugin in `mod/plugins`, with a larger example map. `unreal/Tools/make_levels.py` makes the example and the level of the template, and shows how to build a level with a script. Blueprints and Python can use the functions of `BDSMMapLibrary`, such as `CheckMap`, `ExportMap`, `FindGameMeshes` and `PlaceGameAsset`.
 
 ## Licence
 
