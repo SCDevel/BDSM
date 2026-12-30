@@ -35,7 +35,7 @@ for version in 6 7; do
     unreal="$root/un real 5.$version"
     mkdir -p "$unreal"/Engine/{Build,Binaries/Linux}
     printf '{\n\t"MajorVersion": 5,\n\t"MinorVersion": %s,\n}\n' $version >"$unreal/Engine/Build/Build.version"
-    printf '#!/usr/bin/env bash\necho "%s $SDL_VIDEO_DRIVER $*" >>"%s"; sleep 3\n' $version "$root/unreal-started" >"$unreal/Engine/Binaries/Linux/UnrealEditor"
+    printf '#!/usr/bin/env bash\necho "%s $SDL_VIDEO_DRIVER $SDL_MOUSE_FOCUS_CLICKTHROUGH $*" >>"%s"; sleep 3\n' $version "$root/unreal-started" >"$unreal/Engine/Binaries/Linux/UnrealEditor"
     chmod +x "$unreal/Engine/Binaries/Linux/UnrealEditor"
     echo "UE_5.$version=$unreal" >>"$root/.config/Epic/UnrealEngine/Install.ini"
 done
@@ -53,7 +53,7 @@ grep -qw zed editors || fail "zed was not found"
 [[ $(cat open/1.done) == ok ]] || fail "zed was not opened: $(cat open/1.done)"
 [[ $(cat open/7.done) == ok ]] || fail "Unreal was not opened: $(cat open/7.done)"
 [[ $(cat open/8.done) == *already ]] || fail "the project was opened twice: $(cat open/8.done)"
-[[ $(cat "$root/unreal-started") == "7 x11 $bdsm/projects/bunker/bunker.uproject -notracethreading" ]] || fail "Unreal was started with $(cat "$root/unreal-started")"
+[[ $(cat "$root/unreal-started") == "7 x11 1 $bdsm/projects/bunker/bunker.uproject -notracethreading" ]] || fail "Unreal was started with $(cat "$root/unreal-started")"
 for number in 2 3 4 5 6 9; do [[ $(cat open/$number.done) != ok ]] || fail "request $number was not refused"; done
 [[ $(cat "$root/opened") == "1|$bdsm/projects/my-mod|none" ]] || fail "zed got $(cat "$root/opened")"
 [[ ! -e $root/bad ]] || fail "a command was run"

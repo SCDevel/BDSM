@@ -118,7 +118,8 @@ open_unreal() {
     program=$(unreal_program) || { echo "Unreal Engine 5.7 was not found. Open any project in it once"; return; }
     # KDE closed the connection of Unreal as a Wayland program while it was used.
     # About 1 of 10 starts crashed in the thread of Unreal's profiler. It isn't needed.
-    SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-x11} setsid "$program" "$file" -notracethreading </dev/null >/dev/null 2>&1 &
+    # Without the click-through, SDL ignores the click that also moves the focus to a menu.
+    SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-x11} SDL_MOUSE_FOCUS_CLICKTHROUGH=1 setsid "$program" "$file" -notracethreading </dev/null >/dev/null 2>&1 &
     unreal_started[$1]=$!
     echo ok
 }
