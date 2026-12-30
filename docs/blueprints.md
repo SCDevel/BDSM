@@ -80,6 +80,38 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 | Calculation | maths, comparisons, logic, random numbers, texts, Format Text, conversions |
 | Your own | functions, custom events and collapsed graphs |
 
+## Recipes
+
+Drag the actors from the Outliner into the graph, and connect them to the nodes that need them. The template **Unreal: zombies map** has the first recipe with all its nodes.
+
+**Door with a button.** Place a BDSM Button next to the door, and right-click in the graph while it is selected to add its **On Used** event.
+
+1. On Used → **Move Object**: the door, Offset `290, 0, 0`, 2 seconds. Make the door a little thinner than the wall, so that it disappears in it.
+2. For a door that swings, leave the Offset at 0 and set the Z of Turn to 90. It turns around its pivot; see [Moving objects](#moving-objects).
+3. To close it again, turn off **Once** of the button. On Used → **Flip Flop**: A → Move Object, B → **Move Object Back**.
+
+**Lift.** A platform with a BDSM Trigger on it, whose **Once** is off.
+
+1. On Entered → **Is Object Moving** → **Branch**. Only go on if it is false.
+2. **Move Object**: the platform, Offset `0, 0, 400`, 4 seconds → **Delay**, 3 seconds → **Move Object Back**, 4 seconds.
+
+The trigger stays at the bottom, so players there call the lift.
+
+**Alarm.** A red light, a BDSM Marker and a WAV file in the folder `Sounds`.
+
+1. Event BeginPlay → **Turn Light Off**: the red light.
+2. On Entered of a trigger → **Play Sound At Marker** → **Set Timer by Event**, 0.5 seconds, Looping. Keep its Return Value in a variable.
+3. Connect the timer's Event to a **Custom Event** → **Flip Flop**: A → **Turn Light On**, B → **Turn Light Off**.
+4. To stop it, use **Clear and Invalidate Timer by Handle** with the variable → **Turn Light Off**.
+
+**Trap.** Zombies that appear behind the players.
+
+1. Event BeginPlay → **Switch Zone Off**: the zone of the trap.
+2. On Entered of a trigger → **Close Gate**: the way back → **Switch Zone On** → **Show Message**.
+3. **Delay**, 30 seconds → **Open Gate**.
+
+**Zone that opens later.** Event BeginPlay → **Switch Zone Off** → **Delay**, 120 seconds → **Switch Zone On** → **Open Gate**.
+
 ## What doesn't work
 
 - Event Tick: for something that is done again and again, use **Set Timer by Event** with **Looping**.

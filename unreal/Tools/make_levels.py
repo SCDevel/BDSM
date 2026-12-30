@@ -1,8 +1,8 @@
-"""Makes levels from the engine's basic shapes: Example, and Template for new projects.
+"""Makes levels from the engine's basic shapes: Example, and Template and Zombies for new projects.
 
 It also shows how to build a map with a script. Run it with the name of the level:
   UnrealEditor-Cmd Development.uproject -run=pythonscript -script="/full/path/to/Tools/make_levels.py Example"
-The template is made by make_template.sh.
+The templates are made by make_template.sh.
 """
 import sys
 
@@ -118,8 +118,37 @@ def template():
     gate_with_button((750, 0), wood, concrete, opens=False)
 
 
+def zombies():
+    # Two rooms of 20 by 20 metres. In each, the zombies start behind walls in the corners. A door slides into the wall between them.
+    shape("Floor", (0, 0, -50), (2040, 4040, 100), concrete)
+    shape("Ceiling", (0, 0, 410), (2040, 4040, 20), concrete)
+    for name, place, size in (("Wall_North", (0, 2010, 200), (2040, 20, 400)), ("Wall_South", (0, -2010, 200), (2040, 20, 400)),
+                              ("Wall_East", (1010, 0, 200), (20, 4000, 400)), ("Wall_West", (-1010, 0, 200), (20, 4000, 400)),
+                              ("Middle_West", (-575, 0, 200), (850, 20, 400)), ("Middle_East", (575, 0, 200), (850, 20, 400)),
+                              ("Middle_Top", (0, 0, 350), (300, 20, 100)),
+                              ("Hall_Corner_West", (-775, 1500, 200), (450, 20, 400)), ("Hall_Corner_East", (775, 1500, 200), (450, 20, 400)),
+                              ("Storage_Corner_West", (-775, -1500, 200), (450, 20, 400)), ("Storage_Corner_East", (775, -1500, 200), (450, 20, 400))):
+        shape(name, place, size, plaster)
+    # Thinner than the wall, so that it disappears in it.
+    shape("storage_door", (0, 0, 150), (300, 12, 300), wood)
+    shape("Panel", (-210, 15, 120), (20, 10, 30), concrete)
+    button = add(unreal.BDSMButton, "open_storage", (-210, 30, 120))
+    button.set_editor_property("text", "OPEN THE STORAGE ROOM")
+
+    add(unreal.BDSMPlayerStart, "Start_1", (-100, 400, 0), (0, 90, 0))
+    add(unreal.BDSMPlayerStart, "Start_2", (100, 400, 0), (0, 90, 0))
+    box(unreal.BDSMZombieZone, "hall", (0, 1000, 200), (980, 980, 220))
+    box(unreal.BDSMZombieZone, "storage", (0, -1000, 200), (980, 980, 220))
+    for name, place in (("Hall_1", (-850, 1800, 0)), ("Hall_2", (850, 1800, 0)), ("Storage_1", (-850, -1800, 0)), ("Storage_2", (850, -1800, 0))):
+        add(unreal.BDSMZombieSpawn, name, place)
+    add(unreal.BDSMWeaponBox, "Weapons", (0, 1850, 0))
+    for name, y in (("Hall_Lamp", 1000), ("Storage_Lamp", -1000)):
+        light(unreal.PointLight, name, (0, y, 350), (0, 0, 0), 30).set_editor_property("light_color", unreal.Color(r=255, g=210, b=165))
+
+
 LEVELS = {"Example": (example, "/Game/Example/Example", "/Game/Example", "example-map", "Example Map"),
-          "Template": (template, "/Game/Levels/Map", "/Game/Materials", "my-map", "My Map")}
+          "Template": (template, "/Game/Levels/Map", "/Game/Materials", "my-map", "My Map"),
+          "Zombies": (zombies, "/Game/Levels/Map", "/Game/Materials", "my-map", "My Map")}
 build, path, materials_in, map_id, title = LEVELS[sys.argv[1]]
 if assets.does_asset_exist(path):
     assets.delete_asset(path)

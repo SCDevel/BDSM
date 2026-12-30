@@ -1,0 +1,5 @@
+id = "project-id"
+name = "Project"
+version = "0.1.0"
+side = "required"  # everyone in the game needs a map
+files = ["map"]

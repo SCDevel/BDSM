@@ -17,6 +17,9 @@ for file in mod.toml Scripts/main.lua map/map.glb map/map.json; do [ -s "$out/ex
 [ $project = 0 ] || fail "a new project can't be exported"
 for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file in a new project"; done
 [ -f "$new/.install" ] && [ "$(cat "$out/data/devkit/install.txt")" = check-map ] || fail "BDSM is not asked to install a project"
+zombies=$out/projects/check-zombies
+./new.sh "$zombies" unreal-zombies && ./export.sh "$zombies" || fail "the template for zombies can't be exported"
+grep -q 'match:zone("storage", true)' "$zombies/Scripts/blueprint.lua" || fail "the template for zombies has no Level Blueprint"
 # Blueprints: Unreal runs them, and Lua runs their scripts.
 if command -v lua >/dev/null; then
     log=$out/blueprints.log
@@ -30,7 +33,7 @@ fi
 # With BDSM's branch main next to this folder, its own reader decides.
 bdsm=${BDSM:-../../main}
 if [ -f "$bdsm/lua/shared/BDSM/map_file.lua" ] && command -v lua >/dev/null; then
-    for map in "$out/example-map/map" "$new/map"; do lua - "$bdsm" "$map" <<'LUA' || fail "BDSM refuses $map"; done
+    for map in "$out/example-map/map" "$new/map" "$zombies/map"; do lua - "$bdsm" "$map" <<'LUA' || fail "BDSM refuses $map"; done
 package.path = arg[1] .. "/lua/shared/?.lua"
 local map_file = require("BDSM.map_file")
 map_file.read(assert(io.open(arg[2] .. "/map.json")):read("a"))

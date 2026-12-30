@@ -11,6 +11,7 @@ local TEMPLATES = {
     { id = "lua-empty", name = "Lua: empty" },
     { id = "lua-examples", name = "Lua: with examples" },
     { id = "unreal-map", name = "Unreal: map" },
+    { id = "unreal-zombies", name = "Unreal: zombies map" },
 }
 local EVERYONE, PLAYER = "Everyone", "Only the player"
 

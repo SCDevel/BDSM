@@ -255,6 +255,44 @@ namespace
 		Note->NodeComment = TEXT("An example: the button opens the gate after two seconds. Right-click for more nodes, in the category BDSM.");
 	}
 
+	// The example in the template of a map for zombies.
+	void Zombies(FMaker& Make)
+	{
+		UClass* Own = UBDSMNodes::StaticClass();
+		int32 Row = 0;
+		// A row of nodes with a comment around it. An actor is below the node that uses it.
+		const auto Show = [&](const TArray<TPair<UEdGraphNode*, const TCHAR*>>& Nodes, const TCHAR* Text)
+		{
+			for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+			{
+				UEdGraphNode* Node = Nodes[Index].Key;
+				Node->NodePosX = Index * 340;
+				Node->NodePosY = Row;
+				if (Index) Make.Link(Nodes[Index - 1].Key, UEdGraphSchema_K2::PN_Then, Node);
+				if (!Nodes[Index].Value) continue;
+				UK2Node_Literal* Actor = Make.Actor(Nodes[Index].Value);
+				UEdGraphPin** Pin = Node->Pins.FindByPredicate([](const UEdGraphPin* One) { return One->Direction == EGPD_Input && One->PinType.PinCategory == UEdGraphSchema_K2::PC_Object && !One->bHidden; });
+				Make.Link(Actor->GetValuePin(), *Pin);
+				Actor->NodePosX = Node->NodePosX - 40;
+				Actor->NodePosY = Row + 280;
+			}
+			UEdGraphNode_Comment* Note = Make.Add<UEdGraphNode_Comment>();
+			Note->NodePosX = -60;
+			Note->NodePosY = Row - 100;
+			Note->NodeWidth = Nodes.Num() * 340 + 60;
+			Note->NodeHeight = 460;
+			Note->NodeComment = Text;
+			Row += 560;
+		};
+		Show({ { Make.Begin(), nullptr }, { Make.Call(Own, TEXT("SwitchZoneOff")), TEXT("storage") }, { Make.Call(Own, TEXT("TurnLightOff")), TEXT("Storage_Lamp") } },
+			TEXT("At the start, no zombies appear in the storage room, and it is dark."));
+		Show({ { Make.On(TEXT("open_storage"), TEXT("OnUsed")), nullptr },
+				{ Make.Call(Own, TEXT("MoveObject"), { { TEXT("Offset"), TEXT("290, 0, 0") }, { TEXT("Seconds"), TEXT("2.0") } }), TEXT("storage_door") },
+				{ Make.Call(Own, TEXT("TurnLightOn")), TEXT("Storage_Lamp") }, { Make.Call(Own, TEXT("SwitchZoneOn")), TEXT("storage") },
+				{ Make.Call(Own, TEXT("ShowMessage"), { { TEXT("Text"), TEXT("The storage room is open.") } }), nullptr } },
+			TEXT("The button slides the door into the wall. Completed runs when the door is open: then the light goes on, and zombies can appear in the room."));
+	}
+
 	/** Every function that the translator knows, with several inputs each. */
 	void Functions(FMaker& Make)
 	{
@@ -912,14 +950,14 @@ namespace
 
 int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 {
-	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Template"), &Template }, { TEXT("Trial"), &Trial }, { TEXT("Functions"), &Functions }, { TEXT("Flow"), &Flow }, { TEXT("Nodes"), &Nodes }, { TEXT("Mistakes"), &Mistakes } };
+	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Template"), &Template }, { TEXT("Zombies"), &Zombies }, { TEXT("Trial"), &Trial }, { TEXT("Functions"), &Functions }, { TEXT("Flow"), &Flow }, { TEXT("Nodes"), &Nodes }, { TEXT("Mistakes"), &Mistakes } };
 	FString Only;
 	int32 Failed = 0;
 	FParse::Value(*Params, TEXT("Only="), Only);
 	for (const auto& Level : Levels)
 	{
-		// make_template.sh asks for the template, which changes that level.
-		const bool bTemplate = Level.Value == &Template;
+		// make_template.sh asks for the templates, which change that level.
+		const bool bTemplate = Level.Value == &Template || Level.Value == &Zombies;
 		if (bTemplate ? Only != Level.Key : !Only.IsEmpty() && Only != Level.Key) continue;
 		const FString From = bTemplate ? TEXT("/Game/Levels/Map") : TEXT("/Game/Example/Example");
 		UWorld* World = UEditorLoadingAndSavingUtils::LoadMap(From);

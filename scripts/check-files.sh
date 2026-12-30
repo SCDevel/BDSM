@@ -12,6 +12,8 @@ while IFS= read -r file; do
     esac
     [ -f "$file" ] && [ "$(stat -c %s "$file")" -gt 20000000 ] && fail "$file is larger than 20 MB"
 done < <(git ls-files -co --exclude-standard)
+# The templates for Unreal differ only in their levels.
+diff -r -x Content mod/templates/unreal-map mod/templates/unreal-zombies || fail "the templates for Unreal have different files"
 # Unreal adds this by itself for Android, with a token made on this computer.
 git grep -q 'SecurityToken=' -- unreal/Config mod/templates && fail "remove the AndroidFileServer section from DefaultEngine.ini"
 echo "The files are fine"
