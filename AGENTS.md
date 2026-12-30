@@ -19,15 +19,10 @@
 - when creating a release do not use the full changelog, only section from latest (relevant) release.
 - keep CHANGELOG.md up to date.
 - all text in the game must be clear, concise and professional: not overly personal, friendly or rude
-- delegate code and primary code review to Claude subagent (claude-code, opus = Opus 5.6); do it yourself if already on that model
-- delegate grammar, docs, changelog, visuals to a Codex subagent (codex, gpt-6.2-sol)
-- give each subagent one clear goal and keep it focused, do not give it a essay.
-- subagent reasoning: medium to high by expected need (medium = routine, high = complex or risky)
-- subagents do not create other subagents.
 - docs/ is only for help and mod docs; a change of the API or menu changes them too
 - no secrets in the repo
-- BDSM DevKit (Unreal project for maps) = branch devkit of this repo, in ../devkit; its releases have tags devkit-x.y.z, never v; never merge the two branches
+- BDSM DevKit = branch devkit of this repo, in ./devkit; its releases have tags devkit-x.y.z, never v; never merge the two branches
 - UE4SS version + hash stay pinned
 - use skills: REA, rust-skills
-- tests: use scripts and logs to check results where possible; keep taking and checking screenshots to a minimum
+- tests: use scripts and logs to check results where possible; keep taking and checking screenshots to a minimum, mute the game when using cage.
 - fmt, clippy, tests before saying done
