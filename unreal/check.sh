@@ -17,6 +17,7 @@ local map_file = require("BDSM.map_file")
 map_file.read(assert(io.open(arg[2] .. "/map.json")):read("a"))
 map_file.check_model(assert(io.open(arg[2] .. "/map.glb", "rb")))
 LUA
+    (cd .. && lua tests/mod.lua "$(realpath --relative-to=. "unreal/$bdsm")") || fail "the mod has a mistake"
 else
     echo "BDSM was not found, so its reader was not used"
 fi

@@ -93,6 +93,9 @@ public:
 	/** The picture of an asset; nullptr if there is none. */
 	static class UTexture2D* GetPreview(const FString& Path);
 
+	/** Whether the picture can be put around a box. */
+	static bool HasPreviewBox(const FString& Path);
+
 	/** A box of 1 m that shows a mesh from three sides, and the material for its picture. */
 	static class UStaticMesh* GetPreviewBox();
 	static class UMaterialInterface* GetPreviewMaterial();

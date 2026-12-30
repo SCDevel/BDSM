@@ -36,13 +36,15 @@ namespace
 
 	// How the pictures are divided, as the game writes them: a square with the object as it is. Next to
 	// it, a mesh has its front, side and top above their shapes, and a material has its surface.
-	constexpr int32 SquareSize = 256, SideSize = 128, MeshWidth = SquareSize + 3 * SideSize;
+	// These are the proportions; the pictures can have any size.
+	constexpr int32 SquareSize = 2, SideSize = 1, MeshWidth = SquareSize + 3 * SideSize;
 
 	constexpr int32 MostPictures = 300;
 	struct FPicture
 	{
 		TStrongObjectPtr<UTexture2D> Texture;
 		FDateTime Time;
+		bool bShape = false;
 		double Used = 0;
 	};
 	TMap<FString, FPicture> Pictures;
@@ -84,6 +86,8 @@ namespace
 		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = PreviewName;
 		const FVector2f Cell(float(SideSize) / MeshWidth, 0.5f);
 		const float FirstCell = float(SquareSize) / MeshWidth;
+		// A little less than the whole part, or its neighbours show at the edges.
+		const float Inset = 0.98f / 100;
 		for (int32 Axis = 0; Axis < 3; ++Axis)
 		{
 			for (int32 Sign = -1; Sign <= 1; Sign += 2)
@@ -105,7 +109,7 @@ namespace
 					Attributes.GetVertexInstanceNormals()[Instance] = Normal;
 					// What is right and up in the picture: Y and Z from the front, -X and Z from the side, Y and X from above.
 					const FVector2f Where = Axis == 0 ? FVector2f(Place.Y, Place.Z) : Axis == 1 ? FVector2f(-Place.X, Place.Z) : FVector2f(Place.Y, Place.X);
-					Attributes.GetVertexInstanceUVs().Set(Instance, 0, FVector2f(FirstCell + Cell.X * (Axis + Where.X / 100 + 0.5f), Cell.Y * (0.5f - Where.Y / 100)));
+					Attributes.GetVertexInstanceUVs().Set(Instance, 0, FVector2f(FirstCell + Cell.X * (Axis + 0.5f + Where.X * Inset), Cell.Y * (0.5f - Where.Y * Inset)));
 					Corners.Add(Instance);
 				}
 				Mesh.CreatePolygon(Group, Corners);
@@ -121,21 +125,48 @@ namespace
 		return Box;
 	}
 
+	UMaterialExpressionCustom* AddCode(UMaterial* Material, const TCHAR* Code, ECustomMaterialOutputType Type, const TCHAR* Input)
+	{
+		UMaterialExpressionCustom* New = CastChecked<UMaterialExpressionCustom>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+		New->OutputType = Type;
+		New->Code = Code;
+		New->Inputs[0].InputName = Input;
+		return New;
+	}
+
+	// Glass has no shape in the pictures. Whether at least one side shows something.
+	bool HasShape(const FImage& Image)
+	{
+		if (Image.SizeX * SquareSize != Image.SizeY * MeshWidth || Image.Format != ERawImageFormat::BGRA8) return true;
+		int32 Solid = 0;
+		for (int32 Y = Image.SizeY / 2; Y < Image.SizeY; ++Y)
+		{
+			const FColor* Row = Image.AsBGRA8().GetData() + int64(Y) * Image.SizeX;
+			for (int32 X = Image.SizeY; X < Image.SizeX; ++X) Solid += Row[X].R + Row[X].G + Row[X].B > 25;
+		}
+		return Solid > FMath::Square(Image.SizeY / 2) / 50;
+	}
+
 	UMaterialExpressionTextureSampleParameter2D* AddPicture(UMaterial* Material, const TCHAR* Coordinates)
 	{
 		UMaterialExpressionTextureSampleParameter2D* Picture = CastChecked<UMaterialExpressionTextureSampleParameter2D>(
 			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSampleParameter2D::StaticClass()));
 		Picture->ParameterName = PreviewName;
 		Picture->Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
-		UMaterialExpressionCustom* Where = CastChecked<UMaterialExpressionCustom>(
-			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
-		Where->OutputType = CMOT_Float2;
-		Where->Code = Coordinates;
-		Where->Inputs[0].InputName = TEXT("UV");
+		UMaterialExpressionCustom* Where = AddCode(Material, Coordinates, CMOT_Float2, TEXT("UV"));
 		UMaterialEditingLibrary::ConnectMaterialExpressions(
 			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureCoordinate::StaticClass()), FString(), Where, TEXT("UV"));
 		UMaterialEditingLibrary::ConnectMaterialExpressions(Where, FString(), Picture, FString()); // the first input; its name isn't the one in Unreal's code
 		return Picture;
+	}
+
+	// The plain colours in the pictures are linear, which Unreal doesn't expect of a PNG file.
+	UMaterialExpressionCustom* AddColours(UMaterial* Material, const TCHAR* Coordinates)
+	{
+		UMaterialExpressionCustom* Colours = AddCode(Material, TEXT("return pow(max(Colour, 0), 1 / 2.2);"), CMOT_Float3, TEXT("Colour"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(AddPicture(Material, Coordinates), FString(), Colours, FString());
+		return Colours;
 	}
 }
 
@@ -151,8 +182,11 @@ UMaterialInterface* FBDSMGameContent::GetPreviewMaterial()
 	{
 		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMPreview"), RF_Transient);
 		Material->BlendMode = BLEND_Masked;
-		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return UV;")), FString(), MP_BaseColor);
-		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return UV + float2(0, 0.5);")), TEXT("R"), MP_OpacityMask);
+		UMaterialEditingLibrary::ConnectMaterialProperty(AddColours(Material, TEXT("return UV;")), FString(), MP_BaseColor);
+		// Any colour means that something is there.
+		UMaterialExpressionCustom* Shape = AddCode(Material, TEXT("return dot(Colour, 1) > 0.1;"), CMOT_Float1, TEXT("Colour"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(AddPicture(Material, TEXT("return UV + float2(0, 0.5);")), FString(), Shape, FString());
+		UMaterialEditingLibrary::ConnectMaterialProperty(Shape, FString(), MP_OpacityMask);
 		Material->PreEditChange(nullptr);
 		Material->PostEditChange();
 		PreviewMaterial.Reset(Material);
@@ -166,7 +200,7 @@ static UMaterial* GetSurfaceMaterial()
 	{
 		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMSurface"), RF_Transient);
 		// The right half of the picture, again and again.
-		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return float2(0.502 + frac(UV.x) * 0.496, frac(UV.y));")), FString(), MP_BaseColor);
+		UMaterialEditingLibrary::ConnectMaterialProperty(AddColours(Material, TEXT("return float2(0.502 + frac(UV.x) * 0.496, frac(UV.y));")), FString(), MP_BaseColor);
 		Material->PreEditChange(nullptr);
 		Material->PostEditChange();
 		SurfaceMaterial.Reset(Material);
@@ -295,7 +329,9 @@ UTexture2D* FBDSMGameContent::GetPreview(const FString& Path)
 	FPicture* Found = Pictures.Find(Path);
 	if (!Found || Found->Time != Time)
 	{
-		UTexture2D* Texture = Time == FDateTime::MinValue() ? nullptr : FImageUtils::ImportFileAsTexture2D(File);
+		FImage Image;
+		const bool bRead = Time != FDateTime::MinValue() && FImageUtils::LoadImage(*File, Image);
+		UTexture2D* Texture = bRead ? FImageUtils::CreateTexture2DFromImage(Image) : nullptr;
 		if (Pictures.Num() >= MostPictures)
 		{
 			Pictures.ValueSort([](const FPicture& A, const FPicture& B) { return A.Used > B.Used; });
@@ -306,9 +342,15 @@ UTexture2D* FBDSMGameContent::GetPreview(const FString& Path)
 		Found = &Pictures.Add(Path);
 		Found->Texture.Reset(Texture);
 		Found->Time = Time;
+		Found->bShape = bRead && HasShape(Image);
 	}
 	Found->Used = FPlatformTime::Seconds();
 	return Found->Texture.Get();
+}
+
+bool FBDSMGameContent::HasPreviewBox(const FString& Path)
+{
+	return GetPreview(Path) && Pictures[Path].bShape;
 }
 
 UBDSMGameMesh* FBDSMGameContent::FindMesh(const FString& Path)
@@ -387,7 +429,7 @@ bool UBDSMThumbnailRenderer::CanVisualizeAsset(UObject*) { return true; }
 
 void UBDSMThumbnailRenderer::GetThumbnailSize(UObject* Object, float Zoom, uint32& OutWidth, uint32& OutHeight) const
 {
-	OutWidth = OutHeight = FMath::TruncToInt(Zoom * SquareSize);
+	OutWidth = OutHeight = FMath::TruncToInt(Zoom * 256);
 }
 
 void UBDSMThumbnailRenderer::Draw(UObject* Object, int32 X, int32 Y, uint32 Width, uint32 Height, FRenderTarget*, FCanvas* Canvas, bool)

@@ -162,7 +162,7 @@ void ABDSMGameAsset::PostRegisterAllComponents()
 
 void ABDSMGameAsset::UpdatePreview()
 {
-	UTexture2D* Picture = IsTemplate() || IsRunningCommandlet() ? nullptr : FBDSMGameContent::GetPreview(Asset);
+	UTexture2D* Picture = IsTemplate() || IsRunningCommandlet() || !FBDSMGameContent::HasPreviewBox(Asset) ? nullptr : FBDSMGameContent::GetPreview(Asset);
 	if (Picture && !Preview)
 	{
 		Preview = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
@@ -183,6 +183,7 @@ void ABDSMGameAsset::UpdatePreview()
 		}
 	}
 	Shape->SetVisibility(bShowBox && !Picture);
+	Caption->SetVisibility(!Picture);
 }
 
 void ABDSMGameAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
