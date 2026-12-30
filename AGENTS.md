@@ -1,0 +1,22 @@
+# rules
+
+- DevKit = a mod for BDSM: mod/ is the mod (Lua), unreal/ is the Unreal project with its plugin
+- users never need a shell script or a window of our own in Unreal: everything is in the DEVKIT tab in the game or in Unreal's own menus; scripts are for development
+- link between the game and Unreal: files in data/devkit/, a fixed list of actions, every value checked
+- pictures of game assets (previews) stay on the user's computer
+- Unreal 5.7.4 only, same as Bodycam
+- facts only: check the engine's source or a log, or say "unknown"
+- no files, assets or lists of assets from Bodycam in the repo (scripts/check-files.sh)
+- game assets: by path and size only, nothing extracted
+- map format and limits belong to BDSM: docs/modding/map-files.md there; change both together
+- maps: levels in unreal/Content/, made in the editor or with a script like unreal/Tools/make_example.py
+- after a change of a level: unreal/export.sh <level>, no errors
+- after a change of the plugin: unreal/build.sh, then unreal/check.sh
+- C++ that users need: also for Blueprints (UFUNCTION, UPROPERTY)
+- Blueprints and C++ of a level don't run in the game; logic goes in the mod's Scripts/main.lua
+- text in the editor: clear, concise, professional
+- branch devkit of the BDSM repo, checked out in BDSM/devkit; BDSM itself is the branch main, in BDSM/main; never merge the two
+- release: a new VersionName in the .uplugin with a section in CHANGELOG.md publishes devkit-<version> on push; ask first
+- tags start with devkit-, never with v: BDSM's updater reads those
+- keep CHANGELOG.md up to date
+- no push without the user's confirmation

@@ -1,0 +1,69 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class ABDSMBox;
+class ABDSMButton;
+class ABDSMGameAsset;
+class ABDSMMapSettings;
+class ABDSMZombieZone;
+class ULightComponentBase;
+class UPrimitiveComponent;
+struct FBDSMProblem;
+
+/** One mesh of the map in map.glb. */
+struct FBDSMPiece
+{
+	UPrimitiveComponent* Component = nullptr;
+	FString Name;
+	FTransform Transform;
+	int64 Triangles = 0;
+	bool bSolid = true;
+	FString Gate;
+};
+
+/** What a level has that is exported. */
+class FBDSMMap
+{
+public:
+	explicit FBDSMMap(UWorld* World);
+
+	/** Finds what wouldn't work in the game. */
+	void Check(TArray<FBDSMProblem>& Problems) const;
+
+	bool WriteJson(const FString& File) const;
+
+	/** Writes the pieces with their materials. Nothing is written for a map of game assets only. */
+	bool WriteModel(const FString& File, TArray<FBDSMProblem>& Problems) const;
+
+	/** The names of the triggers' events, without doubles. */
+	TArray<FString> GetEvents() const;
+
+	ABDSMMapSettings* Settings = nullptr;
+
+private:
+	struct FZone
+	{
+		ABDSMZombieZone* Actor;
+		TArray<AActor*> Spawns;
+	};
+
+	void AddActor(AActor* Actor);
+	bool AddComponent(UPrimitiveComponent* Component);
+	void AddPiece(UPrimitiveComponent* Component, const FTransform& Transform, int64 Triangles, bool bVisible, bool bSolid);
+	void CheckSight(TArray<FBDSMProblem>& Problems) const;
+
+	UWorld* World;
+	TArray<ABDSMMapSettings*> AllSettings;
+	TArray<FBDSMPiece> Pieces;
+	TArray<AActor*> Starts, Markers, Doors, Boxes;
+	TArray<ABDSMButton*> Buttons;
+	TArray<ABDSMBox*> Walkable, Triggers;
+	TArray<FZone> Zones;
+	TArray<AActor*> Homeless; // zombie spawns outside of all zones
+	TArray<ABDSMGameAsset*> Assets;
+	TArray<ULightComponentBase*> Lights;
+	TArray<TPair<AActor*, FString>> LeftOut; // what isn't exported, and why
+	TSet<FString> Names;
+	TMap<FString, TArray<FString>> Gates; // the pieces of each
+};

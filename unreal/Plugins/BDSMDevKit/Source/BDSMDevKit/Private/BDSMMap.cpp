@@ -1,0 +1,545 @@
+#include "BDSMMap.h"
+
+#include "BDSMActors.h"
+#include "BDSMAssetList.h"
+#include "BDSMMapLibrary.h"
+#include "Components/BrushComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/ShapeComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Brush.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "ActorEditorUtils.h"
+#include "Algo/AnyOf.h"
+#include "EngineUtils.h"
+#include "LandscapeComponent.h"
+#include "Materials/MaterialInterface.h"
+#include "Misc/FileHelper.h"
+#include "Policies/PrettyJsonPrintPolicy.h"
+#include "Serialization/JsonWriter.h"
+
+namespace
+{
+	// The same limits as in BDSM: lua/shared/BDSM/map_file.lua and map_loader.lua.
+	constexpr int32 MaxPieces = 5000, MaxAssets = 5000, MaxEntries = 1000, MaxNameLength = 64;
+	constexpr int32 MaxThings = 100, MaxGates = 50, MaxGatePieces = 100, MaxButtonText = 40, MaxTitle = 40;
+	constexpr int64 MaxTriangles = 2000000, MaxSolidTriangles = 240000;
+	constexpr double Farthest = 200000, LargestScale = 100, MaxIntensity = 1e7;
+
+	const FString NotSolid = TEXT("NOCOL_"), NotVisible = TEXT("COL_");
+	// Heights above the floor: of a zombie spawn in the game, and of the eyes of a player.
+	constexpr double SpawnHeight = 100, EyeHeight = 160;
+
+	bool IsNameLetter(TCHAR Letter)
+	{
+		return Letter < 128 && (FChar::IsAlnum(Letter) || Letter == '_' || Letter == '-' || Letter == '.');
+	}
+
+	bool IsName(const FString& Name)
+	{
+		if (Name.IsEmpty() || Name.Len() > MaxNameLength) return false;
+		for (const TCHAR Letter : Name) if (!IsNameLetter(Letter)) return false;
+		return true;
+	}
+
+	bool IsGamePath(const FString& Path)
+	{
+		if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) || Path.Len() > 256 || Path.EndsWith(TEXT("/")) || Path.Contains(TEXT("//"))) return false;
+		for (const TCHAR Letter : Path) if (Letter != '/' && (!IsNameLetter(Letter) || Letter == '.')) return false;
+		return true;
+	}
+
+	// Actors with the tag "Gate" are a gate of their name, and those with "Gate:name" belong to that one.
+	FString GateOf(const AActor* Actor)
+	{
+		for (const FName& Tag : Actor->Tags)
+		{
+			FString Text = Tag.ToString();
+			if (Text.Equals(TEXT("Gate"), ESearchCase::IgnoreCase)) return Actor->GetActorLabel();
+			if (Text.RemoveFromStart(TEXT("Gate:"))) return Text.TrimStartAndEnd();
+		}
+		return FString();
+	}
+
+	FString Number(double Value) { return FString::SanitizeFloat(FMath::RoundToDouble(Value * 1000) / 1000 + 0.0, 0); }
+
+	FString List(double A, double B, double C) { return FString::Printf(TEXT("[%s, %s, %s]"), *Number(A), *Number(B), *Number(C)); }
+	FString List(const FVector& Value) { return List(Value.X, Value.Y, Value.Z); }
+	FString List(const FRotator& Value)
+	{
+		const FRotator Angles = Value.GetNormalized();
+		return List(Angles.Pitch, Angles.Yaw, Angles.Roll);
+	}
+
+	// The game's lights count without a unit. For these, that is a sixteenth of the brightness.
+	double IntensityOf(const ULightComponentBase* Light)
+	{
+		const UPointLightComponent* Point = Cast<UPointLightComponent>(Light);
+		return Point && Point->bUseInverseSquaredFalloff ? Point->ComputeLightBrightness() / 16 : Light->Intensity;
+	}
+
+	FVector FloorOf(const AActor* Spawn) { return Spawn->GetActorLocation(); }
+
+	bool IsInside(const FVector& Place, const ABDSMBox* Box)
+	{
+		const FVector Away = (Place - Box->GetActorLocation()).GetAbs(), Half = Box->GetSize() / 2;
+		return Away.X <= Half.X && Away.Y <= Half.Y && Away.Z <= Half.Z;
+	}
+
+	bool IsLight(const UActorComponent* Component)
+	{
+		return Component->IsA<UDirectionalLightComponent>() || Component->IsA<UPointLightComponent>() || Component->IsA<USkyLightComponent>();
+	}
+}
+
+FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
+{
+	TArray<AActor*> Spawns;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		AActor* Actor = *It;
+		if (ABDSMMapSettings* Own = Cast<ABDSMMapSettings>(Actor)) AllSettings.Add(Own);
+		else if (Actor->IsA<ABDSMPlayerStart>()) Starts.Add(Actor);
+		else if (Actor->IsA<ABDSMMarker>()) Markers.Add(Actor);
+		else if (Actor->IsA<ABDSMZombieSpawn>()) Spawns.Add(Actor);
+		else if (ABDSMZombieZone* Zone = Cast<ABDSMZombieZone>(Actor)) Zones.Add({ Zone, {} });
+		else if (Actor->IsA<ABDSMWalkable>()) Walkable.Add(CastChecked<ABDSMBox>(Actor));
+		else if (Actor->IsA<ABDSMTrigger>()) Triggers.Add(CastChecked<ABDSMBox>(Actor));
+		else if (ABDSMButton* Button = Cast<ABDSMButton>(Actor)) Buttons.Add(Button);
+		else if (Actor->IsA<ABDSMDoor>()) Doors.Add(Actor);
+		else if (Actor->IsA<ABDSMWeaponBox>()) Boxes.Add(Actor);
+		else if (ABDSMGameAsset* Asset = Cast<ABDSMGameAsset>(Actor))
+		{
+			Assets.Add(Asset);
+			const FString Gate = GateOf(Asset);
+			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
+		}
+		else AddActor(Actor);
+	}
+	Settings = AllSettings.IsEmpty() ? nullptr : AllSettings[0];
+	for (AActor* Spawn : Spawns)
+	{
+		FZone* Home = Zones.FindByPredicate([Spawn](const FZone& Zone) { return IsInside(FloorOf(Spawn) + FVector(0, 0, SpawnHeight), Zone.Actor); });
+		if (Home) Home->Spawns.Add(Spawn);
+		else Homeless.Add(Spawn);
+	}
+}
+
+void FBDSMMap::AddActor(AActor* Actor)
+{
+	if (Actor->IsEditorOnly() || Actor->HasAnyFlags(RF_Transient)) return;
+	const ABrush* Brush = Cast<ABrush>(Actor);
+	if (Brush && !Brush->IsVolumeBrush())
+	{
+		// Each level has one that the editor builds others with.
+		if (!FActorEditorUtils::IsABuilderBrush(Actor)) LeftOut.Emplace(Actor, TEXT("is a brush; convert it to a static mesh"));
+		return;
+	}
+	bool bUsed = false;
+	FString Other;
+	TInlineComponentArray<UActorComponent*> Components(Actor);
+	for (UActorComponent* Component : Components)
+	{
+		if (Component->IsEditorOnly() || Component->IsVisualizationComponent()) continue;
+		if (IsLight(Component))
+		{
+			ULightComponentBase* Light = CastChecked<ULightComponentBase>(Component);
+			if (Light->IsVisible() && !Actor->IsHidden()) Lights.Add(Light);
+			bUsed = true;
+		}
+		else if (Component->IsA<USkyAtmosphereComponent>()) bUsed = true; // comes with the sky light
+		else if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Component))
+		{
+			if (AddComponent(Primitive)) bUsed = true;
+			else if (!Primitive->IsA<UShapeComponent>() && !Primitive->IsA<UBrushComponent>()) Other = Component->GetClass()->GetName();
+		}
+		else if (Component->IsA<ULightComponentBase>()) Other = Component->GetClass()->GetName();
+	}
+	if (!Other.IsEmpty()) LeftOut.Emplace(Actor, FString::Printf(TEXT("has a %s, which isn't exported"), *Other));
+	else if (bUsed && Cast<UBlueprintGeneratedClass>(Actor->GetClass())) LeftOut.Emplace(Actor, TEXT("is a Blueprint; its logic isn't exported"));
+	else if (!bUsed && Brush) LeftOut.Emplace(Actor, TEXT("is a volume, which isn't exported"));
+	else if (!bUsed && Actor->GetClass()->GetName().Contains(TEXT("Fog"))) LeftOut.Emplace(Actor, TEXT("is fog, which isn't exported"));
+}
+
+bool FBDSMMap::AddComponent(UPrimitiveComponent* Component)
+{
+	const bool bVisible = Component->GetVisibleFlag() && !Component->bHiddenInGame && !Component->GetOwner()->IsHidden();
+	const bool bSolid = CollisionEnabledHasQuery(Component->GetCollisionEnabled()) && Component->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Block;
+	const FTransform Transform = Component->GetComponentTransform();
+	if (const ULandscapeComponent* Land = Cast<ULandscapeComponent>(Component))
+	{
+		// The collision of a landscape is a component of its own.
+		AddPiece(Component, Transform, 2 * FMath::Square(int64(Land->ComponentSizeQuads)), bVisible, true);
+		return true;
+	}
+	const UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Component);
+	if (!MeshComponent) return false;
+	const UStaticMesh* Mesh = MeshComponent->GetStaticMesh();
+	if (!Mesh) return true;
+	const int64 Triangles = Mesh->GetNumTriangles(0);
+	if (const UInstancedStaticMeshComponent* Many = Cast<UInstancedStaticMeshComponent>(Component))
+	{
+		for (int32 Index = 0; Index < Many->GetInstanceCount(); ++Index)
+		{
+			FTransform Place;
+			if (Many->GetInstanceTransform(Index, Place, true)) AddPiece(Component, Place, Triangles, bVisible, bSolid);
+		}
+	}
+	else AddPiece(Component, Transform, Triangles, bVisible, bSolid);
+	return true;
+}
+
+void FBDSMMap::AddPiece(UPrimitiveComponent* Component, const FTransform& Transform, int64 Triangles, bool bVisible, bool bSolid)
+{
+	const AActor* Owner = Component->GetOwner();
+	FString Name = Owner->GetActorLabel();
+	if (Component != Owner->GetRootComponent()) Name += TEXT("_") + Component->GetName();
+	// The names that BDSM knows can also be used in the Outliner.
+	if (Name.RemoveFromStart(NotSolid)) bSolid = false;
+	else if (Name.RemoveFromStart(NotVisible)) bVisible = false;
+	if (!bVisible && !bSolid) return;
+	for (TCHAR& Letter : Name.GetCharArray()) if (Letter && (!IsNameLetter(Letter) || Letter == '.')) Letter = '_';
+	Name = (bSolid ? bVisible ? FString() : NotVisible : NotSolid) + Name.Left(100);
+	// Capital letters make no difference in the game, and neither do they in a set of texts.
+	const FString Wanted = Name;
+	for (int32 Next = 2; Names.Contains(Name); ++Next) Name = FString::Printf(TEXT("%s_%d"), *Wanted, Next);
+	Names.Add(Name);
+	const FString Gate = GateOf(Owner);
+	if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate).Add(Name);
+	Pieces.Add({ Component, Name, Transform, Triangles, bSolid, Gate });
+}
+
+void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
+{
+	auto Error = [&Problems](const FString& Text, AActor* Actor = nullptr) { Problems.Add({ true, Text, Actor }); };
+	auto Warning = [&Problems](const FString& Text, AActor* Actor = nullptr) { Problems.Add({ false, Text, Actor }); };
+
+	if (AllSettings.Num() != 1) Error(TEXT("The level needs exactly one BDSM Map Settings actor"), AllSettings.IsEmpty() ? nullptr : AllSettings[1]);
+	if (Settings)
+	{
+		bool bGood = !Settings->Id.IsEmpty() && Settings->Id.Len() <= MaxTitle && Settings->Id[0] != '-' && Settings->Id[0] != '_';
+		for (const TCHAR Letter : Settings->Id) bGood &= Letter == '-' || Letter == '_' || FChar::IsDigit(Letter) || (Letter >= 'a' && Letter <= 'z');
+		if (!bGood) Error(TEXT("The Id can have up to 40 lower case letters, digits, - and _, and starts with a letter or digit"), Settings);
+		if (Settings->Title.TrimStartAndEnd().IsEmpty() || FTCHARToUTF8(*Settings->Title).Length() > MaxTitle) Error(TEXT("The map needs a Title with up to 40 characters"), Settings);
+		if (!IsName(Settings->Base)) Error(TEXT("Base must be the name of one of the game's maps, such as Asylum"), Settings);
+		for (const FBDSMMaterial& One : Settings->Materials)
+		{
+			if (!One.Material) Error(TEXT("Materials has an entry without a material"), Settings);
+			if (!IsGamePath(One.GameMaterial)) Error(FString::Printf(TEXT("'%s' is not the path of a game material"), *One.GameMaterial), Settings);
+			else if (!FBDSMAssetList::Get().IsEmpty() && !FBDSMAssetList::Get().HasMaterial(One.GameMaterial))
+				Warning(FString::Printf(TEXT("The asset list has no material %s"), *One.GameMaterial), Settings);
+		}
+	}
+
+	auto CheckPlace = [&](AActor* Actor)
+	{
+		if (Actor->GetActorLocation().GetAbsMax() > Farthest) Error(TEXT("is more than 2 km from the centre of the map"), Actor);
+	};
+	auto CheckCount = [&](int32 Count, const TCHAR* What, int32 Most = MaxEntries)
+	{
+		if (Count > Most) Error(FString::Printf(TEXT("The map has %d %s; up to %d work"), Count, What, Most));
+	};
+	auto CheckName = [&](AActor* Actor)
+	{
+		if (!IsName(Actor->GetActorLabel())) Error(TEXT("needs a name with up to 64 letters, digits, dots, - and _"), Actor);
+	};
+	auto CheckBox = [&](ABDSMBox* Box)
+	{
+		CheckPlace(Box);
+		if (!Box->GetActorRotation().IsNearlyZero(0.01)) Error(TEXT("is turned; boxes must be straight"), Box);
+		const FVector Size = Box->GetSize();
+		if (Size.GetMin() < 1 || Size.GetMax() > 2 * Farthest) Error(TEXT("is too small or too large"), Box);
+	};
+
+	if (Starts.IsEmpty()) Error(TEXT("The map has no BDSM Player Start"));
+	CheckCount(Starts.Num(), TEXT("player starts"));
+	const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMCheck), true);
+	auto HasFloor = [&](const FVector& Feet)
+	{
+		return World->LineTraceTestByChannel(Feet + FVector(0, 0, 50), Feet - FVector(0, 0, 200), ECC_Visibility, Solid);
+	};
+	for (AActor* Start : Starts)
+	{
+		CheckPlace(Start);
+		if (!HasFloor(Start->GetActorLocation())) Warning(TEXT("has no floor below it"), Start);
+	}
+
+	TMap<FString, AActor*> Known;
+	CheckCount(Markers.Num(), TEXT("markers"));
+	for (AActor* Marker : Markers)
+	{
+		CheckPlace(Marker);
+		CheckName(Marker);
+		if (Known.Contains(Marker->GetActorLabel())) Error(TEXT("has the same name as another marker"), Marker);
+		Known.Add(Marker->GetActorLabel(), Marker);
+	}
+	CheckCount(Triggers.Num(), TEXT("triggers"));
+	auto CheckGate = [&](const FString& Gate, AActor* Actor)
+	{
+		// The game sees capital letters here.
+		const bool bKnown = Gate.IsEmpty() || Algo::AnyOf(Gates, [&Gate](const auto& One) { return One.Key.Equals(Gate, ESearchCase::CaseSensitive); });
+		if (!bKnown) Error(FString::Printf(TEXT("opens the gate '%s', which the map doesn't have. Give an actor the tag Gate:%s"), *Gate, *Gate), Actor);
+	};
+	for (ABDSMBox* Trigger : Triggers)
+	{
+		CheckBox(Trigger);
+		CheckName(Trigger);
+		CheckGate(CastChecked<ABDSMTrigger>(Trigger)->OpensGate, Trigger);
+	}
+	CheckCount(Buttons.Num(), TEXT("buttons"), MaxThings);
+	for (ABDSMButton* Button : Buttons)
+	{
+		CheckPlace(Button);
+		CheckName(Button);
+		CheckGate(Button->OpensGate, Button);
+		const bool bOneLine = !Algo::AnyOf(Button->Text.GetCharArray(), [](TCHAR Letter) { return Letter && (Letter < 32 || Letter == 127); });
+		if (Button->Text.TrimStartAndEnd().IsEmpty() || !bOneLine || FTCHARToUTF8(*Button->Text).Length() > MaxButtonText)
+			Error(TEXT("needs a text with up to 40 characters, in one line"), Button);
+	}
+	CheckCount(Doors.Num(), TEXT("zombie doors"), MaxThings);
+	CheckCount(Boxes.Num(), TEXT("weapon boxes"), MaxThings);
+	for (const TArray<AActor*>* Things : { &Doors, &Boxes })
+	{
+		for (AActor* Thing : *Things)
+		{
+			CheckPlace(Thing);
+			if (!FMath::IsNearlyZero(Thing->GetActorRotation().Pitch, 0.1) || !FMath::IsNearlyZero(Thing->GetActorRotation().Roll, 0.1))
+				Warning(TEXT("is tilted; it will be upright in the game"), Thing);
+			if (!Thing->GetActorScale3D().Equals(FVector::OneVector, 0.01)) Warning(TEXT("is scaled; it will have its normal size in the game"), Thing);
+		}
+	}
+	CheckCount(Gates.Num(), TEXT("gates"), MaxGates);
+	for (const TPair<FString, TArray<FString>>& Gate : Gates)
+	{
+		if (!IsName(Gate.Key)) Error(FString::Printf(TEXT("The gate '%s' needs a name with up to 64 letters, digits, dots, - and _"), *Gate.Key));
+		CheckCount(Gate.Value.Num(), *FString::Printf(TEXT("pieces in the gate '%s'"), *Gate.Key), MaxGatePieces);
+	}
+	CheckCount(Walkable.Num(), TEXT("walkable boxes"));
+	for (ABDSMBox* One : Walkable) CheckBox(One);
+	CheckCount(Zones.Num(), TEXT("zombie zones"));
+	Known.Reset();
+	for (const FZone& Zone : Zones)
+	{
+		CheckBox(Zone.Actor);
+		CheckName(Zone.Actor);
+		if (Known.Contains(Zone.Actor->GetActorLabel())) Error(TEXT("has the same name as another zone"), Zone.Actor);
+		Known.Add(Zone.Actor->GetActorLabel(), Zone.Actor);
+		if (Zone.Spawns.IsEmpty()) Error(TEXT("has no zombie spawn in it"), Zone.Actor);
+		CheckCount(Zone.Spawns.Num(), TEXT("zombie spawns in one zone"));
+		for (AActor* Spawn : Zone.Spawns)
+		{
+			CheckPlace(Spawn);
+			if (!HasFloor(FloorOf(Spawn))) Warning(TEXT("has no floor below it"), Spawn);
+		}
+	}
+	for (AActor* Spawn : Homeless) Error(TEXT("is not in a zombie zone; the box must also have the 1 m above the floor"), Spawn);
+	if (!Starts.IsEmpty()) CheckSight(Problems);
+
+	if (Pieces.IsEmpty() && Assets.IsEmpty()) Error(TEXT("The map has no meshes"));
+	if (Pieces.Num() > MaxPieces) Error(FString::Printf(TEXT("The map has %d pieces; up to %d work. Merge some of them."), Pieces.Num(), MaxPieces));
+	int64 Total = 0;
+	TSet<const UStaticMesh*> Nanite;
+	for (const FBDSMPiece& Piece : Pieces)
+	{
+		Total += Piece.Triangles;
+		AActor* Owner = Piece.Component->GetOwner();
+		if (Piece.bSolid && Piece.Triangles > MaxSolidTriangles)
+			Warning(FString::Printf(TEXT("has %lld triangles and will not be solid; up to %lld work"), Piece.Triangles, MaxSolidTriangles), Owner);
+		const UStaticMeshComponent* Component = Cast<UStaticMeshComponent>(Piece.Component);
+		const UStaticMesh* Mesh = Component ? Component->GetStaticMesh() : nullptr;
+		if (Mesh && Mesh->IsNaniteEnabled() && !Nanite.Contains(Mesh))
+		{
+			Nanite.Add(Mesh);
+			Warning(FString::Printf(TEXT("uses Nanite in %s; the simpler fallback mesh is exported"), *Mesh->GetName()), Owner);
+		}
+	}
+	if (Total > MaxTriangles) Error(FString::Printf(TEXT("The map has %lld triangles; up to %lld work"), Total, MaxTriangles));
+
+	if (Assets.Num() > MaxAssets) Error(FString::Printf(TEXT("The map has %d game assets; up to %d work"), Assets.Num(), MaxAssets));
+	for (ABDSMGameAsset* Asset : Assets)
+	{
+		CheckPlace(Asset);
+		if (!IsGamePath(Asset->Asset)) Error(TEXT("has no asset; choose one in the BDSM DevKit window"), Asset);
+		else if (!FBDSMAssetList::Get().IsEmpty())
+		{
+			const FBDSMGameMesh* Mesh = FBDSMAssetList::Get().FindMesh(Asset->Asset);
+			if (!Mesh) Warning(FString::Printf(TEXT("The asset list has no %s"), *Asset->Asset), Asset);
+			else if (Asset->bSolid && !Mesh->bSolid) Warning(TEXT("is set to solid, but this mesh has no collision"), Asset);
+		}
+		const FVector Scale = Asset->GetActorScale3D().GetAbs();
+		if (Scale.GetMin() < 0.001 || Scale.GetMax() > LargestScale) Error(TEXT("has a scale of 0 or of more than 100"), Asset);
+	}
+
+	int32 Skies = 0;
+	CheckCount(Lights.Num(), TEXT("lights"));
+	for (const ULightComponentBase* Light : Lights)
+	{
+		if (Light->IsA<USkyLightComponent>() && ++Skies == 2) Error(TEXT("The map can have only one sky light"), Light->GetOwner());
+		if (IntensityOf(Light) > MaxIntensity) Error(TEXT("is too bright"), Light->GetOwner());
+		const UPointLightComponent* Point = Cast<UPointLightComponent>(Light);
+		if (Point && Point->GetComponentLocation().GetAbsMax() > Farthest) Error(TEXT("is more than 2 km from the centre of the map"), Light->GetOwner());
+		if (Point && !Point->bUseInverseSquaredFalloff) Warning(TEXT("will look different, because Inverse Squared Falloff is off"), Light->GetOwner());
+	}
+	if (Lights.IsEmpty() && Settings && Settings->bHideBase) Warning(TEXT("The map has no lights and will be dark"));
+	for (const TPair<AActor*, FString>& One : LeftOut) Warning(One.Value, One.Key);
+}
+
+void FBDSMMap::CheckSight(TArray<FBDSMProblem>& Problems) const
+{
+	for (const FZone& Zone : Zones)
+	{
+		int32 Seen = 0;
+		for (AActor* Spawn : Zone.Spawns)
+		{
+			bool bSeen = false;
+			for (const AActor* Start : Starts)
+			{
+				const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMSight), true);
+				bSeen |= !World->LineTraceTestByChannel(Start->GetActorLocation() + FVector(0, 0, EyeHeight), FloorOf(Spawn) + FVector(0, 0, SpawnHeight),
+					ECC_Visibility, Solid);
+			}
+			Seen += bSeen;
+		}
+		if (Seen > 0 && Seen == Zone.Spawns.Num())
+			Problems.Add({ false, TEXT("has no zombie spawn that is hidden from the player starts; no zombies appear while a player can see all of them"), Zone.Actor });
+	}
+}
+
+TArray<FString> FBDSMMap::GetEvents() const
+{
+	TArray<FString> Events;
+	for (const ABDSMBox* Trigger : Triggers) Events.AddUnique(Trigger->GetActorLabel());
+	for (const ABDSMButton* Button : Buttons) Events.AddUnique(Button->GetActorLabel());
+	Events.Sort();
+	return Events;
+}
+
+bool FBDSMMap::WriteJson(const FString& File) const
+{
+	FString Text;
+	const TSharedRef<TJsonWriter<>> Json = TJsonWriterFactory<>::Create(&Text);
+	Json->WriteObjectStart();
+	Json->WriteValue(TEXT("format"), 1);
+	Json->WriteValue(TEXT("hide_base"), Settings->bHideBase);
+	auto Place = [&Json](const FVector& Where) { Json->WriteRawJSONValue(TEXT("place"), List(Where)); };
+	auto Name = [&Json](const AActor* Actor) { Json->WriteValue(TEXT("name"), Actor->GetActorLabel()); };
+	auto Box = [&](const ABDSMBox* One)
+	{
+		Place(One->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("size"), List(One->GetSize()));
+	};
+	auto Each = [&Json](const TCHAR* Key, const auto& All, auto Write)
+	{
+		if (All.IsEmpty()) return;
+		Json->WriteArrayStart(Key);
+		for (const auto& One : All)
+		{
+			Json->WriteObjectStart();
+			Write(One);
+			Json->WriteObjectEnd();
+		}
+		Json->WriteArrayEnd();
+	};
+	Each(TEXT("starts"), Starts, [&](const AActor* Start)
+	{
+		Place(Start->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("yaw"), Number(Start->GetActorRotation().Yaw));
+	});
+	Each(TEXT("zones"), Zones, [&](const FZone& Zone)
+	{
+		Name(Zone.Actor);
+		Box(Zone.Actor);
+		Json->WriteArrayStart(TEXT("spawns"));
+		for (const AActor* Spawn : Zone.Spawns) Json->WriteRawJSONValue(List(FloorOf(Spawn) + FVector(0, 0, SpawnHeight)));
+		Json->WriteArrayEnd();
+	});
+	Each(TEXT("walkable"), Walkable, Box);
+	Each(TEXT("lights"), Lights, [&](const ULightComponentBase* Light)
+	{
+		const USpotLightComponent* Spot = Cast<USpotLightComponent>(Light);
+		const UPointLightComponent* Point = Cast<UPointLightComponent>(Light);
+		const ULightComponent* Direct = Cast<ULightComponent>(Light);
+		Json->WriteValue(TEXT("type"), Spot ? TEXT("spot") : Point ? TEXT("point") : Direct ? TEXT("directional") : TEXT("sky"));
+		FLinearColor Colour = Light->GetLightColor();
+		if (Direct && Direct->bUseTemperature) Colour *= Direct->GetColorTemperature();
+		const float Strongest = FMath::Max(1.f, Colour.GetMax());
+		Colour /= Strongest;
+		Json->WriteRawJSONValue(TEXT("colour"), List(Colour.R, Colour.G, Colour.B));
+		Json->WriteRawJSONValue(TEXT("intensity"), Number(IntensityOf(Light) * Strongest));
+		if (Direct) Json->WriteValue(TEXT("shadows"), bool(Light->CastShadows));
+		if (Point)
+		{
+			Place(Light->GetComponentLocation());
+			Json->WriteRawJSONValue(TEXT("radius"), Number(FMath::Clamp(Point->AttenuationRadius, 1.f, 100000.f)));
+		}
+		if (Direct && (Spot || !Point)) Json->WriteRawJSONValue(TEXT("rotation"), List(Light->GetComponentRotation()));
+		if (Spot)
+		{
+			Json->WriteRawJSONValue(TEXT("outer"), Number(FMath::Clamp(Spot->OuterConeAngle, 1.f, 80.f)));
+			Json->WriteRawJSONValue(TEXT("inner"), Number(FMath::Clamp(Spot->InnerConeAngle, 0.f, 80.f)));
+		}
+	});
+	Each(TEXT("markers"), Markers, [&](const AActor* Marker)
+	{
+		Name(Marker);
+		Place(Marker->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("yaw"), Number(Marker->GetActorRotation().Yaw));
+	});
+	Each(TEXT("triggers"), Triggers, [&](const ABDSMBox* Trigger)
+	{
+		Json->WriteValue(TEXT("event"), Trigger->GetActorLabel());
+		Box(Trigger);
+		const ABDSMTrigger* Own = CastChecked<ABDSMTrigger>(Trigger);
+		Json->WriteValue(TEXT("once"), Own->bOnce);
+		if (!Own->OpensGate.IsEmpty()) Json->WriteValue(TEXT("opens"), Own->OpensGate);
+	});
+	Each(TEXT("buttons"), Buttons, [&](const ABDSMButton* Button)
+	{
+		Json->WriteValue(TEXT("event"), Button->GetActorLabel());
+		Json->WriteValue(TEXT("text"), Button->Text);
+		Place(Button->GetActorLocation());
+		Json->WriteValue(TEXT("once"), Button->bOnce);
+		if (!Button->OpensGate.IsEmpty()) Json->WriteValue(TEXT("opens"), Button->OpensGate);
+	});
+	auto Thing = [&](const AActor* One)
+	{
+		Place(One->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("yaw"), Number(One->GetActorRotation().Yaw));
+	};
+	Each(TEXT("doors"), Doors, Thing);
+	Each(TEXT("boxes"), Boxes, [&](const AActor* Box)
+	{
+		Thing(Box);
+		Json->WriteValue(TEXT("loadout"), CastChecked<ABDSMWeaponBox>(Box)->bLoadout);
+	});
+	Each(TEXT("gates"), Gates, [&](const TPair<FString, TArray<FString>>& Gate)
+	{
+		Json->WriteValue(TEXT("name"), Gate.Key);
+		if (!Gate.Value.IsEmpty()) Json->WriteValue(TEXT("pieces"), Gate.Value);
+	});
+	Each(TEXT("assets"), Assets, [&](const ABDSMGameAsset* Asset)
+	{
+		Json->WriteValue(TEXT("asset"), Asset->Asset);
+		Place(Asset->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("rotation"), List(Asset->GetActorRotation()));
+		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
+		Json->WriteValue(TEXT("solid"), Asset->bSolid);
+		// As the gate itself is written: capital letters make a difference in the game, but not in this map.
+		const FString Gate = GateOf(Asset);
+		for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Gate) Json->WriteValue(TEXT("gate"), One.Key);
+	});
+	Each(TEXT("materials"), Settings->Materials, [&](const FBDSMMaterial& One)
+	{
+		Json->WriteValue(TEXT("name"), One.Material->GetName());
+		Json->WriteValue(TEXT("asset"), One.GameMaterial);
+	});
+	Json->WriteObjectEnd();
+	Json->Close();
+	return FFileHelper::SaveStringToFile(Text + TEXT("\n"), *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}

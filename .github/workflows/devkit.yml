@@ -1,0 +1,65 @@
+name: DevKit
+
+# Checks the files. Publishes a release when the .uplugin has a new version that
+# CHANGELOG.md describes. GitHub's computers have no Unreal, so the plugin is
+# neither compiled nor tested here: run unreal/check.sh before a push.
+on:
+  push:
+    branches: [devkit]
+  pull_request:
+    branches: [devkit]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devkit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  files:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.compare.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-files.sh
+      - id: compare
+        run: |
+          version=$(jq -r .VersionName unreal/Plugins/BDSMDevKit/BDSMDevKit.uplugin)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "no version found"; exit 1; }
+          tag=$(git ls-remote --tags origin "refs/tags/devkit-$version")
+          if [[ -n $tag ]]; then
+            echo "devkit-$version is released already"
+          elif ! scripts/release-notes.sh "$version" >/dev/null; then
+            echo "::notice::$version is not released, because CHANGELOG.md doesn't describe it"
+          else
+            echo "new=$version" >>"$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: files
+    if: github.event_name == 'push' && needs.files.outputs.new != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.files.outputs.new }}
+        run: |
+          scripts/release-notes.sh "$VERSION" >notes.md
+          git archive --format=zip --prefix=BDSM-DevKit/ -o "BDSM-DevKit-$VERSION.zip" HEAD
+          kind=()
+          [[ $VERSION == *-* ]] && kind=(--prerelease)
+          # BDSM itself stays the latest release of this repo.
+          gh release create "devkit-$VERSION" "BDSM-DevKit-$VERSION.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "BDSM DevKit $VERSION" --notes-file notes.md "${kind[@]}"

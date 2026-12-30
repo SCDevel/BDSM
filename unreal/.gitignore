@@ -1,0 +1,14 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+.vscode/
+*.sln
+Content/Collections/
+Content/Developers/
+Content/KitTest/
+# the list of the game's assets
+assets.txt
+Content/Recovered/

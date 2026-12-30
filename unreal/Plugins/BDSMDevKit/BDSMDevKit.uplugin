@@ -1,0 +1,11 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "BDSM DevKit",
+	"Description": "Makes maps for BDSM, the mod loader for Bodycam",
+	"Category": "BDSM",
+	"CanContainContent": false,
+	"Modules": [ { "Name": "BDSMDevKit", "Type": "Editor", "LoadingPhase": "Default" } ],
+	"Plugins": [ { "Name": "GLTFExporter", "Enabled": true } ]
+}
