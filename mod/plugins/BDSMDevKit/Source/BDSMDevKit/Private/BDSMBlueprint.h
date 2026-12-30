@@ -40,8 +40,8 @@ public:
 
 	TArray<FBDSMNodeProblem> Problems;
 
-	/** The actors that nodes hide or show, and the files in the folder Sounds that nodes play. */
-	TSet<const AActor*> Objects;
+	/** The actors that nodes hide, show or move by themselves, those that nodes move, also with a gate, and the files in the folder Sounds that nodes play. */
+	TSet<const AActor*> Objects, Movers;
 	TSet<FString> Sounds;
 
 	/** Finds mistakes while Unreal compiles the Level Blueprint of a map for BDSM. */
@@ -61,7 +61,7 @@ private:
 	{
 		const UEdGraphPin* Pin = nullptr;
 		const FScope* Scope = nullptr;
-		FString Part; // X, Y or Z of a split vector
+		FString Part; // X, Y or Z of a split vector, or Pitch, Yaw or Roll of a rotator
 	};
 
 	/** The function of one node while it is written. */
@@ -107,7 +107,7 @@ private:
 	FString Call(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany);
 	FString OwnFunction(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany);
 	FString Fill(FString Text, TFunctionRef<FString(const FString&)> Get) const;
-	/** The name of what a node of BDSM needs from the level: "BDSMGate", "BDSMObject", "BDSMZone", "BDSMMarker" or "BDSMSound". */
+	/** The name of what a node of BDSM needs from the level: "BDSMGate", "BDSMObject", "BDSMMover", "BDSMZone", "BDSMMarker" or "BDSMSound". */
 	FString Thing(const FString& Kind, const UEdGraphPin* Pin, const FScope* Scope);
 	FString FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body);
 

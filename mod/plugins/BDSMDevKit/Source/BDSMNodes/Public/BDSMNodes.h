@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/LatentActionManager.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "BDSMNodes.generated.h"
 
@@ -15,7 +16,7 @@ class BDSMNODES_API UBDSMPlayer : public UObject
 
 /**
  * What a Level Blueprint can do in Bodycam. Nothing happens in Unreal itself: the export writes the text in BDSMLua,
- * with the values of the inputs. The other words with BDSM name an input that must be something of the level: an actor of
+ * with the values of the inputs; {@then} is what comes after a node that takes time. The other words with BDSM name an input that must be something of the level: an actor of
  * a gate, an object, a zombie zone or a marker, or a file in the project's folder Sounds.
  */
 UCLASS()
@@ -43,6 +44,29 @@ public:
 	/** Shows it again. To have it hidden at first, use Hide Object after Event BeginPlay. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Objects", meta = (BDSMLua = "match:show({Object})", BDSMObject = "Object"))
 	static void ShowObject(AActor* Object) {}
+
+	/**
+	 * Moves and turns a mesh, game asset, light or gate for all players, who can stand on it. What is attached to it in the level moves along.
+	 * Completed runs when it has arrived, but not if another node moved or stopped it before.
+	 * @param Offset    how far from its place in the level, in centimetres. 0 is its place in the level, not where it is now
+	 * @param Turn      how far it turns around its pivot, seen from how it is turned in the level. It always takes the shorter way
+	 * @param Seconds   how long it takes. 0 is at once
+	 * @param bSmooth   it starts and ends slowly
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (Latent, LatentInfo = "Info", BDSMLua = "B.move({Object}, {Offset}, {Turn}, {Seconds}, {bSmooth}, {@then})", BDSMMover = "Object"))
+	static void MoveObject(AActor* Object, FVector Offset, FRotator Turn, FLatentActionInfo Info, double Seconds = 1, bool bSmooth = true) {}
+
+	/** Moves an object back to its place in the level. Completed runs when it has arrived, but not if another node moved or stopped it before. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (Latent, LatentInfo = "Info", BDSMLua = "B.move({Object}, nil, nil, {Seconds}, {bSmooth}, {@then})", BDSMMover = "Object"))
+	static void MoveObjectBack(AActor* Object, FLatentActionInfo Info, double Seconds = 1, bool bSmooth = true) {}
+
+	/** Stops an object where it is now. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (BDSMLua = "B.stop({Object})", BDSMMover = "Object"))
+	static void StopObject(AActor* Object) {}
+
+	/** Whether an object moves now. */
+	UFUNCTION(BlueprintPure, Category = "BDSM|Movement", meta = (BDSMLua = "match:is_moving({Object})", BDSMMover = "Object"))
+	static bool IsObjectMoving(AActor* Object) { return false; }
 
 	/** Shows a text at the top of the screen of all players, for three seconds. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Messages", meta = (BDSMLua = "B.message({Text})"))

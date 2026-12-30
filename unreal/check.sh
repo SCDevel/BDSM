@@ -32,6 +32,8 @@ local map_file = require("BDSM.map_file")
 map_file.read(assert(io.open(arg[2] .. "/map.json")):read("a"))
 map_file.check_model(assert(io.open(arg[2] .. "/map.glb", "rb")))
 LUA
+    ./export.sh /Game/Tests/Nodes "$out/nodes" >/dev/null || fail "the test level Nodes can't be exported"
+    (cd .. && lua tests/map.lua "$(realpath --relative-to=. "unreal/$bdsm")" "$out/nodes/map") || fail "the map of a test level is wrong"
     (cd .. && lua tests/mod.lua "$(realpath --relative-to=. "unreal/$bdsm")") || fail "the mod has a mistake"
 else
     echo "BDSM was not found, so its reader was not used"

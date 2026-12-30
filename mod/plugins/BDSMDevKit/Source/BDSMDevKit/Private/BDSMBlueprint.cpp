@@ -6,6 +6,8 @@
 #include "BDSMMap.h"
 #include "BDSMNodes.h"
 #include "BlueprintCompilationManager.h"
+#include "Components/LightComponentBase.h"
+#include "Components/StaticMeshComponent.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Level.h"
 #include "Engine/LevelScriptBlueprint.h"
@@ -74,6 +76,18 @@ namespace
 	}
 
 	FString VectorText(const FVector& Value) { return FString::Printf(TEXT("B.vector(%s, %s, %s)"), *NumberText(Value.X), *NumberText(Value.Y), *NumberText(Value.Z)); }
+
+	FString RotatorText(const FRotator& Value) { return FString::Printf(TEXT("B.rotator(%s, %s, %s)"), *NumberText(Value.Pitch), *NumberText(Value.Yaw), *NumberText(Value.Roll)); }
+
+	bool IsStruct(const FEdGraphPinType& Type, const UScriptStruct* Struct) { return Type.PinCategory == FSchema::PC_Struct && Type.PinSubCategoryObject == Struct; }
+
+	/** X, Y or Z of a split vector, or Pitch, Yaw or Roll of a split rotator. */
+	FString PartOf(const UEdGraphPin* Pin)
+	{
+		FString Name = Pin->PinName.ToString();
+		int32 At;
+		return Name.FindLastChar('_', At) ? Name.RightChop(At + 1) : Name;
+	}
 
 	FString NameText(const FString& Text) { return Quoted(Text.IsEmpty() ? FString(TEXT("None")) : Text); }
 
@@ -158,7 +172,7 @@ bool FBDSMBlueprint::IsKnown(const FEdGraphPinType& Type)
 	const FName Kind = Type.PinCategory;
 	return Kind == FSchema::PC_Boolean || Kind == FSchema::PC_Int || Kind == FSchema::PC_Int64 || Kind == FSchema::PC_Byte || Kind == FSchema::PC_Real
 		|| Kind == FSchema::PC_String || Kind == FSchema::PC_Name || Kind == FSchema::PC_Text
-		|| (Kind == FSchema::PC_Struct && Type.PinSubCategoryObject == TBaseStructure<FVector>::Get()) || (Kind == FSchema::PC_Object && Type.PinSubCategoryObject == UBDSMPlayer::StaticClass());
+		|| IsStruct(Type, TBaseStructure<FVector>::Get()) || IsStruct(Type, TBaseStructure<FRotator>::Get()) || (Kind == FSchema::PC_Object && Type.PinSubCategoryObject == UBDSMPlayer::StaticClass());
 }
 
 FString FBDSMBlueprint::Default(const FEdGraphPinType& Type)
@@ -183,6 +197,21 @@ bool FBDSMBlueprint::Constant(const FEdGraphPinType& Type, const FString& Text, 
 	else if (Kind == FSchema::PC_Real) Lua = NumberText(FCString::Atod(*Text));
 	else if (Kind == FSchema::PC_Name) Lua = NameText(Text);
 	else if (Kind == FSchema::PC_Object) Lua = TEXT("false"); // nobody
+	else if (IsStruct(Type, TBaseStructure<FRotator>::Get()))
+	{
+		// Unreal writes both P=0 and Pitch=0, or only the numbers in this order.
+		FRotator Value = FRotator::ZeroRotator;
+		TArray<FString> Parts;
+		if (Text.Contains(TEXT("Pitch=")))
+		{
+			FParse::Value(*Text, TEXT("Pitch="), Value.Pitch);
+			FParse::Value(*Text, TEXT("Yaw="), Value.Yaw);
+			FParse::Value(*Text, TEXT("Roll="), Value.Roll);
+		}
+		else if (Text.Contains(TEXT("="))) Value.InitFromString(Text);
+		else if (Text.ParseIntoArray(Parts, TEXT(",")) == 3) Value = FRotator(FCString::Atod(*Parts[0]), FCString::Atod(*Parts[1]), FCString::Atod(*Parts[2]));
+		Lua = RotatorText(Value);
+	}
 	else if (Kind == FSchema::PC_Struct)
 	{
 		FVector Value = FVector::ZeroVector;
@@ -212,6 +241,10 @@ FString FBDSMBlueprint::ToLua(const FProperty* Property, const void* Value)
 	if (const FStructProperty* Struct = CastField<FStructProperty>(Property); Struct && Struct->Struct == TBaseStructure<FVector>::Get())
 	{
 		return VectorText(*static_cast<const FVector*>(Value));
+	}
+	if (const FStructProperty* Struct = CastField<FStructProperty>(Property); Struct && Struct->Struct == TBaseStructure<FRotator>::Get())
+	{
+		return RotatorText(*static_cast<const FRotator*>(Value));
 	}
 	if (const FObjectProperty* Object = CastField<FObjectProperty>(Property); Object && Object->PropertyClass == UBDSMPlayer::StaticClass()) return TEXT("false");
 	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
@@ -302,7 +335,7 @@ FBDSMBlueprint::FPlacedPin FBDSMBlueprint::Follow(const UEdGraphPin* Pin, const 
 		const UEdGraphNode* Node = Other->GetOwningNode();
 		if (Other->ParentPin)
 		{
-			Part = Other->PinName.ToString().Right(1);
+			Part = PartOf(Other);
 			Other = Other->ParentPin;
 		}
 		const UEdGraphPin* Next = nullptr;
@@ -327,7 +360,7 @@ FBDSMBlueprint::FPlacedPin FBDSMBlueprint::Follow(const UEdGraphPin* Pin, const 
 		// The other end can be split as well.
 		if (!Part.IsEmpty() && !Pin->SubPins.IsEmpty())
 		{
-			for (const UEdGraphPin* Sub : Pin->SubPins) if (Sub->PinName.ToString().EndsWith(TEXT("_") + Part)) Pin = Sub;
+			for (const UEdGraphPin* Sub : Pin->SubPins) if (PartOf(Sub) == Part) Pin = Sub;
 			Part.Empty();
 		}
 	}
@@ -481,6 +514,12 @@ FString FBDSMBlueprint::Statement(const UEdGraphNode* Node, const FScope* Scope,
 		}
 		bool bMany = false;
 		const FString Text = Call(Function, Scope, Body, bMany);
+		const UFunction* Known = Function->GetTargetFunction();
+		if (Known && Known->GetOwnerClass() == UBDSMNodes::StaticClass() && Known->HasMetaData(FBlueprintMetadata::MD_Latent))
+		{
+			Body.Lines.Add(Text);
+			return {}; // it goes on by itself
+		}
 		const bool bNeeded = Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin)
 		{
 			return Pin->Direction == EGPD_Output && !IsExec(Pin) && (!Pin->LinkedTo.IsEmpty() || Pin->SubPins.ContainsByPredicate([](const UEdGraphPin* Sub) { return !Sub->LinkedTo.IsEmpty(); }));
@@ -553,6 +592,11 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 	bMany = Text.RemoveFromStart(TEXT("="));
 	const auto Get = [&](const FString& Name)
 	{
+		if (Name == TEXT("@then"))
+		{
+			const FString Next = Go(Node->FindPin(FSchema::PN_Then, EGPD_Output), Scope);
+			return Next.IsEmpty() ? FString(TEXT("nil")) : FString::Printf(TEXT("function() return %s end"), *Next);
+		}
 		const bool bDefault = Name.StartsWith(TEXT("@"));
 		const UEdGraphPin* Pin = Node->FindPin(FName(*Name.RightChop(bDefault ? 1 : 0)));
 		if (!Pin)
@@ -566,7 +610,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -645,14 +689,17 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		const FString Name = BDSMGateOf(Actor);
 		return Name.IsEmpty() ? Wrong(FString::Printf(TEXT("needs a gate, but %s has no tag Gate"), *Label)) : Quoted(Name);
 	}
-	if (Kind == TEXT("BDSMObject"))
+	if (Kind == TEXT("BDSMObject") || Kind == TEXT("BDSMMover"))
 	{
-		if (!Actor) return Wrong(TEXT("needs an object: drag a mesh or game asset from the level into this graph, and connect it"));
-		if (!BDSMGateOf(Actor).IsEmpty()) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
-		const bool bMesh = !Actor->IsA<ABDSMActor>() && Actor->FindComponentByClass<UStaticMeshComponent>();
-		if (!bMesh && !Actor->IsA<ABDSMGameAsset>()) return Wrong(FString::Printf(TEXT("needs a mesh or game asset, but %s is something else"), *Label));
-		Objects.Add(Actor);
-		return Quoted(Label);
+		const bool bMover = Kind == TEXT("BDSMMover");
+		if (!Actor) return Wrong(TEXT("needs an object: drag a mesh, game asset or light from the level into this graph, and connect it"));
+		const FString Gate = BDSMGateOf(Actor);
+		if (!Gate.IsEmpty() && !bMover) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
+		const bool bMesh = !Actor->IsA<ABDSMActor>() && (Actor->FindComponentByClass<UStaticMeshComponent>() || Actor->FindComponentByClass<ULightComponentBase>());
+		if (!bMesh && !Actor->IsA<ABDSMGameAsset>()) return Wrong(FString::Printf(TEXT("needs a mesh, game asset or light, but %s is something else"), *Label));
+		if (bMover) Movers.Add(Actor);
+		if (Gate.IsEmpty()) Objects.Add(Actor);
+		return Quoted(Gate.IsEmpty() ? Label : Gate);
 	}
 	const bool bZone = Kind == TEXT("BDSMZone");
 	if (!Actor || !Actor->IsA(bZone ? ABDSMZombieZone::StaticClass() : ABDSMMarker::StaticClass()))
@@ -708,9 +755,11 @@ FString FBDSMBlueprint::Input(const FPlacedPin& Place, FBody& Body)
 	const FEdGraphPinType Type = TypeOf(Pin, Place.Scope);
 	if (!Pin->SubPins.IsEmpty() && IsKnown(Type))
 	{
+		const bool bRotator = IsStruct(Type, TBaseStructure<FRotator>::Get());
+		const TArray<FString> Order = bRotator ? TArray<FString>{ TEXT("Pitch"), TEXT("Yaw"), TEXT("Roll") } : TArray<FString>{ TEXT("X"), TEXT("Y"), TEXT("Z") };
 		TArray<FString> Parts;
-		for (const UEdGraphPin* Sub : Pin->SubPins) Parts.Add(Value(Sub, Place.Scope, Body));
-		return TEXT("B.vector(") + Joined(Parts) + TEXT(")");
+		for (const FString& One : Order) for (const UEdGraphPin* Sub : Pin->SubPins) if (PartOf(Sub) == One) Parts.Add(Value(Sub, Place.Scope, Body));
+		return FString::Printf(TEXT("%s(%s)"), bRotator ? TEXT("B.rotator") : TEXT("B.vector"), *Joined(Parts));
 	}
 	// Unreal compares players as objects of any kind.
 	if (Type.PinCategory == FSchema::PC_Object && Type.PinSubCategoryObject == UObject::StaticClass() && !Type.IsContainer() && !Pin->DefaultObject) return TEXT("false");

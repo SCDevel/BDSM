@@ -624,7 +624,7 @@ namespace
 		if (!Save(TEXT("local B = nil\n") + Text, TEXT(".wanted.lua")) || !Save(Own.MakeScript(), TEXT(".lua"))) UE_LOG(LogTests, Error, TEXT("%s can't be saved"), Name);
 	}
 
-	// Each node of BDSM. tests/blueprint.lua plays a match with it.
+	// Each node of BDSM. tests/blueprint.lua plays a match with it, and tests/map.lua looks at its map.
 	void Nodes(FMaker& Make)
 	{
 		UClass* const Own = UBDSMNodes::StaticClass();
@@ -651,6 +651,10 @@ namespace
 			return Need(Node, UEdGraphSchema_K2::PN_ReturnValue);
 		};
 		const auto Out = [](UEdGraphNode* Node, const TCHAR* Name) { return Need(Node, FName(Name), EGPD_Output); };
+
+		// The lamp and its light are attached to the platform, and so is a marker, which can't move.
+		AActor* Platform = Make.Find(TEXT("Platform"));
+		for (const TCHAR* Label : { TEXT("Lamp"), TEXT("NOCOL_Lamp"), TEXT("platform") }) Make.Find(Label)->AttachToActor(Platform, FAttachmentTransformRules::KeepWorldTransform);
 
 		Make.Chain({ Make.Begin(), With(TEXT("SwitchZoneOff"), TEXT("Zone"), TEXT("yard")), With(TEXT("HideObject"), TEXT("Object"), TEXT("Panel")),
 			Make.Call(Own, TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("bell.wav") } }) });
@@ -691,6 +695,20 @@ namespace
 		UEdGraphNode* Still = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("IsValid"));
 		Make.Link(Make.Get(TEXT("Visitor"))->GetValuePin(), Need(Still, FName(TEXT("Object"))));
 		Make.Chain({ Left, PrintOf(Out(Left, TEXT("Name"))), PrintOf(Need(Still, UEdGraphSchema_K2::PN_ReturnValue)) });
+
+		// Movement: a button beside the first one, whose nodes go on when things have arrived.
+		AActor* Button = Make.World->SpawnActor<ABDSMButton>();
+		Button->SetActorLabel(TEXT("move"));
+		UEdGraphNode* Lift = With(TEXT("MoveObject"), TEXT("Object"), TEXT("Platform"));
+		Need(Lift, FName(TEXT("Offset")))->DefaultValue = TEXT("0,0,300");
+		GetDefault<UEdGraphSchema_K2>()->SplitPin(Need(Lift, FName(TEXT("Turn"))));
+		Need(Lift, FName(TEXT("Turn_Yaw")))->DefaultValue = TEXT("90.0");
+		Need(Lift, FName(TEXT("Seconds")))->DefaultValue = TEXT("2.0");
+		UEdGraphNode* Slide = With(TEXT("MoveObject"), TEXT("Object"), TEXT("east"));
+		Need(Slide, FName(TEXT("Turn")))->DefaultValue = TEXT("0, -45, 0");
+		Need(Slide, FName(TEXT("bSmooth")))->DefaultValue = TEXT("false");
+		Make.Chain({ Make.On(TEXT("move"), TEXT("OnUsed")), Lift, Print(Make, TEXT("arrived")), Slide, With(TEXT("StopObject"), TEXT("Object"), TEXT("east")),
+			PrintOf(Need(With(TEXT("IsObjectMoving"), TEXT("Object"), TEXT("Platform")), UEdGraphSchema_K2::PN_ReturnValue)), With(TEXT("MoveObjectBack"), TEXT("Object"), TEXT("Platform")) });
 	}
 
 	// What can't work: a function that isn't known, and a gate that is none.
@@ -706,7 +724,9 @@ namespace
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Show, FName(TEXT("Object"))));
 		UEdGraphNode* Zone = Make.Call(UBDSMNodes::StaticClass(), TEXT("SwitchZoneOn"));
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Zone, FName(TEXT("Zone"))));
-		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+		UEdGraphNode* Move = Make.Call(UBDSMNodes::StaticClass(), TEXT("MoveObject"));
+		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Move, FName(TEXT("Object"))));
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
@@ -751,7 +771,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 10 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 11 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

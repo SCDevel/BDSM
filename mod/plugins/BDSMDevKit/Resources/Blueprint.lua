@@ -8,6 +8,7 @@ local L -- the same for the function that runs now
 local N = {} -- the nodes
 local B = {} -- what the nodes need
 local waiting = {} -- the Delay nodes that are running
+local moves = {} -- the last movement of each object, so that only that one completes
 local people = {} -- the players by the names of their controllers, so that each stays the same
 local steps, running = 0, false
 
@@ -28,17 +29,24 @@ function B.run(node)
     if not ok then B.log("ERROR: " .. tostring(problem)) end
 end
 
+-- Runs something once, if this match still goes on then.
+local function after(seconds, run)
+    local own = match
+    match:every(math.max(1, math.floor(seconds * 1000)), function()
+        if own == match then run() end
+        return true
+    end)
+end
+
 -- `again`: starting it while it waits starts the time again.
 function B.delay(id, seconds, node, again)
     if waiting[id] and not again then return end
-    local own, token = match, {}
+    local token = {}
     waiting[id] = token
-    match:every(math.max(1, math.floor(seconds * 1000)), function()
-        if own == match and waiting[id] == token then
-            waiting[id] = nil
-            B.run(node)
-        end
-        return true
+    after(seconds, function()
+        if waiting[id] ~= token then return end
+        waiting[id] = nil
+        B.run(node)
     end)
 end
 
@@ -65,7 +73,7 @@ end
 -- Only the host runs the Blueprint. Each match starts with new variables. `values` gives the event's own.
 function B.start(now, node, id, values)
     if now.role == "guest" then return end
-    if now ~= match then match, V, waiting, people = now, B.variables(), {}, {} end
+    if now ~= match then match, V, waiting, moves, people = now, B.variables(), {}, {}, {} end
     if id then V[id] = values() end
     if node then B.run(node) end
 end
@@ -133,6 +141,23 @@ end
 function B.place(name)
     local marker = match:marker(name)
     return marker and B.vector(marker.place.X, marker.place.Y, marker.place.Z) or B.vector(0.0, 0.0, 0.0)
+end
+
+-- Moves an object, and runs `node` when it has arrived.
+function B.move(name, by, turn, seconds, smooth, node)
+    seconds = B.clamp(seconds, 0, 3600)
+    local token = {}
+    moves[name] = token
+    match:move(name, { by = by, turn = turn, seconds = seconds, smooth = smooth })
+    if not node then return end
+    after(seconds, function()
+        if moves[name] == token then B.run(node) end
+    end)
+end
+
+function B.stop(name)
+    moves[name] = nil
+    match:stop(name)
 end
 
 -- All players have the files, and prepare them when the first match on the map starts.
@@ -275,6 +300,41 @@ function B.vnear(a, b, tolerance)
     return math.abs(a.X - b.X) <= tolerance and math.abs(a.Y - b.Y) <= tolerance and math.abs(a.Z - b.Z) <= tolerance
 end
 
+-- Rotators --------------------------------------------------------------------
+
+function B.rotator(pitch, yaw, roll) return { Pitch = pitch, Yaw = yaw, Roll = roll } end
+function B.rmul(a, by) return B.rotator(a.Pitch * by, a.Yaw * by, a.Roll * by) end
+
+-- From -180 to 180, without -180 itself.
+local function angle(value)
+    value = math.fmod(value, 360)
+    if value < 0 then value = value + 360 end
+    return value > 180 and value - 360 or value
+end
+
+function B.rdelta(a, b) return B.rotator(angle(a.Pitch - b.Pitch), angle(a.Yaw - b.Yaw), angle(a.Roll - b.Roll)) end
+
+function B.rnear(a, b, tolerance)
+    local delta = B.rdelta(a, b)
+    return math.abs(delta.Pitch) <= tolerance and math.abs(delta.Yaw) <= tolerance and math.abs(delta.Roll) <= tolerance
+end
+
+-- Where a vector points once it is turned.
+function B.turned(a, by)
+    local pitch, yaw, roll = math.rad(by.Pitch), math.rad(by.Yaw), math.rad(by.Roll)
+    local sp, cp, sy, cy, sr, cr = math.sin(pitch), math.cos(pitch), math.sin(yaw), math.cos(yaw), math.sin(roll), math.cos(roll)
+    return B.vector(
+        a.X * cp * cy + a.Y * (sr * sp * cy - cr * sy) - a.Z * (cr * sp * cy + sr * sy),
+        a.X * cp * sy + a.Y * (sr * sp * sy + cr * cy) + a.Z * (cy * sr - cr * sp * sy),
+        a.X * sp - a.Y * sr * cp + a.Z * cr * cp)
+end
+
+function B.forward(a) return B.turned(B.vector(1.0, 0.0, 0.0), a) end
+
+function B.towards(a)
+    return B.rotator(math.deg(math.atan(a.Z, math.sqrt(a.X * a.X + a.Y * a.Y))), math.deg(math.atan(a.Y, a.X)), 0.0)
+end
+
 -- Texts -----------------------------------------------------------------------
 
 function B.float_text(value)
@@ -282,6 +342,8 @@ function B.float_text(value)
 end
 
 function B.vector_text(a) return ("X=%.3f Y=%.3f Z=%.3f"):format(a.X, a.Y, a.Z) end
+
+function B.rotator_text(a) return ("P=%.6f Y=%.6f R=%.6f"):format(a.Pitch, a.Yaw, a.Roll) end
 
 -- A number as English texts have it: 1,234.5
 function B.number(value, sign, group, least, places)
@@ -312,6 +374,9 @@ end
 
 local function display(value)
     if type(value) == "number" then return B.number(value, false, true, 1, 3) end
+    if type(value) == "table" and value.Yaw then
+        return ("P=%s Y=%s R=%s"):format(display(value.Pitch), display(value.Yaw), display(value.Roll))
+    end
     if type(value) == "table" then
         return ("X=%s Y=%s Z=%s"):format(display(value.X), display(value.Y), display(value.Z))
     end
@@ -437,6 +502,7 @@ function B.copy(list) return table.move(list, 1, #list, 1, {}) end
 function B.same(a, b)
     if type(a) == "table" and type(b) == "table" then
         return a == b or a.X ~= nil and a.X == b.X and a.Y == b.Y and a.Z == b.Z
+            or a.Yaw ~= nil and a.Pitch == b.Pitch and a.Yaw == b.Yaw and a.Roll == b.Roll
     end
     if type(a) == "string" and type(b) == "string" then return B.same_text(a, b) end
     return a == b

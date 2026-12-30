@@ -30,7 +30,8 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Node | |
 |---|---|
 | Open Gate, Close Gate, Is Gate Open | a [gate](../README.md#gates): an actor with the tag `Gate` |
-| Hide Object, Show Object | a mesh or game asset of the level. Players can walk through a hidden one. To have it hidden at first, use Hide Object after Event BeginPlay |
+| Move Object, Move Object Back, Stop Object, Is Object Moving | see [Moving objects](#moving-objects) |
+| Hide Object, Show Object | a mesh, game asset or light of the level. Players can walk through a hidden one. To have it hidden at first, use Hide Object after Event BeginPlay |
 | Show Message, Show Message To Player | a text at the top of the screen of all players, or of one, for three seconds |
 | Get Players, Get Number Of Players, Get Player Name | who is in the game, without bots |
 | Teleport Player | takes a living player to a BDSM Marker, whose centre is at their feet |
@@ -39,6 +40,17 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Get Marker Place | where a marker is in the game's world |
 | Start Script Event | starts an event of your own script: `map:on_event("name", ...)` |
 
+### Moving objects
+
+**Move Object** moves and turns a mesh, game asset, light or gate for all players: doors, lifts, platforms. Players can stand on it and ride along.
+
+- **Offset** and **Turn** count from the object's place in the level, not from where it is now. An Offset of 0 is its place in the level, and **Move Object Back** takes it there.
+- It turns around its own pivot. For a door, set the pivot to the hinge in Unreal's modelling tools, or attach the door to a small mesh at the hinge and move that one.
+- It always turns the shorter way. For more than half a turn, use several nodes.
+- What is attached to the object in the Outliner moves along: meshes, game assets and lights. Buttons, triggers and markers stay where they are.
+- **Completed** runs when it has arrived. If another node moves or stops it before that, it doesn't run.
+- It doesn't stop at walls or players.
+
 Players can be kept in variables and lists, and compared. **Is Valid** tells whether a player is still in the game.
 
 ## Nodes of Unreal
@@ -46,13 +58,13 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 | | |
 |---|---|
 | Flow | Branch, Sequence, Delay, Retriggerable Delay, For Loop, For Each Loop, While Loop, Do Once, Do N, Flip Flop, Gate, Switch on Int, String and Name |
-| Values | Boolean, Byte, Integer, Float, String, Name, Text and Vector; variables of these types, and arrays of them |
+| Values | Boolean, Byte, Integer, Float, String, Name, Text, Vector and Rotator; variables of these types, and arrays of them |
 | Calculation | maths, comparisons, logic, random numbers, texts, Format Text, conversions |
 | Your own | functions, custom events and collapsed graphs |
 
 ## What doesn't work
 
-- Event Tick, timelines, input, casts, physics, widgets, sets, maps and structures other than Vector.
+- Event Tick, timelines, input, casts, physics, widgets, sets, maps and structures other than Vector and Rotator.
 - Blueprints of your own actors. Only the Level Blueprint is translated, and the folder `Content/Blueprints` is not exported.
 - Events of other actors than those above.
 
@@ -60,8 +72,8 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 
 - Each match starts with new variables. Delays end with the match.
 - A loop without an end is stopped after 1,000,000 nodes, with an error in the log.
-- Gates and objects that are hidden or shown count together: up to 50 on a map. Each such object needs a name of its own.
-- An object can't belong to a gate at the same time.
+- Gates and objects that are hidden, shown or moved count together: up to 50 on a map. Each such object needs a name of its own.
+- An object that is hidden or shown can't belong to a gate at the same time. Open Gate and Close Gate do the same with a gate.
 - Two players at the same marker get in each other's way. Use a marker for each.
 - Sounds have no direction. They are tested with 16-bit WAV files under Proton. The export copies those that are used to `map/sounds`, and removes other WAV files there.
 - Your own code can run next to the Blueprint, in `Scripts/main.lua`. If yours is from an older project, the export tells you which line it needs.

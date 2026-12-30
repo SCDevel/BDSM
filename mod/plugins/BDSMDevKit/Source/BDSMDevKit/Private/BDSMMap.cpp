@@ -106,12 +106,45 @@ FString BDSMGateOf(const AActor* Actor)
 
 FString FBDSMMap::GroupOf(const AActor* Actor) const
 {
-	return Objects.Contains(Actor) ? Actor->GetActorLabel() : BDSMGateOf(Actor);
+	const FString Own = Objects.Contains(Actor) ? Actor->GetActorLabel() : BDSMGateOf(Actor);
+	if (!Own.IsEmpty()) return Own;
+	const AActor* Carrier = GetCarrier(Actor);
+	return Carrier ? GroupOf(Carrier) : FString();
+}
+
+const AActor* FBDSMMap::GetCarrier(const AActor* Actor) const
+{
+	if (Pivots.IsEmpty()) return nullptr;
+	for (const AActor* Above = Actor->GetAttachParentActor(); Above; Above = Above->GetAttachParentActor())
+	{
+		const FString Own = Objects.Contains(Above) ? Above->GetActorLabel() : BDSMGateOf(Above);
+		// One that only opens or hides doesn't take others along.
+		if (!Own.IsEmpty()) return Pivots.Contains(Own) ? Above : nullptr;
+	}
+	return nullptr;
+}
+
+const FString* FBDSMMap::GateOf(const AActor* Actor) const
+{
+	const FString Group = GroupOf(Actor);
+	if (!Group.IsEmpty()) for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Group) return &One.Key;
+	return nullptr;
 }
 
 FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 {
-	if (const ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true)) Objects = FBDSMBlueprint(*Blueprint).Objects;
+	if (const ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true))
+	{
+		const FBDSMBlueprint Own(*Blueprint);
+		Objects = Own.Objects;
+		for (const AActor* Mover : Own.Movers)
+		{
+			// A gate turns around the actor that it is named after, if there is one.
+			const FString Group = Objects.Contains(Mover) ? Mover->GetActorLabel() : BDSMGateOf(Mover);
+			const AActor*& Pivot = Pivots.FindOrAdd(Group, Mover);
+			if (Mover->GetActorLabel() == Group) Pivot = Mover;
+		}
+	}
 	TArray<AActor*> Spawns;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
@@ -163,7 +196,12 @@ void FBDSMMap::AddActor(AActor* Actor)
 		if (IsLight(Component))
 		{
 			ULightComponentBase* Light = CastChecked<ULightComponentBase>(Component);
-			if (Light->IsVisible() && !Actor->IsHidden()) Lights.Add(Light);
+			if (Light->IsVisible() && !Actor->IsHidden())
+			{
+				Lights.Add(Light);
+				const FString Gate = GroupOf(Actor);
+				if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
+			}
 			bUsed = true;
 		}
 		else if (Component->IsA<USkyAtmosphereComponent>()) bUsed = true; // comes with the sky light
@@ -350,7 +388,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 			if (!Thing->GetActorScale3D().Equals(FVector::OneVector, 0.01)) Warning(TEXT("is scaled; it will have its normal size in the game"), Thing);
 		}
 	}
-	CheckCount(Gates.Num(), TEXT("gates and objects that are hidden or shown"), MaxGates);
+	CheckCount(Gates.Num(), TEXT("gates and objects that are hidden, shown or moved"), MaxGates);
 	// Everything with this name would be hidden together.
 	TMap<FString, const AActor*> Groups;
 	for (const AActor* Object : Objects)
@@ -359,8 +397,18 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		CheckName(Actor);
 		bool bTaken = Groups.Contains(Object->GetActorLabel());
 		for (TActorIterator<AActor> It(World); It && !bTaken; ++It) bTaken = BDSMGateOf(*It) == Object->GetActorLabel();
-		if (bTaken) Error(TEXT("is hidden or shown by the Level Blueprint, and needs a name that no other such object or gate has"), Actor);
+		if (bTaken) Error(TEXT("is hidden, shown or moved by the Level Blueprint, and needs a name that no other such object or gate has"), Actor);
 		Groups.Add(Object->GetActorLabel(), Object);
+	}
+	for (const TPair<FString, const AActor*>& One : Pivots) CheckPlace(const_cast<AActor*>(One.Value));
+	for (TActorIterator<AActor> It(World); It && !Pivots.IsEmpty(); ++It)
+	{
+		const AActor* Carrier = GetCarrier(*It);
+		if (!Carrier) continue;
+		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMGameAsset>();
+		if (bFixed || GroupOf(*It) != GroupOf(Carrier))
+			Warning(FString::Printf(TEXT("is attached to %s, which moves, but does not move along: %s"), *Carrier->GetActorLabel(),
+				bFixed ? TEXT("only meshes, game assets and lights do") : TEXT("it belongs to a gate, or a node of the Level Blueprint uses it")), *It);
 	}
 	for (const TPair<FString, TArray<FString>>& Gate : Gates)
 	{
@@ -511,6 +559,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("colour"), List(Colour.R, Colour.G, Colour.B));
 		Json->WriteRawJSONValue(TEXT("intensity"), Number(IntensityOf(Light) * Strongest));
 		if (Direct) Json->WriteValue(TEXT("shadows"), bool(Light->CastShadows));
+		if (const FString* Gate = GateOf(Light->GetOwner())) Json->WriteValue(TEXT("gate"), *Gate);
 		if (Point)
 		{
 			Place(Light->GetComponentLocation());
@@ -560,6 +609,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 	{
 		Json->WriteValue(TEXT("name"), Gate.Key);
 		if (!Gate.Value.IsEmpty()) Json->WriteValue(TEXT("pieces"), Gate.Value);
+		if (const AActor* const* Pivot = Pivots.Find(Gate.Key)) Json->WriteRawJSONValue(TEXT("pivot"), List((*Pivot)->GetActorLocation()));
 	});
 	Each(TEXT("assets"), Assets, [&](const ABDSMGameAsset* Asset)
 	{
@@ -568,9 +618,7 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("rotation"), List(Asset->GetActorRotation()));
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);
-		// As the gate itself is written: capital letters make a difference in the game, but not in this map.
-		const FString Gate = GroupOf(Asset);
-		for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Gate) Json->WriteValue(TEXT("gate"), One.Key);
+		if (const FString* Gate = GateOf(Asset)) Json->WriteValue(TEXT("gate"), *Gate);
 	});
 	Each(TEXT("materials"), GetGameMaterials(), [&](const TPair<FString, FString>& One)
 	{

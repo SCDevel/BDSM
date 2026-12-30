@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+It needs a BDSM that is newer than 9.4.1-beta.3.
+
+- Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.
+- Lights can be hidden and shown, and can belong to a gate.
+- Rotators work in Level Blueprints.
+
 ## 0.1.0
 
 First version, for Unreal Engine 5.7.4. It needs BDSM 9.4.1-beta.3 or newer.

@@ -49,8 +49,12 @@ private:
 		TArray<AActor*> Spawns;
 	};
 
-	/** The gate that an actor belongs to, or its own name if a node of the Level Blueprint hides or shows it. */
+	/** The gate that an actor belongs to; its own name if a node of the Level Blueprint hides, shows or moves it; or what it is attached to, if that moves. */
 	FString GroupOf(const AActor* Actor) const;
+	/** The nearest actor above this one that moves, or nullptr. */
+	const AActor* GetCarrier(const AActor* Actor) const;
+	/** Its group as the map writes it, because the game sees capital letters. */
+	const FString* GateOf(const AActor* Actor) const;
 	void AddActor(AActor* Actor);
 	bool AddComponent(UPrimitiveComponent* Component);
 	void AddPiece(UPrimitiveComponent* Component, const FTransform& Transform, int64 Triangles, bool bVisible, bool bSolid);
@@ -71,6 +75,7 @@ private:
 	TArray<ULightComponentBase*> Lights;
 	TArray<TPair<AActor*, FString>> LeftOut; // what isn't exported, and why
 	TSet<FString> Names;
-	TSet<const AActor*> Objects; // that the Level Blueprint hides or shows
+	TSet<const AActor*> Objects; // that the Level Blueprint hides, shows or moves
+	TMap<FString, const AActor*> Pivots; // the groups that can move, and the actor whose centre they turn around
 	TMap<FString, TArray<FString>> Gates; // the pieces of each, and of each object
 };

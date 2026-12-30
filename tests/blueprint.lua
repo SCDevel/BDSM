@@ -5,6 +5,7 @@ package.preload.BDSM = function() return { players = function() return {} end } 
 
 local function show(value)
     if type(value) ~= "table" then return type(value) == "string" and ("%q"):format(value) or tostring(value) end
+    if value.Yaw then return ("(pitch %s, yaw %s, roll %s)"):format(value.Pitch, value.Yaw, value.Roll) end
     if value.X then return ("(%s, %s, %s)"):format(value.X, value.Y, value.Z) end
     local parts = {}
     for index, one in ipairs(value) do parts[index] = show(one) end
@@ -30,7 +31,8 @@ local wrong, count = 0, 0
 for _, name in ipairs(arg[2] and (arg[2] == "Nodes" and {} or { arg[2] }) or { "Functions", "Flow" }) do
     local log = print
     print = function(text) error("the script says: " .. text, 0) end
-    local B = { vector = function(x, y, z) return { X = x, Y = y, Z = z } end }
+    local B = { vector = function(x, y, z) return { X = x, Y = y, Z = z } end,
+        rotator = function(pitch, yaw, roll) return { Pitch = pitch, Yaw = yaw, Roll = roll } end }
     local wanted = assert(io.open(folder .. "/" .. name .. ".wanted.lua")):read("a"):gsub("^local B = nil", "local B = ...")
     wanted = assert(load(wanted))(B)
     local map = { on_event = function() end }
@@ -138,7 +140,23 @@ if not arg[2] or arg[2] == "Nodes" then
     print = function(text) note((text:gsub("%s+$", ""):gsub("^%[Blueprint%] ", "print "))) end
     local events, open = {}, {}
     local map = { mod = "my-map", on_event = function(_, name, run) events[name] = run end }
-    local match = { role = "host", is_running = function() return true end, every = function() end }
+    local clock, timers = 0, {}
+    local match = { role = "host", is_running = function() return true end }
+    function match:every(ms, run) timers[#timers + 1] = { at = clock + ms, run = run } end
+    local function pass(ms)
+        for _ = 1, ms // 100 do
+            clock = clock + 100
+            for _, timer in ipairs(timers) do
+                if not timer.done and timer.at <= clock then timer.done = timer.run() end
+            end
+        end
+    end
+    function match:move(name, to)
+        local by, turn = to.by or { X = "-" }, to.turn or { Yaw = "-" }
+        note("move", name, by.X, by.Z or "-", turn.Yaw, to.seconds, tostring(to.smooth))
+    end
+    function match:stop(name) note("stop", name) end
+    function match:is_moving(name) return name == "Platform" end
     function match:fire(name, value) note("fire", name, value) if events[name] then events[name]({ match = self, name = name, value = value }) end end
     function match:open_gate(name) open[name] = true note("open", name) end
     function match:close_gate(name) open[name] = nil note("close", name) end
@@ -157,6 +175,12 @@ if not arg[2] or arg[2] == "Nodes" then
     on_players("joined", "Cat", { player = cat() })
     table.remove(here, 2)
     on_players("left", "Bob", {})
+    events.move({ match = match, player = ann() })
+    pass(1000)
+    events.move({ match = match, player = ann() }) -- the first one doesn't arrive any more
+    pass(1900)
+    note("still moving")
+    pass(5000)
     local guest = { role = "guest", is_running = function() return true end }
     map.on_start(guest)
     events.crossed({ match = guest })
@@ -167,6 +191,8 @@ if not arg[2] or arg[2] == "Nodes" then
         "message PC_Bob Bob", "teleport Bob platform", "print X=1.000 Y=2.000 Z=3.000",
         "print Bob", "open east", "show Panel", "zone yard true", "fire extra yes", "message PC_Ann Welcome.", "message PC_Bob Welcome.", "close east",
         "print Cat", "print 3", "print true", "print Bob", "print false",
+        "move Platform 0.0 300.0 90.0 2.0 true", "move Platform 0.0 300.0 90.0 2.0 true", "still moving", "print arrived",
+        "move east 0.0 0.0 -45.0 1.0 false", "stop east", "print true", "move Platform - - - 1.0 true",
         "sound my-map/map/sounds/bell.wav",
     }
     for index = 1, math.max(#wanted, #done) do
