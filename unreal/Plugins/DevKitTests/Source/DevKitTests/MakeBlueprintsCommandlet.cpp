@@ -419,6 +419,18 @@ namespace
 			Make.Link(Maths2(TEXT("Add_IntInt"), Result(Now), Result(Random), nullptr, Column - 0.35, Line + 1.6), Pin(Set, TEXT("NextFailure"), EGPD_Input));
 			return Set;
 		};
+		/** Opens or closes both halves of a door at the same time. Returns the last node, which goes on when they have arrived. */
+		const auto Door = [&](UEdGraphPin* From, const TCHAR* Left, const TCHAR* Right, bool bOpen, double Column, double Line)
+		{
+			UEdGraphNode* Both = Sequence(2);
+			Layout.Chain(From, Column, Line, { { Both } });
+			const auto Half = [&](const TCHAR* Offset)
+			{
+				return bOpen ? Node(TEXT("MoveObject"), { { TEXT("Offset"), Offset }, { TEXT("Seconds"), TEXT("1.0") } }) : Node(TEXT("MoveObjectBack"), { { TEXT("Seconds"), TEXT("1.0") } });
+			};
+			Layout.Chain(Pin(Both, TEXT("then_0")), Column + 0.7, Line, { { Half(TEXT("0,-75,0")), Left } });
+			return Layout.Chain(Pin(Both, TEXT("then_1")), Column + 1.7, Line + 0.4, { { Half(TEXT("0,75,0")), Right } });
+		};
 
 		// The start.
 		TArray<FLayout::FStep> Start = { { Make.Begin() } };
@@ -473,16 +485,16 @@ namespace
 			UEdGraphNode* Parts = Sequence(3);
 			Layout.Chain(nullptr, 0, 0, { { CheckProgress }, { Make.Own(TEXT("UpdateElevator")) }, { Parts } });
 			Layout.Chain(Pin(Parts, TEXT("then_0")), 4, 0, { { Branch(Runs(TEXT("2"), 3.1, 1)) }, { Make.Macro(TEXT("DoOnce")) }, { Node(TEXT("OpenGate")), TEXT("gate_east") }, { Node(TEXT("SwitchZoneOn")), TEXT("basement_east") },
-				{ Message(TEXT("The gate to the east side is open.")) } });
+				{ Node(TEXT("SwitchZoneOff")), TEXT("basement_west_sides") }, { Message(TEXT("The gate to the east side is open.")) } });
 			UEdGraphNode* Plan = PlanFailure(6, 3);
-			Layout.Chain(Pin(Parts, TEXT("then_1")), 4, 3, { { Branch(Get(TEXT("Power"), 3.4, 4)) }, { Make.Macro(TEXT("DoOnce")) }, { Plan }, { Node(TEXT("OpenGate")), TEXT("gate_stairs") },
-				{ Node(TEXT("SwitchZoneOn")), TEXT("lounge") }, { Node(TEXT("SwitchZoneOn")), TEXT("reception") }, { Message(TEXT("The elevator has power, and the stairs are open.")) },
-				{ Node(TEXT("MoveObject"), { { TEXT("Offset"), TEXT("0,150,0") } }), TEXT("door_basement") } });
+			UEdGraphNode* Ready = Layout.Chain(Pin(Parts, TEXT("then_1")), 4, 3, { { Branch(Get(TEXT("Power"), 3.4, 4)) }, { Make.Macro(TEXT("DoOnce")) }, { Plan }, { Node(TEXT("OpenGate")), TEXT("gate_stairs") },
+				{ Node(TEXT("SwitchZoneOn")), TEXT("lounge") }, { Node(TEXT("SwitchZoneOn")), TEXT("reception") }, { Message(TEXT("The elevator has power, and the stairs are open.")) } });
+			Door(Need(Ready, FSchema::PN_Then), TEXT("door_basement_left"), TEXT("door_basement_right"), true, 12, 3);
 			UEdGraphPin* Both = Maths2(TEXT("BooleanAND"), Runs(TEXT("5"), 2.6, 8), Runs(TEXT("6"), 2.6, 9.4), nullptr, 3.5, 8.4);
 			Layout.Chain(Pin(Parts, TEXT("then_2")), 4, 7.2, { { Branch(Both) }, { Make.Macro(TEXT("DoOnce")) }, { Node(TEXT("OpenGate")), TEXT("gate_exit") }, { Node(TEXT("SwitchZoneOn")), TEXT("courtyard") },
 				{ Message(TEXT("The way to the courtyard is open.")) } });
 		}
-		Layout.Note(TEXT("What the generators open, once each: 2 the east side, 1 to 4 the elevator and the stairs, 5 and 6 the courtyard. From generator 4 on, generators can stop."));
+		Layout.Note(TEXT("What the generators open, once each: 2 the east side, 1 to 4 the elevator and the stairs, 5 and 6 the courtyard. Zombies then use fewer ways into the west side. From generator 4 on, generators can stop."));
 
 		// The buttons of the elevator.
 		{
@@ -529,32 +541,53 @@ namespace
 			UK2Node_IfThenElse* Up = Branch(Get(TEXT("LiftUp"), 6.6, 1.3));
 			Lock.Add({ Up });
 			Layout.Chain(Powered->GetThenPin(), 3.2, 0, Lock);
-			const auto Move = [&](const TCHAR* Offset, const TCHAR* Seconds) { return Node(TEXT("MoveObject"), { { TEXT("Offset"), Offset }, { TEXT("Seconds"), Seconds } }); };
-			const auto Back = [&](const TCHAR* Seconds) { return Node(TEXT("MoveObjectBack"), { { TEXT("Seconds"), Seconds } }); };
-			UEdGraphNode* Below = Layout.Chain(Up->GetThenPin(), 8.4, 0, { { Back(TEXT("1.0")), TEXT("door_ground") }, { Back(TEXT("5.0")), TEXT("elevator") }, { Move(TEXT("0,150,0"), TEXT("1.0")), TEXT("door_basement") }, { Make.Set(TEXT("LiftUp"), TEXT("false")) } });
-			UEdGraphNode* Above = Layout.Chain(Up->GetElsePin(), 8.4, 3.6, { { Back(TEXT("1.0")), TEXT("door_basement") }, { Move(TEXT("0,0,400"), TEXT("5.0")), TEXT("elevator") }, { Move(TEXT("0,150,0"), TEXT("1.0")), TEXT("door_ground") }, { Make.Set(TEXT("LiftUp"), TEXT("true")) } });
+			const auto Travel = [&](UEdGraphPin* From, bool bUp, double Line)
+			{
+				const TCHAR* const Basement[] = { TEXT("door_basement_left"), TEXT("door_basement_right") };
+				const TCHAR* const Ground[] = { TEXT("door_ground_left"), TEXT("door_ground_right") };
+				const TCHAR* const* Leave = bUp ? Basement : Ground;
+				const TCHAR* const* Reach = bUp ? Ground : Basement;
+				UEdGraphNode* Closed = Door(From, Leave[0], Leave[1], false, 8.4, Line);
+				UEdGraphNode* Go = bUp ? Node(TEXT("MoveObject"), { { TEXT("Offset"), TEXT("0,0,400") }, { TEXT("Seconds"), TEXT("5.0") } }) : Node(TEXT("MoveObjectBack"), { { TEXT("Seconds"), TEXT("5.0") } });
+				Layout.Chain(Need(Closed, FSchema::PN_Then), 11.2, Line, { { Go, TEXT("elevator") } });
+				UEdGraphNode* Opened = Door(Need(Go, FSchema::PN_Then), Reach[0], Reach[1], true, 12.3, Line);
+				return Layout.Chain(Need(Opened, FSchema::PN_Then), 15.2, Line, { { Make.Set(TEXT("LiftUp"), bUp ? TEXT("true") : TEXT("false")) } });
+			};
+			UEdGraphNode* Below = Travel(Up->GetThenPin(), false, 0);
+			UEdGraphNode* Above = Travel(Up->GetElsePin(), true, 4);
 			UEdGraphNode* Arrived = Make.Set(TEXT("LiftMoving"), TEXT("false"));
-			Layout.Chain(Need(Below, FSchema::PN_Then), 12.6, 1.6, { { Arrived }, { Make.Own(TEXT("UpdateElevator")) } });
+			Layout.Chain(Need(Below, FSchema::PN_Then), 16.3, 1.6, { { Arrived }, { Make.Own(TEXT("UpdateElevator")) } });
 			Make.Link(Above, FSchema::PN_Then, Arrived);
 		}
-		Layout.Note(TEXT("A ride: the door closes, the elevator goes to the other floor, and the door there opens. Each of these nodes goes on when the movement is over. Until then, the buttons are gone."));
+		Layout.Note(TEXT("A ride: both halves of the door close, the elevator goes to the other floor, and the door there opens. Each of these nodes goes on when the movement is over. Until then, the buttons are gone."));
 
 		// Waves.
 		{
 			UEdGraphNode* Wave = Make.On(TEXT("Settings"), TEXT("OnWaveStarted"));
 			UEdGraphPin* Number = Pin(Wave, TEXT("Wave"));
-			UEdGraphNode* Parts = Sequence(3);
+			UEdGraphNode* Parts = Sequence(4);
 			Layout.Chain(nullptr, 0, 0, { { Wave }, { Parts } });
 			UK2Node_SwitchInteger* Which = Switch(Number, 2, 3);
 			Layout.Chain(Pin(Parts, TEXT("then_0")), 3.4, 0, { { Which } });
 			for (int32 Index = 1; Index < 4; ++Index) Layout.Chain(Pin(Which, *FString::FromInt(Index + 1)), 4.6, (Index - 1) * 2.1, { { Text(*StartTexts[Index]), *Generators[Index] } });
 			UEdGraphPin* Planned = Maths2(TEXT("Greater_IntInt"), Get(TEXT("NextFailure"), 1, 7.6), nullptr, TEXT("0"), 1.7, 7.2);
 			UEdGraphPin* Due = Maths2(TEXT("GreaterEqual_IntInt"), Number, Get(TEXT("NextFailure"), 1, 8.8), nullptr, 1.7, 8.4);
-			Layout.Chain(Pin(Parts, TEXT("then_1")), 3.4, 6.8, { { Branch(Maths2(TEXT("BooleanAND"), Planned, Due, nullptr, 2.6, 7.6)) }, { Make.Own(TEXT("StopGenerator")) } });
+			// Not in wave 10, when the help fails to arrive. A generator that is due then stops in the next wave.
+			UEdGraphPin* Other = Maths2(TEXT("NotEqual_IntInt"), Number, nullptr, TEXT("10"), 2.6, 8.8);
+			UEdGraphPin* Both = Maths2(TEXT("BooleanAND"), Planned, Due, nullptr, 2.6, 7.6);
+			Layout.Chain(Pin(Parts, TEXT("then_1")), 4.1, 6.8, { { Branch(Maths2(TEXT("BooleanAND"), Both, Other, nullptr, 3.3, 8)) }, { Make.Own(TEXT("StopGenerator")) } });
 			UEdGraphPin* Ten = Maths2(TEXT("EqualEqual_IntInt"), Number, nullptr, TEXT("10"), 1.7, 10.4);
-			Layout.Chain(Pin(Parts, TEXT("then_2")), 3.4, 10, { { Branch(Maths2(TEXT("BooleanAND"), Ten, Get(TEXT("CourtyardReached"), 1.6, 11.6), nullptr, 2.6, 10.8)) }, { Message(TEXT("Help has failed to arrive.")) } });
+			Layout.Chain(Pin(Parts, TEXT("then_2")), 3.4, 10, { { Branch(Maths2(TEXT("BooleanAND"), Ten, Get(TEXT("CourtyardReached"), 1.6, 11.6), nullptr, 2.6, 10.8)) }, { Message(TEXT("Help has failed to arrive. Good luck.")) } });
+			UK2Node_FormatText* Words = Layout.Put(Make.Add<UK2Node_FormatText>(), 2.4, 14);
+			Words->GetFormatPin()->DefaultTextValue = FText::AsCultureInvariant(TEXT("WAVE {Wave}"));
+			Words->PinDefaultValueChanged(Words->GetFormatPin());
+			Make.Link(Number, Pin(Words, TEXT("Wave")));
+			TArray<FLayout::FStep> Screens;
+			for (const TCHAR* One : { TEXT("screen_basement_west"), TEXT("screen_basement_east"), TEXT("screen_lounge"), TEXT("screen_reception"), TEXT("screen_courtyard") }) Screens.Add({ Node(TEXT("SetText")), One });
+			Layout.Chain(Pin(Parts, TEXT("then_3")), 3.4, 13, Screens);
+			for (const FLayout::FStep& Step : Screens) Make.Link(Pin(Words, TEXT("Result")), Pin(Step.Node, TEXT("Text")));
 		}
-		Layout.Note(TEXT("Each wave: generators 2 to 4 can be started from their wave on, a generator can stop, and at wave 10 the help fails to arrive."));
+		Layout.Note(TEXT("Each wave: generators 2 to 4 can be started from their wave on, a generator can stop, and at wave 10 the help fails to arrive, but no generator stops. The screens show the number."));
 
 		// A generator stops.
 		{
@@ -592,7 +625,7 @@ namespace
 		{
 			UK2Node_IfThenElse* Late = Branch(Maths2(TEXT("GreaterEqual_IntInt"), Result(Layout.Put(Node(TEXT("GetCurrentWave")), 0.6, 1.6)), nullptr, TEXT("10"), 1.4, 1.4));
 			Layout.Chain(nullptr, 0, 0, { { Make.On(TEXT("courtyard_entered"), TEXT("OnEntered")) }, { Make.Set(TEXT("CourtyardReached"), TEXT("true")) }, { Late } });
-			Layout.Chain(Late->GetThenPin(), 3.2, 0, { { Message(TEXT("Help has failed to arrive.")) } });
+			Layout.Chain(Late->GetThenPin(), 3.2, 0, { { Message(TEXT("Help has failed to arrive. Good luck.")) } });
 			Layout.Chain(Late->GetElsePin(), 3.2, 1.6, { { Message(TEXT("Help will arrive at wave 10.")) } });
 		}
 		Layout.Note(TEXT("The first player in the courtyard."));
@@ -1207,7 +1240,16 @@ namespace
 		UEdGraphNode* NewWave = Make.On(TEXT("Settings"), TEXT("OnWaveStarted"));
 		UEdGraphNode* Rename = With(TEXT("SetButtonText"), TEXT("Button"), TEXT("cabin"));
 		Need(Rename, FName(TEXT("Text")))->DefaultValue = TEXT("GO UP");
-		Make.Chain({ NewWave, PrintOf(Out(NewWave, TEXT("Wave"))), With(TEXT("LockButton"), TEXT("Button"), TEXT("cabin")), Rename, With(TEXT("UnlockButton"), TEXT("Button"), TEXT("cabin")),
+		// A text on the platform too, which each wave changes.
+		ABDSMText* Sign = Make.World->SpawnActor<ABDSMText>(FVector(-1575, 1000, 300), FRotator(0, 90, 0));
+		Sign->SetActorLabel(TEXT("sign"));
+		Sign->Text = TEXT("WAVE 0");
+		Sign->Size = 20;
+		Sign->Colour = FColor(255, 153, 51);
+		Sign->AttachToActor(Platform, FAttachmentTransformRules::KeepWorldTransform);
+		UEdGraphNode* Write = With(TEXT("SetText"), TEXT("Sign"), TEXT("sign"));
+		Need(Write, FName(TEXT("Text")))->DefaultValue = TEXT("NEW WAVE");
+		Make.Chain({ NewWave, PrintOf(Out(NewWave, TEXT("Wave"))), With(TEXT("LockButton"), TEXT("Button"), TEXT("cabin")), Rename, Write, With(TEXT("UnlockButton"), TEXT("Button"), TEXT("cabin")),
 			PrintOf(Need(Make.Call(Own, TEXT("GetCurrentWave")), UEdGraphSchema_K2::PN_ReturnValue)) });
 
 		// Two rows of three meshes, turned by 90 degrees: 200 cm apart along their X, and side by side along Y.

@@ -6,6 +6,7 @@
 class AActor;
 class ABDSMBox;
 class ABDSMButton;
+class ABDSMText;
 class ABDSMCharacter;
 class ABDSMGameAsset;
 class ABDSMMapSettings;
@@ -76,6 +77,7 @@ private:
 	TArray<FBDSMPiece> Pieces;
 	TArray<AActor*> Starts, Markers, Doors, Boxes;
 	TArray<ABDSMButton*> Buttons;
+	TArray<ABDSMText*> Texts;
 	TArray<ABDSMBox*> Walkable, Triggers;
 	TArray<FZone> Zones;
 	TArray<AActor*> Homeless; // zombie spawns outside of all zones

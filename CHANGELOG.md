@@ -9,6 +9,7 @@ It needs a BDSM that is newer than 9.4.1-beta.3.
 - [Recipes](docs/blueprints.md#recipes) for doors, elevators, generators, alarms and traps.
 - Floors, walls and rows with one item: **Repeat** of BDSM Game Asset puts it next to itself along X, Y and Z.
 - Buttons can be attached to an object that moves, such as the cabin of an elevator.
+- New item BDSM Text for signs and screens, and the node Set Text to change it for all players. In the zombies template, screens show the number of the wave.
 - New nodes Lock Button, Unlock Button, Set Button Text and Get Current Wave, and the event On Wave Started.
 - Problems of a Level Blueprint have a link to the node, and the message after a check has a link to the first problem.
 - Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.

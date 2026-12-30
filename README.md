@@ -64,6 +64,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Button | starts an event when a player uses it with the interaction key; it can't be seen, so place it on a mesh. Attach it to a mesh that moves, and it moves along |
 | BDSM Weapon Box | the game's box with a random weapon, or with the player's loadout |
 | BDSM Zombie Door | the game's door; players push it open, and zombies break it |
+| BDSM Text | words that everyone can read, up to 40 characters: a sign or the picture of a screen. Set its text, size and colour; the Level Blueprint can change the text. It needs a light to be readable in the dark |
 | BDSM Marker | a place for the Level Blueprint or your script, such as the target of a teleport |
 | BDSM Walkable Box | limits where zombies can walk. If you add no walkable boxes, zombies can walk anywhere on the map. |
 | BDSM Game Asset | one of Bodycam's own meshes. **Repeat** puts it next to itself along its X, Y and Z, for floors, walls and rows; **Step** is the distance, or 0 for side by side |

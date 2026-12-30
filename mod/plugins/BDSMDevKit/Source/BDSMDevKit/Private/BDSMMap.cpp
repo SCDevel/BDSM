@@ -180,6 +180,12 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 		else if (Actor->IsA<ABDSMWalkable>()) Walkable.Add(CastChecked<ABDSMBox>(Actor));
 		else if (Actor->IsA<ABDSMTrigger>()) Triggers.Add(CastChecked<ABDSMBox>(Actor));
 		else if (ABDSMButton* Button = Cast<ABDSMButton>(Actor)) Buttons.Add(Button);
+		else if (ABDSMText* Text = Cast<ABDSMText>(Actor))
+		{
+			Texts.Add(Text);
+			const FString Gate = GroupOf(Text);
+			if (!Gate.IsEmpty()) Gates.FindOrAdd(Gate);
+		}
 		else if (Actor->IsA<ABDSMDoor>()) Doors.Add(Actor);
 		else if (Actor->IsA<ABDSMWeaponBox>()) Boxes.Add(Actor);
 		else if (ABDSMGameAsset* Asset = Cast<ABDSMGameAsset>(Actor))
@@ -397,15 +403,29 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		if (!IsName(Trigger->GetActorLabel() + LeftEvent)) Error(TEXT("needs a name with up to 59 letters, digits, dots, - and _"), Trigger);
 		CheckGate(CastChecked<ABDSMTrigger>(Trigger)->OpensGate, Trigger);
 	}
+	auto CheckText = [&](const FString& Text, AActor* Actor)
+	{
+		const bool bOneLine = !Algo::AnyOf(Text.GetCharArray(), [](TCHAR Letter) { return Letter && (Letter < 32 || Letter == 127); });
+		if (Text.TrimStartAndEnd().IsEmpty() || !bOneLine || FTCHARToUTF8(*Text).Length() > MaxButtonText) Error(TEXT("needs a text with up to 40 characters, in one line"), Actor);
+	};
+	CheckCount(Texts.Num(), TEXT("texts"), MaxThings);
+	Known.Empty();
+	for (ABDSMText* Text : Texts)
+	{
+		CheckPlace(Text);
+		CheckName(Text);
+		CheckText(Text->Text, Text);
+		if (Text->Size < 1 || Text->Size > 1000) Error(TEXT("needs a size from 1 to 1000"), Text);
+		if (Known.Contains(Text->GetActorLabel())) Error(TEXT("has the same name as another text"), Text);
+		Known.Add(Text->GetActorLabel(), Text);
+	}
 	CheckCount(Buttons.Num(), TEXT("buttons"), MaxThings);
 	for (ABDSMButton* Button : Buttons)
 	{
 		CheckPlace(Button);
 		CheckName(Button);
 		CheckGate(Button->OpensGate, Button);
-		const bool bOneLine = !Algo::AnyOf(Button->Text.GetCharArray(), [](TCHAR Letter) { return Letter && (Letter < 32 || Letter == 127); });
-		if (Button->Text.TrimStartAndEnd().IsEmpty() || !bOneLine || FTCHARToUTF8(*Button->Text).Length() > MaxButtonText)
-			Error(TEXT("needs a text with up to 40 characters, in one line"), Button);
+		CheckText(Button->Text, Button);
 	}
 	CheckCount(Doors.Num(), TEXT("zombie doors"), MaxThings);
 	CheckCount(Boxes.Num(), TEXT("weapon boxes"), MaxThings);
@@ -436,10 +456,10 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	{
 		const AActor* Carrier = GetCarrier(*It);
 		if (!Carrier) continue;
-		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMButton>() && !BDSMCanMove(*It);
+		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMButton>() && !It->IsA<ABDSMText>() && !BDSMCanMove(*It);
 		if (bFixed || GroupOf(*It) != GroupOf(Carrier))
 			Warning(FString::Printf(TEXT("is attached to %s, which moves, but does not move along: %s"), *Carrier->GetActorLabel(),
-				bFixed ? TEXT("only meshes, game assets, characters, lights and buttons do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
+				bFixed ? TEXT("only meshes, game assets, characters, lights, buttons and texts do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
 	}
 	CheckCount(Sequences.Num(), TEXT("Level Sequences"), MaxGates);
 	TSet<FString> Titles;
@@ -668,6 +688,17 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteValue(TEXT("once"), Button->bOnce);
 		if (const AActor* Carrier = GetCarrier(Button)) Json->WriteValue(TEXT("gate"), GroupOf(Carrier));
 		if (!Button->OpensGate.IsEmpty()) Json->WriteValue(TEXT("opens"), Button->OpensGate);
+	});
+	Each(TEXT("texts"), Texts, [&](const ABDSMText* Text)
+	{
+		Name(Text);
+		Json->WriteValue(TEXT("text"), Text->Text);
+		Place(Text->GetActorLocation());
+		Json->WriteRawJSONValue(TEXT("rotation"), List(Text->GetActorRotation()));
+		Json->WriteRawJSONValue(TEXT("size"), Number(Text->Size));
+		// The same bytes as in Unreal: BDSM multiplies by 255.
+		Json->WriteRawJSONValue(TEXT("colour"), List(Text->Colour.R / 255.0, Text->Colour.G / 255.0, Text->Colour.B / 255.0));
+		if (const FString* Gate = GateOf(Text)) Json->WriteValue(TEXT("gate"), *Gate);
 	});
 	auto Thing = [&](const AActor* One)
 	{

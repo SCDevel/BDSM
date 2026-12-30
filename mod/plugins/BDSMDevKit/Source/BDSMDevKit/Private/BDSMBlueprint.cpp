@@ -659,7 +659,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMButton"), TEXT("BDSMSequence"), TEXT("BDSMCharacter"), TEXT("BDSMAnimation"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMButton"), TEXT("BDSMText"), TEXT("BDSMSequence"), TEXT("BDSMCharacter"), TEXT("BDSMAnimation"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -829,6 +829,7 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		return Quoted(Label);
 	}
 	if (Kind == TEXT("BDSMButton")) return Actor && Actor->IsA<ABDSMButton>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Button: drag one from the level into this graph, and connect it"));
+	if (Kind == TEXT("BDSMText")) return Actor && Actor->IsA<ABDSMText>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Text: drag one from the level into this graph, and connect it"));
 	if (Kind == TEXT("BDSMCharacter")) return Actor && Actor->IsA<ABDSMCharacter>() ? Quoted(Label) : Wrong(TEXT("needs a BDSM Character: drag one from the level into this graph, and connect it"));
 	if (Kind == TEXT("BDSMSequence"))
 	{

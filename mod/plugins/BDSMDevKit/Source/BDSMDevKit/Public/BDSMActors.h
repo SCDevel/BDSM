@@ -160,6 +160,31 @@ public:
 	FString OpensGate;
 };
 
+/** Words that everyone can read in the game: a sign, or the picture of a screen. Set Text in the Level Blueprint changes them. They are lit like everything else. Attached to an object that moves, they move along. */
+UCLASS(meta = (DisplayName = "BDSM Text"))
+class BDSMDEVKIT_API ABDSMText : public ABDSMActor
+{
+	GENERATED_BODY()
+
+public:
+	ABDSMText();
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+	/** What it says, up to 40 characters in one line. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
+	FString Text = TEXT("TEXT");
+
+	/** The height of the letters in centimetres. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM", meta = (ClampMin = "1", ClampMax = "1000"))
+	float Size = 30;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
+	FColor Colour = FColor::White;
+
+	UPROPERTY()
+	TObjectPtr<UTextRenderComponent> Words;
+};
+
 /** Something that Bodycam has, shown as a box of its size. */
 UCLASS(Abstract)
 class BDSMDEVKIT_API ABDSMGameThing : public ABDSMActor

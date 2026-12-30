@@ -19,6 +19,9 @@ BARS = BUILDING + "Walls/SM_Jail01_4"
 LAMP, CHANDELIER = PROPS + "SM_Lamp03_1", PROPS + "SM_Lamp01_1"
 GENERATOR = HOSPITAL + "SM_Generator_01a"
 PANEL = HOSPITAL + "SM_LiftPanel_01a"
+SCREEN = "/Game/Projector/Props/TVSample/SM_TVSample"
+DOOR = PROPS + "SM_ElevatorShaftDoor01"
+DOOR_FRAME = HOSPITAL + "Door/SM_Door_Frame_01a"
 BOX = WAREHOUSE + "ElectricBox_02/sm_ElectricalBox_02_02"
 CRATE = VILLAGE + "Environment/WoodenCrate_01/sm_WoodenCrate_01_01"
 
@@ -27,6 +30,7 @@ GROUND = 400  # how high the ground floor is above the basement
 # A wall can only be seen from its front, so each room has walls of its own. They look into the room, and their
 # thickness is outside of it. Between two rooms they stand back to back.
 THICK = 20
+SLOT = 30  # behind the wall at the elevator, for its doors
 FACING = {"north": -90, "east": 0, "south": 90, "west": 180}
 OUTWARD = {"north": -1, "east": 1, "south": 1, "west": -1}
 OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
@@ -122,6 +126,18 @@ class Facility:
             height = z + 300
         self.make.light(f"light_{number}", (light_x, light_y, height), 14, 1500, (255, 205, 150))
 
+    def screen(self, name, side, line, along, z):
+        """A screen with the number of the wave on a wall that ends at `line`, with its middle at the height z."""
+        in_x, in_y = {"north": (0, 1), "south": (0, -1), "west": (1, 0), "east": (-1, 0)}[side]
+
+        def off(distance):
+            return (line + in_x * distance, along + in_y * distance) if in_x else (along, line + in_y * distance)
+        yaw = {"north": 0, "south": 180, "west": -90, "east": 90}[side]
+        self.make.asset(f"Screen_{name}", SCREEN, (*off(8), z - 49), yaw, solid=False)
+        self.make.text(f"screen_{name.lower()}", (*off(14), z), yaw + 90, "GET READY", 27, (255, 170, 60))
+        # Its glow, which also lights the words.
+        self.make.light(f"Screen_{name}_Glow", (*off(70), z), 0.6, 260, (170, 205, 255), shadows=False)
+
     # The level -----------------------------------------------------------------
 
     def build(self):
@@ -147,18 +163,19 @@ class Facility:
         self.tiles("Ground_Ceiling", CEILING, -1600, -800, 2 * GROUND - 2, 9, 5)
         # Also above the dark rooms around it.
         self.tiles("Roof", FLOOR, -2000, -800, 2 * GROUND, 11, 6)
-        for name, z, north, middle in (("Basement", 0, "##D###D##", "O#.##"), ("Ground", GROUND, "##D###O##", "#A.A#")):
+        for name, z, north, middle in (("Basement", 0, "##D######", "O#.##"), ("Ground", GROUND, "######O##", "#A.A#")):
             self.wall(name + "_Wall_North", "north", -1000, -1600, z, north)
             self.wall(name + "_Wall_South", "south", 1000, -1600, z, "##D####D#")
             self.wall(name + "_Wall_West", "west", -1800, -800, z, "#D#D#")
             self.wall(name + "_Wall_East", "east", 1800, -800, z, "#D#D#")
             self.wall(name + "_Middle_West", "east", -THICK, -800, z, middle)
             self.wall(name + "_Middle_East", "west", THICK, -800, z, middle)
-            # The shaft of the elevator, seen from the rooms and through the open door of the cabin.
-            self.wall(name + "_Shaft_North", "south", -200 - THICK, 0, z, "#", 1.1)
-            self.wall(name + "_Shaft_South", "north", 200 + THICK, 0, z, "#", 1.1)
+            # The shaft of the elevator, seen from the rooms and through the open door of the cabin. To the east,
+            # the doors slide between two walls: SLOT is the room between them.
+            self.wall(name + "_Shaft_North", "south", -200 - THICK, SLOT / 2 + 10, z, "#", 1.1 + (SLOT + 20) / 400)
+            self.wall(name + "_Shaft_South", "north", 200 + THICK, SLOT / 2 + 10, z, "#", 1.1 + (SLOT + 20) / 400)
             self.wall(name + "_Shaft_West", "east", -200 - THICK, 0, z, "#", 1.1)
-            self.wall(name + "_Shaft_East", "west", 200 + 2 * THICK, 0, z, "D", 1.1)
+            self.wall(name + "_Shaft_East", "west", 200 + 2 * THICK + SLOT, 0, z, "D", 1.1)
             self.wall(name + "_Shaft_Inside", "east", 200, 0, z, "D")
 
         # The sun shines through the back of a wall, so one row around everything faces it.
@@ -172,12 +189,16 @@ class Facility:
         self.make.asset("elevator", PROPS + "SM_Elevator01", (33, 0, 0), 180)
         self.make.asset("Elevator_Panel", PANEL, (100, -148, 130), 90, solid=False, on="elevator")
         self.make.button("elevator_button", (100, -138, 130), "ELEVATOR: NO POWER", once=False, on="elevator")
-        self.make.light("Elevator_Light", (33, 0, 205), 5, 500, (255, 225, 190), on="elevator")
+        self.make.light("Elevator_Light", (33, 0, 205), 5, 400, (255, 225, 190), on="elevator", shadows=False)
+        front = 200 + 2 * THICK + SLOT
         for name, z in (("basement", 0), ("ground", GROUND)):
-            # Each floor has a door that slides to the south.
-            self.make.asset("door_" + name, PROPS + "SM_ElevatorShaftDoor01", (254, -51 * 1.5, z + 2), scale=(1, 1.5, 1.1))
-            self.make.asset(f"Call_Panel_{name}", PANEL, (240, -140, z + 130), solid=False)
-            self.make.button("call_" + name, (252, -140, z + 130), "ELEVATOR: NO POWER", once=False)
+            # Each floor has a door with two halves that slide into the wall, and a frame around the opening of 142 by 237.
+            slot = 200 + THICK + SLOT / 2
+            self.make.asset(f"door_{name}_left", DOOR, (slot, 0, z + 3), 180, scale=(1, 0.72, 1.1))
+            self.make.asset(f"door_{name}_right", DOOR, (slot, 0, z + 3), scale=(1, 0.72, 1.1))
+            self.make.asset(f"Door_Frame_{name}", DOOR_FRAME, (front + 3, 70 * 1.18, z), scale=(1, 1.18, 1.06), solid=False)
+            self.make.asset(f"Call_Panel_{name}", PANEL, (front, -140, z + 130), solid=False)
+            self.make.button("call_" + name, (front + 12, -140, z + 130), "ELEVATOR: NO POWER", once=False)
 
     def stairs(self):
         self.make.asset("Stairs", "/Game/AbandonedBuildings/Models/SM_stairs1", (512, 900, 3))
@@ -187,12 +208,13 @@ class Facility:
 
     def basement(self):
         self.annex("Basement_West", "west", -1800, -400, 0, 3, (-60, 60), roof=False)
-        self.annex("Basement_East", "east", 1800, -400, 0, 3, (-60, 60), roof=False)
+        self.annex("Basement_East", "east", 1800, -400, 0, 3, (0,), roof=False)
         self.annex("Basement_North_West", "north", -1000, -1200, 0, 2, (-1320,))
-        self.annex("Basement_North_East", "north", -1000, 800, 0, 2, (1320,))
         self.annex("Basement_South_West", "south", 1000, -1200, 0, 2, (-1320,), roof=False)
         self.annex("Basement_South_East", "south", 1000, 1200, 0, 2, (1720,), roof=False)
-        self.make.zone("basement_west", (-1100, 0, 200), (1100, 1400, 200))
+        # The start has two ways more, until the east side opens. A new area begins with few of them: it is hard enough.
+        self.make.zone("basement_west", (-1100, 0, 200), (1100, 1000, 200))
+        self.make.zone("basement_west_sides", (-900, 0, 200), (900, 1400, 200))
         self.make.zone("basement_east", (1100, 0, 200), (1100, 1400, 200))
         self.prop("gate_east", BARS, 0, -800, 0)
 
@@ -207,6 +229,8 @@ class Facility:
             self.make.light("Emergency_Light_" + name, place, 6, 1300, (255, 70, 45))
             self.hanging("Emergency_Lamp_" + name, LAMP, place[0], place[1], 397)
 
+        self.screen("Basement_West", "east", -THICK, 400, 215)
+        self.screen("Basement_East", "west", THICK, -400, 215)
         self.prop("Workbench_West", WAREHOUSE + "Workbench_01/sm_Workbench_01_01", -75, 650, 0, 90)
         self.prop("Workbench_East", WAREHOUSE + "WorkBench_02/sm_WorkBench_02_02", 80, 700, 0, 90)
         shelf = "/Game/AtmosphericHouse/Meshes/Meshes_props/Furniture/SM_Shelf_metal_standing"
@@ -220,9 +244,8 @@ class Facility:
 
     def ground_floor(self):
         z = GROUND
-        self.annex("Lounge_West", "west", -1800, -400, z, 3, (-60, 60), roof=False)
-        self.annex("Reception_East", "east", 1800, -400, z, 3, (-60, 60), roof=False)
-        self.annex("Lounge_North", "north", -1000, -1200, z, 2, (-1320,))
+        self.annex("Lounge_West", "west", -1800, -400, z, 3, (0,), roof=False)
+        self.annex("Reception_East", "east", 1800, -400, z, 3, (0,), roof=False)
         self.annex("Lounge_South", "south", 1000, -1200, z, 2, (-1320,), roof=False)
         self.annex("Reception_South", "south", 1000, 1200, z, 2, (1720,), roof=False)
         self.make.zone("lounge", (-1100, 0, z + 200), (1100, 1400, 200))
@@ -236,6 +259,9 @@ class Facility:
         for name, place in (("Lounge", (-450, 0, z + 250)), ("Reception", (700, 250, z + 250))):
             self.make.light("Emergency_Light_" + name, place, 6, 1300, (255, 70, 45))
             self.hanging("Emergency_Lamp_" + name, LAMP, place[0], place[1], z + 397)
+
+        self.screen("Lounge", "east", -THICK, 800, z + 230)
+        self.screen("Reception", "west", THICK, -800, z + 230)
 
         z += 5  # on the parquet
         self.prop("Sofa_1", PROPS + "SM_LeatherSofa01", -1000, -200, z, 180)
@@ -260,23 +286,19 @@ class Facility:
         # Dirt of 2 by 2 metres, twice as large.
         self.make.asset("Courtyard_Dirt", CEMETERY + "Environment/Ground_04/sm_Ground_04_01_tile", (-1800, -2600, z + 2), repeat=(9, 5, 1), step=(200, 200, 0), scale=2, solid=False)
         self.wall("Courtyard_Wall_North", "north", -3000, -1600, z, "##D###D##")
-        self.wall("Courtyard_Wall_West", "west", -1800, -2800, z, "##D##")
+        self.wall("Courtyard_Wall_West", "west", -1800, -2800, z, "#####")
         self.wall("Courtyard_Wall_East", "east", 1800, -2800, z, "##D##")
-        # The outside of the building, as wide as its dark rooms, and the one of the lounge that stands in the courtyard.
-        self.wall("Courtyard_Wall_South", "south", -1000 - 2 * THICK, -2000, z, "##..###O###")
-        self.wall("Courtyard_Lounge_North", "south", -1400 - 2 * THICK, -1200, z, "##", 1.1)
-        self.wall("Courtyard_Lounge_West", "east", -1400 - 2 * THICK, -1200, z, "#")
-        self.wall("Courtyard_Lounge_East", "west", -600 + 2 * THICK, -1200, z, "#")
-        # Without these, the sun shines in between the roof and the outside.
+        # The outside of the building, as wide as its dark rooms.
+        self.wall("Courtyard_Wall_South", "south", -1000 - 2 * THICK, -2000, z, "#######O###")
+        # Without this, the sun shines in between the roof and the outside.
         self.make.asset("Roof_Edge", FLOOR, (-2000, -1030, 2 * GROUND), repeat=(11, 1, 1), step=(TILE, 0, 0), scale=(1, 0.15, 1))
-        self.make.asset("Courtyard_Lounge_Roof", FLOOR, (-1000, -1230, 2 * GROUND + 1), scale=(2.3, 1.2, 1))
         self.annex("Courtyard_North_West", "north", -3000, -1200, z, 2, (-1320,))
-        self.annex("Courtyard_North_East", "north", -3000, 800, z, 2, (1250, 1320))
-        self.annex("Courtyard_West", "west", -1800, -2400, z, 2, (-2520,))
+        self.annex("Courtyard_North_East", "north", -3000, 800, z, 2, (1320,))
         self.annex("Courtyard_East", "east", 1800, -2400, z, 2, (-2520,))
         self.make.zone("courtyard", (0, -2200, z + 200), (2200, 1200, 200))
         self.make.trigger("courtyard_entered", (0, -2000, z + 100), (1790, 900, 100))
 
+        self.screen("Courtyard", "south", -1000 - 2 * THICK, -400, z + 230)
         self.prop("Fountain", "/Game/Rome/Environment/Fountain_01/sm_Fountain_01_03", 0, -2000, z)
         path = CEMETERY + "Environment/Path_01/sm_Path_01_04"
         number = 0

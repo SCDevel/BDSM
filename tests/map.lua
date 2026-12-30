@@ -34,6 +34,9 @@ local buttons = {}
 for _, button in ipairs(map.buttons) do buttons[button.event] = button end
 check("the button on the platform", buttons.cabin and buttons.cabin.gate, "Platform")
 check("a button that stays", buttons.move and buttons.move.gate, nil)
+local sign = map.texts[1]
+check("the text", sign and ("%s %s %g %.1f %.1f %.1f %g %s"):format(sign.name, sign.text, sign.size, sign.colour.R, sign.colour.G, sign.colour.B, sign.rotation.Yaw, sign.gate),
+    "sign WAVE 0 20 1.0 0.6 0.2 90 Platform")
 local row = {}
 for _, one in ipairs(map.assets) do row[#row + 1] = one.asset:match("%.(.*)") .. " " .. place(one.place):gsub("%-0", "0") end
 check("the meshes of Repeat", table.concat(row, ", "), "SM_Tile 0 5000 0, SM_Tile 0 5200 0, SM_Tile 0 5400 0, SM_Tile -50 5000 0, SM_Tile -50 5200 0, SM_Tile -50 5400 0")

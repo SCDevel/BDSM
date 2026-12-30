@@ -179,11 +179,17 @@ class Unreal:
         actor.set_editor_property("text", text)
         actor.set_editor_property("once", once)
 
-    def light(self, name, place, intensity, radius, colour, on=None):
+    def text(self, name, place, yaw, text, size, colour):
+        actor = self.add(unreal.BDSMText, name, place, yaw)
+        for key, value in (("text", text), ("size", size), ("colour", unreal.Color(*colour[::-1]))):
+            actor.set_editor_property(key, value)
+
+    def light(self, name, place, intensity, radius, colour, on=None, shadows=True):
         component = self.add(unreal.PointLight, name, place, on=on).get_component_by_class(unreal.PointLightComponent)
         component.set_editor_property("mobility", unreal.ComponentMobility.MOVABLE)
         component.set_editor_property("intensity", intensity)
         component.set_editor_property("attenuation_radius", radius)
+        component.set_editor_property("cast_shadows", shadows)
         component.set_editor_property("light_color", unreal.Color(*colour[::-1]))
 
     def weapons(self, name, place, yaw=0):

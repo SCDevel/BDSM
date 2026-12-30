@@ -110,6 +110,25 @@ ABDSMButton::ABDSMButton()
 	Caption->SetRelativeLocation(FVector(0, 0, 25));
 }
 
+ABDSMText::ABDSMText()
+{
+	Words = CreateDefaultSubobject<UTextRenderComponent>(TEXT("Words"));
+	Words->SetupAttachment(RootComponent);
+	Words->SetHorizontalAlignment(EHTA_Center);
+	Words->SetVerticalAlignment(EVRTA_TextCenter);
+	Words->SetUsingAbsoluteScale(true); // the game only knows Size
+	Words->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+}
+
+void ABDSMText::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	Words->SetText(FText::AsCultureInvariant(Text));
+	Words->SetWorldSize(Size);
+	Words->SetTextRenderColor(Colour);
+	Caption->SetRelativeLocation(FVector(0, 0, Size + 10));
+}
+
 ABDSMGameThing::ABDSMGameThing()
 {
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));

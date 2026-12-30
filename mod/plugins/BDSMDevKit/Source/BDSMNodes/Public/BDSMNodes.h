@@ -96,6 +96,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Buttons", meta = (BDSMLua = "match:set_button_text({Button}, {Text})", BDSMButton = "Button"))
 	static void SetButtonText(AActor* Button, const FString& Text) {}
 
+	/** Changes what a BDSM Text says, for all players: 1 to 40 characters, in one line. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Objects", meta = (BDSMLua = "match:set_text({Sign}, {Text})", BDSMText = "Sign"))
+	static void SetText(AActor* Sign, const FString& Text) {}
+
 	/** Turns a light of the level on for all players. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:show({Light})", BDSMLight = "Light"))
 	static void TurnLightOn(AActor* Light) {}

@@ -44,6 +44,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Play Sound At Marker | the same at a BDSM Marker. The farther away a player is, the quieter it is; it doesn't change while it plays |
 | Lock Button, Unlock Button | nobody can use a locked button, and its text disappears. Unlock Button also makes one usable again that works only once |
 | Set Button Text | the text of a button, up to 40 characters |
+| Set Text | what a BDSM Text says, up to 40 characters |
 | Get Current Wave | the number of the wave, or 0 before the first one and in other modes |
 | Turn Light On, Turn Light Off, Is Light On | a light of the level |
 | Switch Zone On, Switch Zone Off | a BDSM Zombie Zone. Zombies that are already there stay |
@@ -57,7 +58,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 - **Offset** and **Turn** count from the object's place in the level, not from where it is now. An Offset of 0 is its place in the level, and **Move Object Back** takes it there.
 - It turns around its own pivot. For a door, set the pivot to the hinge in Unreal's modelling tools, or attach the door to a small mesh at the hinge and move that one.
 - It always turns the shorter way. For more than half a turn, use several nodes or a [Level Sequence](#animations).
-- What is attached to the object in the Outliner moves along: meshes, game assets, characters, lights and buttons. Triggers and markers stay where they are.
+- What is attached to the object in the Outliner moves along: meshes, game assets, characters, lights, buttons and texts. Triggers and markers stay where they are.
 - **Completed** runs when it has arrived. If another node moves or stops it before that, it doesn't run.
 - It doesn't stop at walls or players.
 
@@ -109,6 +110,10 @@ The trigger stays at the bottom, so players there call the lift.
 4. **Set Button Text** of the button in the cabin: GO UP or GO DOWN → **Unlock Button**: that one, and the call button on the floor where the cabin is not.
 
 Each Move Object goes on when the movement is over, so the doors only open when the cabin is there. Leave no gap between the cabin and the floor: zombies don't cross 35 cm.
+
+A door can have two halves that slide into the wall: build two walls with the doorway, one behind the other, and leave a little more than the thickness of the door between them. To move both halves at once, start each **Move Object** from its own output of a **Sequence** node, and go on from the second.
+
+**Screen with the wave.** A mesh of a screen, a BDSM Text just in front of it, and a weak light: On Wave Started → **Set Text**. For its Text, connect a **Format Text** node with `WAVE {Wave}`, and connect Wave to it.
 
 **Generator from a wave on.** A BDSM Button with the text GENERATOR 2: FROM WAVE 2 and **Once** off, and a light.
 

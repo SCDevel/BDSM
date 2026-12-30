@@ -176,6 +176,7 @@ if not arg[2] or arg[2] == "Nodes" then
     function match:lock_button(name) note("lock", name) end
     function match:unlock_button(name) note("unlock", name) end
     function match:set_button_text(name, text) note("text", name, text) end
+    function match:set_text(name, text) note("sign", name, text) end
     function match:wave() return 3 end
     function match:zone(name, on) note("zone", name, tostring(on)) end
     function match:teleport(player, marker) note("teleport", player.name, marker) end
@@ -222,7 +223,7 @@ if not arg[2] or arg[2] == "Nodes" then
         "print tick", "print later", "print tick", "print tick", "print true", "print true", "print tick", "print false",
         "play Bridge false", "still playing", "print over", "stop playing Bridge",
         "animate Guard /Game/C/A_Idle false",
-        "print 2", "lock cabin", "text cabin GO UP", "unlock cabin", "print 3",
+        "print 2", "lock cabin", "text cabin GO UP", "sign sign NEW WAVE", "unlock cabin", "print 3",
         "sound my-map/map/sounds/bell.wav",
     }
     for index = 1, math.max(#wanted, #done) do
