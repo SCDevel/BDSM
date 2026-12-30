@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- New Project shows the generated ID as you type a name. You can still enter your own ID.
+- Project names, search terms and other text fields accept keyboard input inside the tablet.
+
 ## 0.1.0
 
 First version, for Unreal Engine 5.7.4. It needs a version of BDSM newer than 9.4.1-beta.2.

@@ -21,7 +21,7 @@ The first start of Unreal took about 6 minutes on our computer, because it compi
 
 You work on a **project**, in the folder `projects` next to `BDSM.exe`. A **mod** is made of it, which players install. Open DEVKIT in the BDSM menu:
 
-1. **NEW PROJECT**: enter a name and choose what to start from: an empty Lua mod, one with examples, or a map for Unreal.
+1. Select **NEW PROJECT** and enter a name. DevKit generates the project ID as you type. Enter a custom ID to override it, or clear the ID field to use the suggestion. Under **Start from**, choose an empty Lua mod, one with examples, or an Unreal map.
 2. Under **Code editor**, choose the program that opens your projects: VS Code, VSCodium, Zed, Kate or Sublime Text.
 3. Select **MANAGE** next to a project:
    - **OPEN** shows it in your editor, **FOLDER** in the file manager. A map has **UNREAL** and **CODE** instead of OPEN.

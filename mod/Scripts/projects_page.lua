@@ -38,11 +38,11 @@ local function manage(id) managed, draft, creating, forms = id, {}, false, forms
 
 local function draw_form(page)
     page:group("New project")
-    local name = page:input("new-name-" .. forms, "Name", "My mod")
-    local typed = page:input("new-id-" .. forms, "ID", "made from the name")
-    local id = typed ~= "" and typed or projects.id_for(name)
+    local name_field = "new-name-" .. forms
+    local name = page:input(name_field, "Name", "My mod")
+    local id = page:id_input("new-id-" .. forms, "ID", name_field)
     page:choice("Start from", template.name, names_of(TEMPLATES), function(new) template = by_name(TEMPLATES, new) end)
-    page:text("The ID is the name of the folder in projects, and later in mods. It has a-z, 0-9, - and _.", true)
+    page:text("The ID names the project and mod folders. Use lowercase letters, numbers, hyphens or underscores.", true)
     page:buttons("", {
         { text = "CREATE", run = function()
             if name == "" then return "Enter a name." end
@@ -73,7 +73,7 @@ local function with(items, item, on)
 end
 
 local function draw_needs(page, project, needs)
-    page:group("Mods that it can't run without", #needs == 0 and "None" or nil)
+    page:group("Dependencies", #needs == 0 and "None" or nil)
     local listed = {}
     local function add(id, name)
         if id == project.id or listed[id] then return end
@@ -93,7 +93,7 @@ local function draw_details(page, project)
     local name = page:input("name-" .. forms, "Name", project.name)
     local version = page:input("version-" .. forms, "Version", project.version)
     page:text("Leave a field empty to keep what it shows.", true)
-    page:choice("Who needs the mod", now("required") and EVERYONE or PLAYER, { EVERYONE, PLAYER }, function(new)
+    page:choice("Required for", now("required") and EVERYONE or PLAYER, { EVERYONE, PLAYER }, function(new)
         draft.required = new == EVERYONE
     end)
     draw_needs(page, project, now("needs"))
@@ -181,7 +181,7 @@ local function draw_list(page, list)
     for _, editor in ipairs(list.editors) do
         if editor.id == list.editor then chosen = editor.name end
     end
-    page:choice("Projects open in", chosen, names_of(list.editors), function(new)
+    page:choice("Default editor", chosen, names_of(list.editors), function(new)
         projects.ask("set-editor", { editor = by_name(list.editors, new).id })
     end)
 end

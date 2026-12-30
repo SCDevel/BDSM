@@ -56,9 +56,4 @@ function projects.find(id)
     end
 end
 
----An ID made of a name: "My Mod!" becomes "my-mod".
-function projects.id_for(name)
-    return (name:lower():gsub("[^a-z0-9_]+", "-"):gsub("^%-+", ""):gsub("%-+$", ""):sub(1, 40))
-end
-
 return projects

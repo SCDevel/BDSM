@@ -149,6 +149,12 @@ function Page.input(_, name, label, hint)
     rows[#rows + 1] = { kind = "input", label, hint, name = name }
     return name == "search" and typed or texts[label] or ""
 end
+function Page.id_input(self, name, label, source)
+    local override = Page.input(self, name, label, "Generated from name")
+    local input = rows[#rows - 1]
+    same(input.name, source)
+    return override ~= "" and override or require("BDSM.mod_id").suggest(texts[input[1]] or "")
+end
 function Page.tiles(_, tiles, run) rows[#rows + 1] = { kind = "tiles", tiles = tiles, run = run } end
 local function show()
     rows = {}
@@ -205,7 +211,7 @@ same(row("toggle", "On from the next start"), nil)
 same(row("toggle", "BDSM DevKit")[2], false)
 same(row("toggle", "gone (not installed)")[2], true)
 same(press("mod.toml", "SAVE"), "There is nothing to save.")
-row("choice", "Who needs the mod")[4]("Everyone")
+row("choice", "Required for")[4]("Everyone")
 row("toggle", "Library")[3](true)
 show()
 same(row("toggle", "Zombies"), nil)
@@ -265,7 +271,7 @@ show()
 same(row("button", "In your own mods folder")[2], "INSTALL")
 press("projects/bunker", "BACK")
 show()
-row("choice", "Projects open in")[4]("Kate")
+row("choice", "Default editor")[4]("Kate")
 same(asked[#asked].details.editor, "kate")
 for _, name in ipairs({ "lua-empty", "lua-examples" }) do
     local file = assert(io.open("mod/templates/" .. name .. "/mod.toml"))
