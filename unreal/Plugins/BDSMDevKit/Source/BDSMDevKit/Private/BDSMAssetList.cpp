@@ -4,10 +4,25 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
+FString UBDSMSettings::GetBDSMFolder()
+{
+	const FString& Chosen = GetDefault<UBDSMSettings>()->BDSMFolder.Path;
+	if (!Chosen.IsEmpty()) return Chosen;
+	const FString Above = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT(".."));
+	for (const TCHAR* Name : { TEXT("BDSM.exe"), TEXT("BDSM_PACKED.exe") }) if (FPaths::FileExists(Above / Name)) return Above;
+	return FString();
+}
+
+FString FBDSMAssetList::GetFolder()
+{
+	const FString Folder = UBDSMSettings::GetBDSMFolder();
+	return Folder.IsEmpty() ? FString() : Folder / TEXT("data/devkit");
+}
+
 FString FBDSMAssetList::GetFile()
 {
-	const FString& Folder = GetDefault<UBDSMSettings>()->BDSMFolder.Path;
-	return Folder.IsEmpty() ? FString() : Folder / TEXT("data/assets.txt");
+	const FString Folder = GetFolder();
+	return Folder.IsEmpty() ? FString() : Folder / TEXT("assets.txt");
 }
 
 const FBDSMAssetList& FBDSMAssetList::Get()
@@ -25,9 +40,9 @@ const FBDSMAssetList& FBDSMAssetList::Get()
 	return List;
 }
 
-const FBDSMGameMesh* FBDSMAssetList::FindMesh(const FString& Path) const
+const FBDSMMeshInfo* FBDSMAssetList::FindMesh(const FString& Path) const
 {
-	const TSharedPtr<FBDSMGameMesh>* Found = ByPath.Find(Path);
+	const TSharedPtr<FBDSMMeshInfo>* Found = ByPath.Find(Path);
 	return Found ? Found->Get() : nullptr;
 }
 
@@ -54,7 +69,7 @@ void FBDSMAssetList::Read(const FString& File)
 		}
 		else if (Parts.Num() == 6 && Parts[0] == TEXT("mesh"))
 		{
-			TSharedPtr<FBDSMGameMesh> Mesh = MakeShared<FBDSMGameMesh>();
+			TSharedPtr<FBDSMMeshInfo> Mesh = MakeShared<FBDSMMeshInfo>();
 			Mesh->Path = Parts[1];
 			if (!ReadVector(Parts[2], Mesh->Middle) || !ReadVector(Parts[3], Mesh->Size)) continue;
 			Mesh->Triangles = FCString::Atoi(*Parts[4]);

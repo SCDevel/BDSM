@@ -49,7 +49,7 @@ public:
 
 	/** The game's meshes whose path has all of these words. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
-	static TArray<FBDSMGameMesh> FindGameMeshes(const FString& Words, int32 Limit = 100);
+	static TArray<FBDSMMeshInfo> FindGameMeshes(const FString& Words, int32 Limit = 100);
 
 	/** Adds one of the game's meshes to the level. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")

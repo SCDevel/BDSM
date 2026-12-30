@@ -1,0 +1,434 @@
+#include "BDSMGameContent.h"
+
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "BDSMActors.h"
+#include "BDSMAssetDefinitions.h"
+#include "BDSMAssetList.h"
+#include "CanvasItem.h"
+#include "CanvasTypes.h"
+#include "Editor.h"
+#include "Engine/StaticMesh.h"
+#include "Components/MeshComponent.h"
+#include "Containers/Ticker.h"
+#include "Engine/Texture2D.h"
+#include "EngineUtils.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
+#include "MaterialEditingLibrary.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionTextureCoordinate.h"
+#include "Materials/MaterialExpressionTextureSampleParameter2D.h"
+#include "MeshDescription.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
+#include "StaticMeshAttributes.h"
+#include "ThumbnailRendering/ThumbnailManager.h"
+#include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
+
+namespace
+{
+	const FString Root = TEXT("/Bodycam/");
+	const FName PreviewName(TEXT("Preview"));
+
+	// How the pictures are divided, as the game writes them: a square with the object as it is. Next to
+	// it, a mesh has its front, side and top above their shapes, and a material has its surface.
+	constexpr int32 SquareSize = 256, SideSize = 128, MeshWidth = SquareSize + 3 * SideSize;
+
+	constexpr int32 MostPictures = 300;
+	struct FPicture
+	{
+		TStrongObjectPtr<UTexture2D> Texture;
+		FDateTime Time;
+		double Used = 0;
+	};
+	TMap<FString, FPicture> Pictures;
+	TMap<FString, UObject*> Known; // by the path in the game; they stay until the editor closes
+	TStrongObjectPtr<UStaticMesh> PreviewBox;
+	TStrongObjectPtr<UMaterial> PreviewMaterial, SurfaceMaterial, PlainMaterial;
+	TSet<UBDSMGameMaterial*> InUse; // by the open level, and shown with their pictures
+	FTSTicker::FDelegateHandle Ticker;
+	int64 LogRead = -1; // how much of the list of finished pictures is known
+	FString LogOf;
+
+	template <class T> T* AddAsset(const FString& Path)
+	{
+		// /Game/Folder/SM_Chair is shown as /Bodycam/Folder/SM_Chair.
+		UPackage* Package = CreatePackage(*(Root + Path.RightChop(FCString::Strlen(TEXT("/Game/")))));
+		// There is no file, and nothing to save.
+		Package->SetPackageFlags(PKG_InMemoryOnly);
+		T* Asset = NewObject<T>(Package, *FPaths::GetCleanFilename(Path), RF_Public | RF_Standalone);
+		Asset->AddToRoot();
+		Asset->Path = Path;
+		Known.Add(Path, Asset);
+		return Asset;
+	}
+
+	void Announce(UObject* Asset)
+	{
+		FAssetRegistryModule::AssetCreated(Asset);
+		Asset->GetOutermost()->ClearPackageFlags(PKG_NewlyCreated);
+		Asset->GetOutermost()->SetDirtyFlag(false);
+	}
+
+	// Each side shows the mesh as seen along one axis. Opposite sides show the same picture.
+	UStaticMesh* MakeBox()
+	{
+		FMeshDescription Mesh;
+		FStaticMeshAttributes Attributes(Mesh);
+		Attributes.Register();
+		const FPolygonGroupID Group = Mesh.CreatePolygonGroup();
+		Attributes.GetPolygonGroupMaterialSlotNames()[Group] = PreviewName;
+		const FVector2f Cell(float(SideSize) / MeshWidth, 0.5f);
+		const float FirstCell = float(SquareSize) / MeshWidth;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			for (int32 Sign = -1; Sign <= 1; Sign += 2)
+			{
+				TArray<FVertexInstanceID> Corners;
+				const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
+				const float Order[4][2] = { { -50, -50 }, { 50, -50 }, { 50, 50 }, { -50, 50 } };
+				for (int32 Index = 0; Index < 4; ++Index)
+				{
+					const float* Corner = Order[Sign > 0 ? 3 - Index : Index];
+					FVector3f Place, Normal(0);
+					Place[Axis] = 50 * Sign;
+					Place[A] = Corner[0];
+					Place[B] = Corner[1];
+					Normal[Axis] = Sign;
+					const FVertexID Vertex = Mesh.CreateVertex();
+					Attributes.GetVertexPositions()[Vertex] = Place;
+					const FVertexInstanceID Instance = Mesh.CreateVertexInstance(Vertex);
+					Attributes.GetVertexInstanceNormals()[Instance] = Normal;
+					// What is right and up in the picture: Y and Z from the front, -X and Z from the side, Y and X from above.
+					const FVector2f Where = Axis == 0 ? FVector2f(Place.Y, Place.Z) : Axis == 1 ? FVector2f(-Place.X, Place.Z) : FVector2f(Place.Y, Place.X);
+					Attributes.GetVertexInstanceUVs().Set(Instance, 0, FVector2f(FirstCell + Cell.X * (Axis + Where.X / 100 + 0.5f), Cell.Y * (0.5f - Where.Y / 100)));
+					Corners.Add(Instance);
+				}
+				Mesh.CreatePolygon(Group, Corners);
+			}
+		}
+		UStaticMesh* Box = NewObject<UStaticMesh>(GetTransientPackage(), TEXT("BDSMPreviewBox"), RF_Transient);
+		Box->GetStaticMaterials().Add(FStaticMaterial(nullptr, PreviewName));
+		UStaticMesh::FBuildMeshDescriptionsParams Parameters;
+		Parameters.bFastBuild = true;
+		Parameters.bBuildSimpleCollision = true;
+		Parameters.bAllowCpuAccess = true;
+		Box->BuildFromMeshDescriptions({ &Mesh }, Parameters);
+		return Box;
+	}
+
+	UMaterialExpressionTextureSampleParameter2D* AddPicture(UMaterial* Material, const TCHAR* Coordinates)
+	{
+		UMaterialExpressionTextureSampleParameter2D* Picture = CastChecked<UMaterialExpressionTextureSampleParameter2D>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSampleParameter2D::StaticClass()));
+		Picture->ParameterName = PreviewName;
+		Picture->Texture = LoadObject<UTexture2D>(nullptr, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture"));
+		UMaterialExpressionCustom* Where = CastChecked<UMaterialExpressionCustom>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionCustom::StaticClass()));
+		Where->OutputType = CMOT_Float2;
+		Where->Code = Coordinates;
+		Where->Inputs[0].InputName = TEXT("UV");
+		UMaterialEditingLibrary::ConnectMaterialExpressions(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureCoordinate::StaticClass()), FString(), Where, TEXT("UV"));
+		UMaterialEditingLibrary::ConnectMaterialExpressions(Where, FString(), Picture, FString()); // the first input; its name isn't the one in Unreal's code
+		return Picture;
+	}
+}
+
+UStaticMesh* FBDSMGameContent::GetPreviewBox()
+{
+	if (!PreviewBox) PreviewBox.Reset(MakeBox());
+	return PreviewBox.Get();
+}
+
+UMaterialInterface* FBDSMGameContent::GetPreviewMaterial()
+{
+	if (!PreviewMaterial)
+	{
+		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMPreview"), RF_Transient);
+		Material->BlendMode = BLEND_Masked;
+		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return UV;")), FString(), MP_BaseColor);
+		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return UV + float2(0, 0.5);")), TEXT("R"), MP_OpacityMask);
+		Material->PreEditChange(nullptr);
+		Material->PostEditChange();
+		PreviewMaterial.Reset(Material);
+	}
+	return PreviewMaterial.Get();
+}
+
+static UMaterial* GetSurfaceMaterial()
+{
+	if (!SurfaceMaterial)
+	{
+		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMSurface"), RF_Transient);
+		// The right half of the picture, again and again.
+		UMaterialEditingLibrary::ConnectMaterialProperty(AddPicture(Material, TEXT("return float2(0.502 + frac(UV.x) * 0.496, frac(UV.y));")), FString(), MP_BaseColor);
+		Material->PreEditChange(nullptr);
+		Material->PostEditChange();
+		SurfaceMaterial.Reset(Material);
+	}
+	return SurfaceMaterial.Get();
+}
+
+static UMaterial* GetPlainMaterial()
+{
+	if (!PlainMaterial)
+	{
+		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMPlain"), RF_Transient);
+		UMaterialExpressionConstant3Vector* Colour = CastChecked<UMaterialExpressionConstant3Vector>(
+			UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionConstant3Vector::StaticClass()));
+		Colour->Constant = FLinearColor(0.2f, 0.2f, 0.2f);
+		UMaterialEditingLibrary::ConnectMaterialProperty(Colour, FString(), MP_BaseColor);
+		Material->PreEditChange(nullptr);
+		Material->PostEditChange();
+		PlainMaterial.Reset(Material);
+	}
+	return PlainMaterial.Get();
+}
+
+const UBDSMGameMaterial* FBDSMGameContent::FindGameMaterial(const UMaterialInterface* Material)
+{
+	for (; Material; Material = Cast<UMaterialInstance>(Material) ? CastChecked<UMaterialInstance>(Material)->Parent : nullptr)
+		if (const UBDSMGameMaterial* Own = Cast<UBDSMGameMaterial>(Material)) return Own;
+	return nullptr;
+}
+
+static void SetParent(UBDSMGameMaterial* Material, UMaterial* Parent)
+{
+	Material->SetParentEditorOnly(Parent);
+	Material->PostEditChange();
+	Material->GetOutermost()->SetDirtyFlag(false);
+}
+
+FBDSMGameContent::FPlain::FPlain(const TArray<UBDSMGameMaterial*>& Materials) : Changed(Materials)
+{
+	for (UBDSMGameMaterial* One : Changed) SetParent(One, GetPlainMaterial());
+}
+
+FBDSMGameContent::FPlain::~FPlain()
+{
+	for (UBDSMGameMaterial* One : Changed) SetParent(One, GetSurfaceMaterial());
+}
+
+static void ShowPicture(UBDSMGameMaterial* Material)
+{
+	Material->SetTextureParameterValueEditorOnly(PreviewName, FBDSMGameContent::GetPreview(Material->Path));
+	Material->PostEditChange();
+	Material->GetOutermost()->SetDirtyFlag(false);
+}
+
+// Gives the materials of the open level their pictures. Nothing tells when a level starts to use one.
+static void FindMaterialsInUse()
+{
+	UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+	TSet<UBDSMGameMaterial*> Now;
+	if (World)
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			It->ForEachComponent<UMeshComponent>(false, [&Now](const UMeshComponent* Component)
+			{
+				for (int32 Index = 0; Index < Component->GetNumMaterials(); ++Index)
+					if (const UBDSMGameMaterial* Own = FBDSMGameContent::FindGameMaterial(Component->GetMaterial(Index))) Now.Add(const_cast<UBDSMGameMaterial*>(Own));
+			});
+		}
+	}
+	for (UBDSMGameMaterial* One : Now) if (!InUse.Contains(One)) ShowPicture(One);
+	InUse = MoveTemp(Now);
+}
+
+// The game adds a line to this file for each picture it has made.
+static void ReadNewPictures()
+{
+	const FString Folder = FBDSMAssetList::GetFolder();
+	const FString File = Folder / TEXT("previews.txt");
+	const int64 Size = Folder.IsEmpty() ? 0 : FMath::Max<int64>(IFileManager::Get().FileSize(*File), 0);
+	if (File != LogOf || LogRead < 0 || Size < LogRead)
+	{
+		LogOf = File;
+		LogRead = Size;
+		return;
+	}
+	if (Size == LogRead) return;
+	TArray<uint8> Bytes;
+	const TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*File, FILEREAD_AllowWrite | FILEREAD_Silent));
+	if (!Reader) return;
+	Bytes.SetNumUninitialized(FMath::Min<int64>(Size - LogRead, 1 << 20));
+	Reader->Seek(LogRead);
+	Reader->Serialize(Bytes.GetData(), Bytes.Num());
+	int32 End = Bytes.FindLast('\n');
+	if (End == INDEX_NONE) return;
+	LogRead += End + 1;
+	TArray<FString> Lines;
+	FString(End, reinterpret_cast<const ANSICHAR*>(Bytes.GetData())).ParseIntoArrayLines(Lines);
+	const TSet<FString> Paths(Lines);
+	for (const FString& Path : Paths)
+	{
+		UObject** Found = Known.Find(Path);
+		if (!Found) continue;
+		UThumbnailManager::Get().GetOnThumbnailDirtied().Broadcast(FSoftObjectPath(*Found));
+		UBDSMGameMaterial* Material = Cast<UBDSMGameMaterial>(*Found);
+		if (Material && InUse.Contains(Material)) ShowPicture(Material);
+	}
+	if (UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr)
+		for (TActorIterator<ABDSMGameAsset> It(World); It; ++It) if (Paths.Contains(It->Asset)) It->UpdatePreview();
+}
+
+static bool Tick(float)
+{
+	FBDSMGameContent::Refresh();
+	ReadNewPictures();
+	FindMaterialsInUse();
+	return true;
+}
+
+UTexture2D* FBDSMGameContent::GetPreview(const FString& Path)
+{
+	const FString Folder = FBDSMAssetList::GetFolder();
+	if (Folder.IsEmpty()) return nullptr;
+	const FString File = Folder / TEXT("previews") + Path + TEXT(".png");
+	const FDateTime Time = IFileManager::Get().GetTimeStamp(*File);
+	FPicture* Found = Pictures.Find(Path);
+	if (!Found || Found->Time != Time)
+	{
+		UTexture2D* Texture = Time == FDateTime::MinValue() ? nullptr : FImageUtils::ImportFileAsTexture2D(File);
+		if (Pictures.Num() >= MostPictures)
+		{
+			Pictures.ValueSort([](const FPicture& A, const FPicture& B) { return A.Used > B.Used; });
+			TArray<FString> Paths;
+			Pictures.GetKeys(Paths);
+			for (int32 Index = MostPictures / 2; Index < Paths.Num(); ++Index) Pictures.Remove(Paths[Index]);
+		}
+		Found = &Pictures.Add(Path);
+		Found->Texture.Reset(Texture);
+		Found->Time = Time;
+	}
+	Found->Used = FPlatformTime::Seconds();
+	return Found->Texture.Get();
+}
+
+UBDSMGameMesh* FBDSMGameContent::FindMesh(const FString& Path)
+{
+	UObject** Found = Known.Find(Path);
+	return Found ? Cast<UBDSMGameMesh>(*Found) : nullptr;
+}
+
+void FBDSMGameContent::Refresh()
+{
+	static FDateTime ReadAt;
+	const FBDSMAssetList& List = FBDSMAssetList::Get();
+	if (List.GetTime() == ReadAt) return;
+	ReadAt = List.GetTime();
+	const double Started = FPlatformTime::Seconds();
+	TArray<UObject*> Added;
+	for (const TSharedPtr<FBDSMMeshInfo>& One : List.Meshes)
+	{
+		UObject** Old = Known.Find(One->Path);
+		UBDSMGameMesh* Mesh = Old ? Cast<UBDSMGameMesh>(*Old) : AddAsset<UBDSMGameMesh>(One->Path);
+		if (!Mesh) continue;
+		Mesh->Size = One->Size;
+		Mesh->Triangles = One->Triangles;
+		Mesh->bSolid = One->bSolid;
+		if (!Old) Added.Add(Mesh);
+	}
+	for (const FString& Path : List.Materials)
+	{
+		if (Known.Contains(Path)) continue;
+		UBDSMGameMaterial* Material = AddAsset<UBDSMGameMaterial>(Path);
+		Material->SetParentEditorOnly(GetSurfaceMaterial(), false);
+		Added.Add(Material);
+	}
+	for (UObject* One : Added) Announce(One);
+	if (!Added.IsEmpty()) UE_LOG(LogTemp, Display, TEXT("BDSM: %d assets of the game added in %.1f s"), Added.Num(), FPlatformTime::Seconds() - Started);
+}
+
+void FBDSMGameContent::Start()
+{
+	// A folder that stays empty.
+	FPackageName::RegisterMountPoint(Root, FPaths::ProjectSavedDir() / TEXT("Bodycam/"));
+	if (!IsRunningCommandlet())
+	{
+		UThumbnailManager::Get().RegisterCustomRenderer(UBDSMGameMesh::StaticClass(), UBDSMThumbnailRenderer::StaticClass());
+		UThumbnailManager::Get().RegisterCustomRenderer(UBDSMGameMaterial::StaticClass(), UBDSMThumbnailRenderer::StaticClass());
+		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&Tick), 1.0f);
+	}
+	Refresh();
+}
+
+void FBDSMGameContent::Stop()
+{
+	Pictures.Reset();
+	PreviewBox.Reset();
+	PreviewMaterial.Reset();
+	SurfaceMaterial.Reset();
+	PlainMaterial.Reset();
+	InUse.Reset();
+	FTSTicker::RemoveTicker(Ticker);
+}
+
+static FString PathOf(const UObject* Object)
+{
+	if (const UBDSMGameMesh* Mesh = Cast<UBDSMGameMesh>(Object)) return Mesh->Path;
+	const UBDSMGameMaterial* Material = Cast<UBDSMGameMaterial>(Object);
+	return Material ? Material->Path : FString();
+}
+
+TConstArrayView<FAssetCategoryPath> UBDSMGameAssetDefinition::GetAssetCategories() const
+{
+	static const TArray<FAssetCategoryPath> Categories = { FAssetCategoryPath(NSLOCTEXT("BDSMDevKit", "Category", "Bodycam")) };
+	return Categories;
+}
+
+bool UBDSMThumbnailRenderer::CanVisualizeAsset(UObject*) { return true; }
+
+void UBDSMThumbnailRenderer::GetThumbnailSize(UObject* Object, float Zoom, uint32& OutWidth, uint32& OutHeight) const
+{
+	OutWidth = OutHeight = FMath::TruncToInt(Zoom * SquareSize);
+}
+
+void UBDSMThumbnailRenderer::Draw(UObject* Object, int32 X, int32 Y, uint32 Width, uint32 Height, FRenderTarget*, FCanvas* Canvas, bool)
+{
+	const UTexture2D* Picture = FBDSMGameContent::GetPreview(PathOf(Object));
+	if (!Picture || !Picture->GetResource())
+	{
+		// Not made yet.
+		Canvas->DrawTile(X, Y, Width, Height, 0, 0, 1, 1, FLinearColor(0.02f, 0.02f, 0.02f));
+		return;
+	}
+	FCanvasTileItem Tile(FVector2D(X, Y), Picture->GetResource(), FVector2D(Width, Height), FVector2D(0, 0),
+		FVector2D(double(Picture->GetSizeY()) / Picture->GetSizeX(), 1), FLinearColor::White);
+	Tile.BlendMode = SE_BLEND_Opaque;
+	Canvas->DrawItem(Tile);
+}
+
+UBDSMGameMeshFactory::UBDSMGameMeshFactory()
+{
+	DisplayName = NSLOCTEXT("BDSMDevKit", "GameMesh", "BDSM Game Asset");
+	NewActorClass = ABDSMGameAsset::StaticClass();
+	bShowInEditorQuickMenu = false;
+}
+
+bool UBDSMGameMeshFactory::CanCreateActorFrom(const FAssetData& Asset, FText& Problem)
+{
+	return Asset.IsValid() && Asset.IsInstanceOf(UBDSMGameMesh::StaticClass());
+}
+
+void UBDSMGameMeshFactory::PostSpawnActor(UObject* Asset, AActor* Actor)
+{
+	Super::PostSpawnActor(Asset, Actor);
+	const UBDSMGameMesh* Mesh = Cast<UBDSMGameMesh>(Asset);
+	ABDSMGameAsset* Own = Cast<ABDSMGameAsset>(Actor);
+	if (!Mesh || !Own) return;
+	Own->bSolid = Mesh->bSolid;
+	Own->SetAsset(Mesh->Path);
+}
+
+UObject* UBDSMGameMeshFactory::GetAssetFromActorInstance(AActor* Actor)
+{
+	const ABDSMGameAsset* Own = Cast<ABDSMGameAsset>(Actor);
+	return Own ? FBDSMGameContent::FindMesh(Own->Asset) : nullptr;
+}

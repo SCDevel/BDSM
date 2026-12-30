@@ -1,5 +1,6 @@
 // Writes map.glb with Unreal's own glTF exporter.
 
+#include "BDSMGameContent.h"
 #include "BDSMMap.h"
 #include "BDSMMapLibrary.h"
 #include "Builders/GLTFContainerBuilder.h"
@@ -137,6 +138,13 @@ bool FBDSMMap::WriteModel(const FString& File, TArray<FBDSMProblem>& Problems) c
 {
 	IFileManager::Get().Delete(*File, false, true, true);
 	if (Pieces.IsEmpty()) return true;
+
+	// The game puts its own materials there.
+	TArray<UBDSMGameMaterial*> Replaced;
+	for (const FBDSMPiece& Piece : Pieces)
+		for (int32 Index = 0; Index < Piece.Component->GetNumMaterials(); ++Index)
+			if (const UBDSMGameMaterial* Own = FBDSMGameContent::FindGameMaterial(Piece.Component->GetMaterial(Index))) Replaced.AddUnique(const_cast<UBDSMGameMaterial*>(Own));
+	const FBDSMGameContent::FPlain Plain(Replaced);
 
 	const UGLTFExportOptions* Options = MakeOptions();
 	FGLTFContainerBuilder Builder(TEXT("map.glb"), Options);

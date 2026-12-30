@@ -190,9 +190,10 @@ class BDSMDEVKIT_API ABDSMGameAsset : public ABDSMActor
 public:
 	ABDSMGameAsset();
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostRegisterAllComponents() override;
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& Event) override;
 
-	/** The asset's path, such as /Game/Folder/SM_Chair. Choose one in the BDSM DevKit window. */
+	/** The asset's path, such as /Game/Folder/SM_Chair. Drag it from the folder Bodycam in the Content Browser. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	FString Asset;
 
@@ -216,8 +217,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	bool SetAsset(const FString& Path);
 
+	/** Shows the picture of the mesh, if there is one. Never saved. */
+	void UpdatePreview();
+
 protected:
 	virtual FString GetCaption() const override;
+
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UStaticMeshComponent> Preview;
 
 	UPROPERTY()
 	TObjectPtr<UBoxComponent> Outline;

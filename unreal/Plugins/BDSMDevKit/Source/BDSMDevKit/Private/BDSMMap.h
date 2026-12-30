@@ -53,6 +53,9 @@ private:
 	void AddPiece(UPrimitiveComponent* Component, const FTransform& Transform, int64 Triangles, bool bVisible, bool bSolid);
 	void CheckSight(TArray<FBDSMProblem>& Problems) const;
 
+	/** The materials of the pieces that the game replaces with its own, by their name. */
+	TMap<FString, FString> GetGameMaterials(TArray<FBDSMProblem>* Problems = nullptr) const;
+
 	UWorld* World;
 	TArray<ABDSMMapSettings*> AllSettings;
 	TArray<FBDSMPiece> Pieces;

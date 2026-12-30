@@ -24,7 +24,7 @@ TArray<FBDSMProblem> UBDSMMapLibrary::CheckMap()
 FString UBDSMMapLibrary::GetDefaultModFolder()
 {
 	UWorld* World = GetLevel();
-	const FString& Folder = GetDefault<UBDSMSettings>()->BDSMFolder.Path;
+	const FString Folder = UBDSMSettings::GetBDSMFolder();
 	const ABDSMMapSettings* Settings = World ? FBDSMMap(World).Settings : nullptr;
 	return Folder.IsEmpty() || !Settings || Settings->Id.IsEmpty() ? FString() : Folder / TEXT("mods") / Settings->Id;
 }
@@ -69,7 +69,7 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	Map.Check(Problems);
 	if (HasErrors(Problems)) return false;
 	const FString Folder = ModFolder.IsEmpty() ? GetDefaultModFolder() : FPaths::ConvertRelativePathToFull(ModFolder);
-	if (Folder.IsEmpty()) return Fail(TEXT("Set the BDSM folder in the BDSM DevKit window first"));
+	if (Folder.IsEmpty()) return Fail(TEXT("Set the BDSM folder in the BDSM DevKit settings first"));
 
 	IFileManager& Files = IFileManager::Get();
 	if (!Files.MakeDirectory(*(Folder / TEXT("map")), true) || !Files.MakeDirectory(*(Folder / TEXT("Scripts")), true))
@@ -86,12 +86,12 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 	return !HasErrors(Problems);
 }
 
-TArray<FBDSMGameMesh> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int32 Limit)
+TArray<FBDSMMeshInfo> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int32 Limit)
 {
 	TArray<FString> Parts;
 	Words.ParseIntoArrayWS(Parts);
-	TArray<FBDSMGameMesh> Found;
-	for (const TSharedPtr<FBDSMGameMesh>& Mesh : FBDSMAssetList::Get().Meshes)
+	TArray<FBDSMMeshInfo> Found;
+	for (const TSharedPtr<FBDSMMeshInfo>& Mesh : FBDSMAssetList::Get().Meshes)
 	{
 		if (Found.Num() >= Limit) break;
 		if (!Parts.ContainsByPredicate([&Mesh](const FString& Word) { return !Mesh->Path.Contains(Word); })) Found.Add(*Mesh);

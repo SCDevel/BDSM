@@ -19,6 +19,7 @@
 #include "Algo/AnyOf.h"
 #include "EngineUtils.h"
 #include "LandscapeComponent.h"
+#include "BDSMGameContent.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Policies/PrettyJsonPrintPolicy.h"
@@ -215,6 +216,26 @@ void FBDSMMap::AddPiece(UPrimitiveComponent* Component, const FTransform& Transf
 	Pieces.Add({ Component, Name, Transform, Triangles, bSolid, Gate });
 }
 
+TMap<FString, FString> FBDSMMap::GetGameMaterials(TArray<FBDSMProblem>* Problems) const
+{
+	TMap<FString, FString> Found;
+	if (Settings) for (const FBDSMMaterial& One : Settings->Materials) if (One.Material) Found.Add(One.Material->GetName(), One.GameMaterial);
+	const TSet<FString> Chosen = [&Found] { TSet<FString> Keys; Found.GetKeys(Keys); return Keys; }();
+	for (const FBDSMPiece& Piece : Pieces)
+	{
+		for (int32 Index = 0; Index < Piece.Component->GetNumMaterials(); ++Index)
+		{
+			const UMaterialInterface* Material = Piece.Component->GetMaterial(Index);
+			const UBDSMGameMaterial* Own = FBDSMGameContent::FindGameMaterial(Material);
+			if (!Own || Chosen.Contains(Material->GetName())) continue;
+			const FString& Path = Found.FindOrAdd(Material->GetName(), Own->Path);
+			if (Path != Own->Path && Problems)
+				Problems->Add({ true, FString::Printf(TEXT("uses %s, but the map already uses another material with this name: %s"), *Own->Path, *Path), Piece.Component->GetOwner() });
+		}
+	}
+	return Found;
+}
+
 void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 {
 	auto Error = [&Problems](const FString& Text, AActor* Actor = nullptr) { Problems.Add({ true, Text, Actor }); };
@@ -259,6 +280,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 
 	if (Starts.IsEmpty()) Error(TEXT("The map has no BDSM Player Start"));
 	CheckCount(Starts.Num(), TEXT("player starts"));
+	CheckCount(GetGameMaterials(&Problems).Num(), TEXT("materials of the game"));
 	const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMCheck), true);
 	auto HasFloor = [&](const FVector& Feet)
 	{
@@ -368,7 +390,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		if (!IsGamePath(Asset->Asset)) Error(TEXT("has no asset; choose one in the BDSM DevKit window"), Asset);
 		else if (!FBDSMAssetList::Get().IsEmpty())
 		{
-			const FBDSMGameMesh* Mesh = FBDSMAssetList::Get().FindMesh(Asset->Asset);
+			const FBDSMMeshInfo* Mesh = FBDSMAssetList::Get().FindMesh(Asset->Asset);
 			if (!Mesh) Warning(FString::Printf(TEXT("The asset list has no %s"), *Asset->Asset), Asset);
 			else if (Asset->bSolid && !Mesh->bSolid) Warning(TEXT("is set to solid, but this mesh has no collision"), Asset);
 		}
@@ -534,10 +556,10 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		const FString Gate = GateOf(Asset);
 		for (const TPair<FString, TArray<FString>>& One : Gates) if (One.Key == Gate) Json->WriteValue(TEXT("gate"), One.Key);
 	});
-	Each(TEXT("materials"), Settings->Materials, [&](const FBDSMMaterial& One)
+	Each(TEXT("materials"), GetGameMaterials(), [&](const TPair<FString, FString>& One)
 	{
-		Json->WriteValue(TEXT("name"), One.Material->GetName());
-		Json->WriteValue(TEXT("asset"), One.GameMaterial);
+		Json->WriteValue(TEXT("name"), One.Key);
+		Json->WriteValue(TEXT("asset"), One.Value);
 	});
 	Json->WriteObjectEnd();
 	Json->Close();

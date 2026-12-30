@@ -1,6 +1,7 @@
 #include "BDSMActors.h"
 
 #include "BDSMAssetList.h"
+#include "BDSMGameContent.h"
 #include "Components/ArrowComponent.h"
 #include "Components/BillboardComponent.h"
 #include "Components/BoxComponent.h"
@@ -9,6 +10,8 @@
 #include "Components/TextRenderComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -146,9 +149,40 @@ void ABDSMGameAsset::OnConstruction(const FTransform& Transform)
 	Outline->SetBoxExtent(Shown / 2, false);
 	Shape->SetRelativeLocation(Middle);
 	Shape->SetRelativeScale3D(Shown / 100);
-	Shape->SetVisibility(bShowBox);
 	Shape->SetCollisionProfileName(bSolid ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
 	Caption->SetRelativeLocation(Middle + FVector(0, 0, Shown.Z / 2 + 10));
+	UpdatePreview();
+}
+
+void ABDSMGameAsset::PostRegisterAllComponents()
+{
+	Super::PostRegisterAllComponents();
+	UpdatePreview();
+}
+
+void ABDSMGameAsset::UpdatePreview()
+{
+	UTexture2D* Picture = IsTemplate() || IsRunningCommandlet() ? nullptr : FBDSMGameContent::GetPreview(Asset);
+	if (Picture && !Preview)
+	{
+		Preview = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+		Preview->SetupAttachment(RootComponent);
+		Preview->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Preview->SetStaticMesh(FBDSMGameContent::GetPreviewBox());
+		Preview->RegisterComponent();
+	}
+	if (Preview)
+	{
+		Preview->SetRelativeTransform(FTransform(FQuat::Identity, Middle, Size.ComponentMax(FVector(1)) / 100));
+		Preview->SetVisibility(bShowBox && Picture);
+		if (Picture)
+		{
+			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(FBDSMGameContent::GetPreviewMaterial(), Preview);
+			Material->SetTextureParameterValue(TEXT("Preview"), Picture);
+			Preview->SetMaterial(0, Material);
+		}
+	}
+	Shape->SetVisibility(bShowBox && !Picture);
 }
 
 void ABDSMGameAsset::PostEditChangeProperty(FPropertyChangedEvent& Event)
@@ -161,7 +195,7 @@ bool ABDSMGameAsset::SetAsset(const FString& Path)
 {
 	Modify();
 	Asset = Path.TrimStartAndEnd();
-	const FBDSMGameMesh* Found = FBDSMAssetList::Get().FindMesh(Asset);
+	const FBDSMMeshInfo* Found = FBDSMAssetList::Get().FindMesh(Asset);
 	if (Found)
 	{
 		Asset = Found->Path;

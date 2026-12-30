@@ -13,14 +13,17 @@ class BDSMDEVKIT_API UBDSMSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
 
-	/** The folder with BDSM.exe. The asset list is read from there, and maps are exported to its mods folder. */
+	/** The folder with BDSM.exe. Not needed if this project is in a folder next to it. The asset list is read from there, and maps are exported to its mods folder. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM")
 	FDirectoryPath BDSMFolder;
+
+	/** The chosen folder, or the one above this project if BDSM is there; "" if neither. */
+	static FString GetBDSMFolder();
 };
 
 /** One of the game's own meshes. */
 USTRUCT(BlueprintType)
-struct FBDSMGameMesh
+struct FBDSMMeshInfo
 {
 	GENERATED_BODY()
 
@@ -42,27 +45,29 @@ struct FBDSMGameMesh
 	bool bSolid = false;
 };
 
-/** What `bdsm assets` wrote in the game: names and sizes. */
+/** What the DEVKIT page in the game wrote: names and sizes. */
 class BDSMDEVKIT_API FBDSMAssetList
 {
 public:
 	/** Reads the file again if it changed. */
 	static const FBDSMAssetList& Get();
 
-	/** Where the list should be; "" if the BDSM folder isn't set. */
+	/** What the game and the editor share: data/devkit in the BDSM folder; "" if that isn't known. */
+	static FString GetFolder();
 	static FString GetFile();
 
-	const FBDSMGameMesh* FindMesh(const FString& Path) const;
+	const FBDSMMeshInfo* FindMesh(const FString& Path) const;
 	bool HasMaterial(const FString& Path) const { return MaterialSet.Contains(Path); }
 	bool IsEmpty() const { return Meshes.IsEmpty(); }
+	FDateTime GetTime() const { return FromTime; }
 
-	TArray<TSharedPtr<FBDSMGameMesh>> Meshes;
+	TArray<TSharedPtr<FBDSMMeshInfo>> Meshes;
 	TArray<FString> Materials;
 
 private:
 	void Read(const FString& File);
 
-	TMap<FString, TSharedPtr<FBDSMGameMesh>> ByPath;
+	TMap<FString, TSharedPtr<FBDSMMeshInfo>> ByPath;
 	TSet<FString> MaterialSet;
 	FString FromFile;
 	FDateTime FromTime;
