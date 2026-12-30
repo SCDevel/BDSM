@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Build a map's logic in its Level Blueprint: Unreal's flow control, variables, lists, maths and text, and your own functions and events. The export turns it into a script. Nodes that can't work in Bodycam are marked when you compile.
 - New Project shows the generated ID as you type a name. You can still enter your own ID.
 - Project names, search terms and other text fields accept keyboard input inside the tablet.
 

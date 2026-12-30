@@ -25,6 +25,6 @@ public:
 	static void CloseGate(AActor* Gate) {}
 
 	/** Shows a text at the top of the screen of all players, for three seconds. */
-	UFUNCTION(BlueprintCallable, Category = "BDSM|Messages", meta = (BDSMLua = "message({Text})"))
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Messages", meta = (BDSMLua = "B.message({Text})"))
 	static void ShowMessage(const FString& Text) {}
 };

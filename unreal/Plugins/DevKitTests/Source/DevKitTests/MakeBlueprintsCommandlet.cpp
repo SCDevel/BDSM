@@ -1,6 +1,8 @@
 #include "MakeBlueprintsCommandlet.h"
 
 #include "BDSMActors.h"
+#include "BDSMBlueprint.h"
+#include "BDSMBlueprintFunctions.h"
 #include "BDSMNodes.h"
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
@@ -10,7 +12,25 @@
 #include "FileHelpers.h"
 #include "K2Node_ActorBoundEvent.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CallArrayFunction.h"
+#include "K2Node_CommutativeAssociativeBinaryOperator.h"
+#include "K2Node_Composite.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_Event.h"
+#include "K2Node_ExecutionSequence.h"
+#include "K2Node_FormatText.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
+#include "K2Node_GetArrayItem.h"
 #include "K2Node_IfThenElse.h"
+#include "K2Node_Knot.h"
+#include "K2Node_MacroInstance.h"
+#include "K2Node_MakeArray.h"
+#include "K2Node_SwitchInteger.h"
+#include "K2Node_SwitchString.h"
+#include "Kismet/KismetArrayLibrary.h"
+#include "Kismet/KismetMathLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "K2Node_Literal.h"
 #include "K2Node_Timeline.h"
 #include "K2Node_VariableGet.h"
@@ -20,6 +40,8 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, DevKitTests)
@@ -28,6 +50,18 @@ DEFINE_LOG_CATEGORY_STATIC(LogTests, Log, All);
 
 namespace
 {
+	UEdGraphPin* Need(const UEdGraphNode* Node, FName Name, EEdGraphPinDirection Side = EGPD_MAX)
+	{
+		if (UEdGraphPin* Pin = Node->FindPin(Name, Side)) return Pin;
+		// Unreal writes some of its names with spaces and some without.
+		const auto Short = [](FName One) { return One.ToString().Replace(TEXT(" "), TEXT("")); };
+		for (UEdGraphPin* Pin : Node->Pins) if (Short(Pin->PinName) == Short(Name) && (Side == EGPD_MAX || Pin->Direction == Side)) return Pin;
+		FString Names;
+		for (const UEdGraphPin* Pin : Node->Pins) Names += TEXT(" '") + Pin->PinName.ToString() + TEXT("'");
+		UE_LOG(LogTests, Fatal, TEXT("%s has no pin %s, but%s"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), *Name.ToString(), *Names);
+		return nullptr;
+	}
+
 	/** Puts nodes into a Level Blueprint. */
 	struct FMaker
 	{
@@ -49,7 +83,7 @@ namespace
 		UK2Node_CallFunction* Call(UClass* Class, const TCHAR* Name, const TMap<FString, FString>& Values = {})
 		{
 			UK2Node_CallFunction* Node = Add<UK2Node_CallFunction>([&](UK2Node_CallFunction& One) { One.FunctionReference.SetExternalMember(Name, Class); });
-			for (const auto& Value : Values) Node->FindPinChecked(FName(*Value.Key))->DefaultValue = Value.Value;
+			for (const auto& Value : Values) Need(Node, FName(*Value.Key))->DefaultValue = Value.Value;
 			return Node;
 		}
 
@@ -58,7 +92,7 @@ namespace
 		UK2Node_VariableSet* Set(FName Name, const TCHAR* Value = TEXT(""))
 		{
 			UK2Node_VariableSet* Node = Add<UK2Node_VariableSet>([&](UK2Node_VariableSet& One) { One.VariableReference.SetSelfMember(Name); });
-			Node->FindPinChecked(Name, EGPD_Input)->DefaultValue = Value;
+			Need(Node, Name, EGPD_Input)->DefaultValue = Value;
 			return Node;
 		}
 
@@ -69,6 +103,32 @@ namespace
 			AActor* Owner = Find(Label);
 			const FMulticastDelegateProperty* Property = FindFProperty<FMulticastDelegateProperty>(Owner->GetClass(), Event);
 			return Add<UK2Node_ActorBoundEvent>([&](UK2Node_ActorBoundEvent& One) { One.InitializeActorBoundEventParams(Owner, Property); });
+		}
+
+		/** The node of a function or event of this Blueprint. */
+		UK2Node_CallFunction* Own(const TCHAR* Name, const TMap<FString, FString>& Values = {})
+		{
+			UK2Node_CallFunction* Node = Add<UK2Node_CallFunction>([&](UK2Node_CallFunction& One) { One.FunctionReference.SetSelfMember(Name); });
+			for (const auto& Value : Values) Need(Node, FName(*Value.Key))->DefaultValue = Value.Value;
+			return Node;
+		}
+
+		/** One of Unreal's own macros. */
+		UEdGraphNode* Macro(const TCHAR* Name)
+		{
+			const UBlueprint* Macros = LoadObject<UBlueprint>(nullptr, TEXT("/Engine/EditorBlueprintResources/StandardMacros.StandardMacros"));
+			for (UEdGraph* One : Macros->MacroGraphs) if (One->GetName() == Name) return Add<UK2Node_MacroInstance>([&](UK2Node_MacroInstance& Node) { Node.SetMacroGraph(One); });
+			UE_LOG(LogTests, Fatal, TEXT("There is no macro %s"), Name);
+			return nullptr;
+		}
+
+		UEdGraphNode* Begin()
+		{
+			return Add<UK2Node_Event>([](UK2Node_Event& One)
+			{
+				One.EventReference.SetExternalMember(TEXT("ReceiveBeginPlay"), AActor::StaticClass());
+				One.bOverrideFunction = true;
+			});
 		}
 
 		AActor* Find(const TCHAR* Label) const
@@ -83,12 +143,58 @@ namespace
 			if (!GetDefault<UEdGraphSchema_K2>()->TryCreateConnection(From, To)) UE_LOG(LogTests, Error, TEXT("%s can't be connected to %s"), *From->GetName(), *To->GetName());
 		}
 
-		void Link(UEdGraphNode* From, FName Pin, UEdGraphNode* To) { Link(From->FindPinChecked(Pin, EGPD_Output), To->FindPinChecked(UEdGraphSchema_K2::PN_Execute)); }
+		void Link(UEdGraphNode* From, FName Pin, UEdGraphNode* To) { Link(Need(From, Pin, EGPD_Output), Need(To, UEdGraphSchema_K2::PN_Execute)); }
 
 		/** Connects the nodes with white wires, one after the other. */
 		void Chain(TArray<UEdGraphNode*> Nodes)
 		{
 			for (int32 Index = 1; Index < Nodes.Num(); ++Index) Link(Nodes[Index - 1], UEdGraphSchema_K2::PN_Then, Nodes[Index]);
+		}
+	};
+
+	FEdGraphPinType Type(FName Kind, EPinContainerType Container = EPinContainerType::None)
+	{
+		FEdGraphPinType One;
+		One.PinCategory = Kind;
+		One.ContainerType = Container;
+		if (Kind == UEdGraphSchema_K2::PC_Real) One.PinSubCategory = UEdGraphSchema_K2::PC_Double;
+		if (Kind == UEdGraphSchema_K2::PC_Struct) One.PinSubCategoryObject = TBaseStructure<FVector>::Get();
+		return One;
+	}
+
+	/** Follows a graph along its white wires, and writes into the variable Out what happens. */
+	struct FStory
+	{
+		FMaker& Make;
+		UEdGraphPin* Last = nullptr; // the white wire to go on from
+
+		FStory& On(UEdGraphPin* Pin) { Last = Pin; return *this; }
+		FStory& After(UEdGraphNode* Node, const TCHAR* Pin) { return On(Need(Node, FName(Pin), EGPD_Output)); }
+
+		FStory& Do(UEdGraphNode* Node, const TCHAR* Enter = TEXT("execute"))
+		{
+			// Some macros have a start without a name.
+			UEdGraphPin* First = Node->FindPin(FName(Enter), EGPD_Input);
+			for (UEdGraphPin* Pin : Node->Pins) if (!First && Pin->Direction == EGPD_Input && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec) First = Pin;
+			Make.Link(Last, First);
+			Last = Node->FindPin(UEdGraphSchema_K2::PN_Then, EGPD_Output);
+			return *this;
+		}
+
+		FStory& Say(const TCHAR* Text, UEdGraphPin* Value = nullptr)
+		{
+			UEdGraphNode* Join = Make.Add<UK2Node_CommutativeAssociativeBinaryOperator>([](UK2Node_CommutativeAssociativeBinaryOperator& One)
+			{
+				One.SetFromFunction(UKismetStringLibrary::StaticClass()->FindFunctionByName(TEXT("Concat_StrStr")));
+				One.NumAdditionalInputs = 1;
+			});
+			Make.Link(Make.Get(TEXT("Out"))->GetValuePin(), Need(Join, FName(TEXT("A"))));
+			Need(Join, FName(TEXT("B")))->DefaultValue = FString(Text) + TEXT(" ");
+			// Unreal itself adds the node that makes a text of another type.
+			if (Value) Make.Link(Value, Need(Join, FName(TEXT("C"))));
+			UEdGraphNode* Set = Make.Set(TEXT("Out"));
+			Make.Link(Need(Join, UEdGraphSchema_K2::PN_ReturnValue), Need(Set, FName(TEXT("Out")), EGPD_Input));
+			return Do(Set);
 		}
 	};
 
@@ -108,7 +214,7 @@ namespace
 		UEdGraphNode* Open = Make.Call(UBDSMNodes::StaticClass(), TEXT("OpenGate"));
 		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Print(Make, TEXT("used")), Branch });
 		Make.Link(Make.Get(TEXT("Locked"))->GetValuePin(), Branch->GetConditionPin());
-		Make.Link(Make.Actor(TEXT("east"))->GetValuePin(), Open->FindPinChecked(FName(TEXT("Gate"))));
+		Make.Link(Make.Actor(TEXT("east"))->GetValuePin(), Need(Open, FName(TEXT("Gate"))));
 		UEdGraphNode* Set = Make.Set(TEXT("Locked"), TEXT("false"));
 		Make.Link(Branch, UEdGraphSchema_K2::PN_Then, Set);
 		Make.Chain({ Set, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("Delay"), { { TEXT("Duration"), TEXT("2.0") } }), Print(Make, TEXT("after the delay")), Open,
@@ -116,20 +222,416 @@ namespace
 		Make.Link(Branch, UEdGraphSchema_K2::PN_Else, Print(Make, TEXT("already open")));
 	}
 
+	/** Every function that the translator knows, with several inputs each. */
+	void Functions(FMaker& Make)
+	{
+		const TArray<UClass*> Libraries = { UKismetMathLibrary::StaticClass(), UKismetStringLibrary::StaticClass(), UKismetTextLibrary::StaticClass(), UKismetArrayLibrary::StaticClass(), UKismetSystemLibrary::StaticClass() };
+		const TMap<FName, TArray<TArray<FString>>> Values = {
+			{ UEdGraphSchema_K2::PC_Boolean, { { TEXT("true"), TEXT("false") }, { TEXT("true"), TEXT("true") }, { TEXT("false"), TEXT("false") }, { TEXT("false"), TEXT("true") } } },
+			{ UEdGraphSchema_K2::PC_Int, { { TEXT("7"), TEXT("3"), TEXT("10") }, { TEXT("-17"), TEXT("5"), TEXT("9") }, { TEXT("0"), TEXT("0"), TEXT("0") }, { TEXT("2147483647"), TEXT("2"), TEXT("4") } } },
+			{ UEdGraphSchema_K2::PC_Int64, { { TEXT("7"), TEXT("3"), TEXT("10") }, { TEXT("-17"), TEXT("5"), TEXT("9") }, { TEXT("0"), TEXT("0"), TEXT("0") }, { TEXT("5000000000"), TEXT("2"), TEXT("4") } } },
+			{ UEdGraphSchema_K2::PC_Byte, { { TEXT("7"), TEXT("3") }, { TEXT("200"), TEXT("100") }, { TEXT("0"), TEXT("0") }, { TEXT("255"), TEXT("2") } } },
+			{ UEdGraphSchema_K2::PC_Real, { { TEXT("2.5"), TEXT("1.25"), TEXT("4.0"), TEXT("1.0"), TEXT("9.0") }, { TEXT("-7.75"), TEXT("2.0"), TEXT("3.5"), TEXT("0.5"), TEXT("-1.0") }, { TEXT("0.0"), TEXT("0.0"), TEXT("0.0"), TEXT("0.0"), TEXT("0.0") }, { TEXT("0.3"), TEXT("-0.4"), TEXT("0.7"), TEXT("5.0"), TEXT("6.0") } } },
+			{ UEdGraphSchema_K2::PC_String, { { TEXT("Hello World, hello"), TEXT("hello"), TEXT("Bye") }, { TEXT("  a,b,,C "), TEXT(","), TEXT("") }, { TEXT(""), TEXT(""), TEXT("") }, { TEXT("-12.5 h\u00e9llo"), TEXT("\u00e9"), TEXT("e") } } },
+			{ UEdGraphSchema_K2::PC_Name, { { TEXT("Abc"), TEXT("aBC") }, { TEXT("One"), TEXT("Two") }, { TEXT("None"), TEXT("None") }, { TEXT("x"), TEXT("None") } } },
+			{ UEdGraphSchema_K2::PC_Text, { { TEXT("Hello"), TEXT("hello") }, { TEXT("  a b "), TEXT("c") }, { TEXT(""), TEXT("") }, { TEXT("Same"), TEXT("Same") } } },
+			{ UEdGraphSchema_K2::PC_Struct, { { TEXT("1.0,2.0,3.0"), TEXT("4.0,-5.0,6.5") }, { TEXT("-0.5,100.25,0.0"), TEXT("2.0,0.0,1.0") }, { TEXT("0.0,0.0,0.0"), TEXT("0.0,0.0,0.0") }, { TEXT("3.0,4.0,0.0"), TEXT("3.0,4.0,0.0") } } },
+		};
+		const TSet<FName> Others = { TEXT("Delay"), TEXT("PrintString"), TEXT("PrintText"), TEXT("PrintWarning"), TEXT("LogString") };
+		UEdGraphPin* Last = Need(Make.Begin(), UEdGraphSchema_K2::PN_Then);
+		TArray<FName> Names;
+		GetBDSMFunctions().GetKeys(Names);
+		Names.Sort(FNameLexicalLess());
+		int32 Count = 0, Skipped = 0;
+		for (const FName Name : Names)
+		{
+			UFunction* Function = nullptr;
+			for (UClass* Library : Libraries) if (UFunction* One = Library->FindFunctionByName(Name)) Function = One;
+			if (!Function)
+			{
+				UE_LOG(LogTests, Error, TEXT("Unreal has no function %s"), *Name.ToString());
+				continue;
+			}
+			// The inputs that the text names must exist.
+			FString Text = GetBDSMFunctions()[Name];
+			for (int32 From; Text.FindChar('{', From); Text.RightChopInline(From + 1))
+			{
+				int32 To;
+				if (Text.RightChop(From).FindChar('}', To) && To > 1 && FChar::IsAlpha(Text[From + 1]) && !Function->FindPropertyByName(FName(*Text.Mid(From + 1, To - 1))))
+				{
+					UE_LOG(LogTests, Error, TEXT("%s has no input for %s"), *Name.ToString(), *Text.Mid(From, To + 1));
+				}
+			}
+			// Lists are in Flow, and chance can't be compared.
+			if (Function->GetOwnerClass() == UKismetArrayLibrary::StaticClass() || Name.ToString().StartsWith(TEXT("Random")) || Others.Contains(Name))
+			{
+				++Skipped;
+				continue;
+			}
+			for (int32 Round = 0; Round < 4; ++Round)
+			{
+				UK2Node_CallFunction* Node = Make.Call(Function->GetOwnerClass(), *Name.ToString());
+				if (Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin->Direction == EGPD_Input && Pin->PinType.IsArray(); }))
+				{
+					Make.Graph->RemoveNode(Node);
+					++Skipped;
+					break;
+				}
+				int32 Input = 0;
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					const TArray<TArray<FString>>* Known = Values.Find(Pin->PinType.PinCategory);
+					if (Pin->Direction != EGPD_Input || !Known || (Pin->PinType.PinSubCategoryObject.Get() && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Byte)) continue;
+					const TArray<FString>& Row = (*Known)[Round];
+					const FString& Value = Row[Input++ % Row.Num()];
+					if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Text)
+					{
+						// These inputs need a wire.
+						UEdGraphNode* Literal = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("MakeLiteralText"));
+						Need(Literal, FName(TEXT("Value")))->DefaultTextValue = FText::AsCultureInvariant(Value);
+						Make.Link(Need(Literal, UEdGraphSchema_K2::PN_ReturnValue), Pin);
+					}
+					else if (Pin->PinType.bIsReference && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Struct)
+					{
+						TArray<FString> Parts;
+						Value.ParseIntoArray(Parts, TEXT(","));
+						check(Parts.Num() == 3);
+						UEdGraphNode* Place = Make.Call(UKismetMathLibrary::StaticClass(), TEXT("MakeVector"), { { TEXT("X"), *Parts[0] }, { TEXT("Y"), *Parts[1] }, { TEXT("Z"), *Parts[2] } });
+						Make.Link(Need(Place, UEdGraphSchema_K2::PN_ReturnValue), Pin);
+					}
+					else Pin->DefaultValue = Value;
+				}
+				for (UEdGraphPin* Pin : TArray<UEdGraphPin*>(Node->Pins))
+				{
+					if (Pin->Direction != EGPD_Output) continue;
+					const FName Variable(*FString::Printf(TEXT("%s %d %s"), *Name.ToString(), Round + 1, *Pin->PinName.ToString()));
+					FEdGraphPinType Kind = Pin->PinType;
+					Kind.bIsReference = Kind.bIsConst = false;
+					FBlueprintEditorUtils::AddMemberVariable(Make.Blueprint, Variable, Kind);
+					UEdGraphNode* Set = Make.Set(Variable);
+					Make.Link(Pin, Need(Set, Variable, EGPD_Input));
+					Make.Link(Last, Need(Set, UEdGraphSchema_K2::PN_Execute));
+					Last = Need(Set, UEdGraphSchema_K2::PN_Then);
+					++Count;
+				}
+			}
+		}
+		UE_LOG(LogTests, Display, TEXT("%d values of %d functions, %d not compared"), Count, Names.Num(), Skipped);
+	}
+
+	/** Loops, switches, own functions, lists and the rest that isn't a single function. */
+	void Flow(FMaker& Make)
+	{
+		using FSchema = UEdGraphSchema_K2;
+		UClass* const Lists = UKismetArrayLibrary::StaticClass();
+		UClass* const Maths = UKismetMathLibrary::StaticClass();
+		const auto Variable = [&](const TCHAR* Name, const FEdGraphPinType& Kind, const TCHAR* Value = TEXT("")) { FBlueprintEditorUtils::AddMemberVariable(Make.Blueprint, Name, Kind, Value); };
+		Variable(TEXT("Out"), Type(FSchema::PC_String));
+		Variable(TEXT("Count"), Type(FSchema::PC_Int), TEXT("2"));
+		Variable(TEXT("Numbers"), Type(FSchema::PC_Int, EPinContainerType::Array), TEXT("(5,3,9)"));
+		Variable(TEXT("Copy"), Type(FSchema::PC_Int, EPinContainerType::Array));
+		Variable(TEXT("Words"), Type(FSchema::PC_String, EPinContainerType::Array), TEXT("(\"one\",\"Two\")"));
+		Variable(TEXT("Place"), Type(FSchema::PC_Struct), TEXT("1.0,2.0,3.0"));
+		Variable(TEXT("Price"), Type(FSchema::PC_Real), TEXT("1234.5678"));
+
+		// Own function: Twice(Value, Label) returns the double and a text, and leaves early for 0.
+		UEdGraph* Graph = FBlueprintEditorUtils::CreateNewGraph(Make.Blueprint, TEXT("Twice"), UEdGraph::StaticClass(), UEdGraphSchema_K2::StaticClass());
+		FBlueprintEditorUtils::AddFunctionGraph<UClass>(Make.Blueprint, Graph, true, nullptr);
+		{
+			FMaker Inner{ Make.World, Make.Blueprint, Graph };
+			TArray<UK2Node_FunctionEntry*> Entries;
+			Graph->GetNodesOfClass(Entries);
+			UK2Node_FunctionEntry* Entry = Entries[0];
+			Entry->CreateUserDefinedPin(TEXT("Value"), Type(FSchema::PC_Int), EGPD_Output);
+			Entry->CreateUserDefinedPin(TEXT("Label"), Type(FSchema::PC_String), EGPD_Output);
+			FBlueprintEditorUtils::AddLocalVariable(Make.Blueprint, Graph, TEXT("Sum"), Type(FSchema::PC_Int), TEXT("1"));
+			UK2Node_FunctionResult* Result = FBlueprintEditorUtils::FindOrCreateFunctionResultNode(Entry);
+			Result->CreateUserDefinedPin(TEXT("Double"), Type(FSchema::PC_Int), EGPD_Input);
+			Result->CreateUserDefinedPin(TEXT("Text"), Type(FSchema::PC_String), EGPD_Input);
+			UK2Node_FunctionResult* Early = Inner.Add<UK2Node_FunctionResult>([&](UK2Node_FunctionResult& One) { One.FunctionReference = Result->FunctionReference; });
+			Early->ReconstructNode();
+			if (UEdGraphPin* Pin = Early->FindPin(FName(TEXT("Text")))) Pin->DefaultValue = TEXT("nothing");
+			// Sequence: first maybe leave, then add the value twice in a loop, then return.
+			UEdGraphNode* Parts = Inner.Add<UK2Node_ExecutionSequence>();
+			UK2Node_IfThenElse* Branch = Inner.Add<UK2Node_IfThenElse>();
+			UEdGraphNode* Zero = Inner.Call(Maths, TEXT("EqualEqual_IntInt"), { { TEXT("B"), TEXT("0") } });
+			for (UEdGraphPin* Pin : TArray<UEdGraphPin*>(Entry->Pins)) if (Pin->PinType.PinCategory == FSchema::PC_Exec) { Pin->BreakAllPinLinks(); Inner.Link(Pin, Need(Parts, FSchema::PN_Execute)); }
+			Inner.Link(Need(Entry, FName(TEXT("Value"))), Need(Zero, FName(TEXT("A"))));
+			Inner.Link(Need(Zero, FSchema::PN_ReturnValue), Branch->GetConditionPin());
+			Inner.Link(Parts, TEXT("then_0"), Branch);
+			Inner.Link(Branch->GetThenPin(), Early->GetExecPin());
+			UEdGraphNode* Loop = Inner.Macro(TEXT("ForLoop"));
+			Need(Loop, FName(TEXT("FirstIndex")))->DefaultValue = TEXT("1");
+			Need(Loop, FName(TEXT("LastIndex")))->DefaultValue = TEXT("2");
+			Inner.Link(Parts, TEXT("then_1"), Loop);
+			const FGuid Id = FBlueprintEditorUtils::FindLocalVariableGuidByName(Make.Blueprint, Graph, TEXT("Sum"));
+			const auto Local = [&](UK2Node_Variable& One) { One.VariableReference.SetLocalMember(TEXT("Sum"), Graph->GetName(), Id); };
+			UK2Node_VariableSet* Set = Inner.Add<UK2Node_VariableSet>(Local);
+			UEdGraphNode* Sum = Inner.Call(Maths, TEXT("Add_IntInt"));
+			Inner.Link(Inner.Add<UK2Node_VariableGet>(Local)->GetValuePin(), Need(Sum, FName(TEXT("A"))));
+			Inner.Link(Need(Entry, FName(TEXT("Value"))), Need(Sum, FName(TEXT("B"))));
+			Inner.Link(Need(Sum, FSchema::PN_ReturnValue), Need(Set, FName(TEXT("Sum")), EGPD_Input));
+			Inner.Link(Loop, TEXT("LoopBody"), Set);
+			Result->GetExecPin()->BreakAllPinLinks();
+			Inner.Link(Need(Loop, FName(TEXT("Completed"))), Result->GetExecPin());
+			Inner.Link(Inner.Add<UK2Node_VariableGet>(Local)->GetValuePin(), Need(Result, FName(TEXT("Double"))));
+			Inner.Link(Need(Entry, FName(TEXT("Label"))), Need(Result, FName(TEXT("Text"))));
+		}
+		// Own event with an input.
+		UK2Node_CustomEvent* Event = Make.Add<UK2Node_CustomEvent>([](UK2Node_CustomEvent& One) { One.CustomFunctionName = TEXT("Tell"); });
+		Event->CreateUserDefinedPin(TEXT("What"), Type(FSchema::PC_String), EGPD_Output);
+		FStory Told{ Make };
+		Told.After(Event, TEXT("then")).Say(TEXT("told"), Need(Event, FName(TEXT("What"))));
+		FKismetEditorUtilities::GenerateBlueprintSkeleton(Make.Blueprint, true);
+
+		UEdGraphNode* Parts = Make.Add<UK2Node_ExecutionSequence>();
+		for (int32 Index = 0; Index < 30; ++Index) CastChecked<UK2Node_ExecutionSequence>(Parts)->AddInputPin();
+		Make.Link(Make.Begin(), FSchema::PN_Then, Parts);
+		int32 Part = 0;
+		FStory Story{ Make };
+		const auto Next = [&]() -> FStory& { return Story.On(Need(Parts, FName(*FString::Printf(TEXT("then_%d"), Part++)))); };
+		const auto Pin = [](UEdGraphNode* Node, const TCHAR* Name) { return Need(Node, FName(Name)); };
+		const auto Loop = [&](const TCHAR* Name) { UEdGraphNode* Node = Make.Macro(Name); Pin(Node, TEXT("FirstIndex"))->DefaultValue = TEXT("1"); Pin(Node, TEXT("LastIndex"))->DefaultValue = TEXT("4"); return Node; };
+
+		UEdGraphNode* For = Loop(TEXT("ForLoop"));
+		Next().Do(For);
+		Story.After(For, TEXT("LoopBody")).Say(TEXT("for"), Pin(For, TEXT("Index")));
+		Story.After(For, TEXT("Completed")).Say(TEXT("for-end"), Pin(For, TEXT("Index")));
+
+		UEdGraphNode* Break = Loop(TEXT("ForLoopWithBreak"));
+		UK2Node_IfThenElse* Two = Make.Add<UK2Node_IfThenElse>();
+		UEdGraphNode* Same = Make.Call(Maths, TEXT("EqualEqual_IntInt"), { { TEXT("B"), TEXT("2") } });
+		Make.Link(Pin(Break, TEXT("Index")), Pin(Same, TEXT("A")));
+		Make.Link(Pin(Same, TEXT("ReturnValue")), Two->GetConditionPin());
+		Next().Do(Break);
+		Story.After(Break, TEXT("LoopBody")).Say(TEXT("break"), Pin(Break, TEXT("Index"))).Do(Two);
+		Make.Link(Two->GetThenPin(), Pin(Break, TEXT("Break")));
+		Story.After(Break, TEXT("Completed")).Say(TEXT("break-end"));
+
+		// While Count < 1000: Count = Count * 3, through a bend in the wire.
+		UEdGraphNode* While = Make.Macro(TEXT("WhileLoop"));
+		UEdGraphNode* Small = Make.Call(Maths, TEXT("Less_IntInt"), { { TEXT("B"), TEXT("1000") } });
+		UEdGraphNode* Triple = Make.Call(Maths, TEXT("Multiply_IntInt"), { { TEXT("B"), TEXT("3") } });
+		UK2Node_Knot* Knot = Make.Add<UK2Node_Knot>();
+		Make.Link(Make.Get(TEXT("Count"))->GetValuePin(), Knot->GetInputPin());
+		Make.Link(Knot->GetOutputPin(), Pin(Small, TEXT("A")));
+		Make.Link(Knot->GetOutputPin(), Pin(Triple, TEXT("A")));
+		Make.Link(Pin(Small, TEXT("ReturnValue")), Pin(While, TEXT("Condition")));
+		UEdGraphNode* SetCount = Make.Set(TEXT("Count"));
+		Make.Link(Pin(Triple, TEXT("ReturnValue")), Need(SetCount, FName(TEXT("Count")), EGPD_Input));
+		Next().Do(While);
+		Story.After(While, TEXT("LoopBody")).Do(SetCount).Say(TEXT("while"), Need(SetCount, FName(TEXT("Output_Get")), EGPD_Output));
+		Story.After(While, TEXT("Completed")).Say(TEXT("while-end"));
+
+		// Do Once, Do N, Flip Flop and Gate, each used several times by a loop.
+		const auto Often = [&](const TCHAR* Name) { UEdGraphNode* Node = Loop(TEXT("ForLoop")); Next().Do(Node); return Story.After(Node, TEXT("LoopBody")), Node; };
+		Often(TEXT("DoOnce"));
+		UEdGraphNode* Once = Make.Macro(TEXT("DoOnce"));
+		Story.Do(Once, TEXT("execute")).After(Once, TEXT("Completed")).Say(TEXT("once"));
+		Often(TEXT("DoN"));
+		UEdGraphNode* DoN = Make.Macro(TEXT("Do N"));
+		Pin(DoN, TEXT("N"))->DefaultValue = TEXT("3");
+		Story.Do(DoN, TEXT("Enter")).After(DoN, TEXT("Exit")).Say(TEXT("n"), Pin(DoN, TEXT("Counter")));
+		Often(TEXT("FlipFlop"));
+		UEdGraphNode* Flip = Make.Macro(TEXT("FlipFlop"));
+		Story.Do(Flip).After(Flip, TEXT("A")).Say(TEXT("flip"), Pin(Flip, TEXT("IsA")));
+		Story.After(Flip, TEXT("B")).Say(TEXT("flop"), Pin(Flip, TEXT("IsA")));
+		UEdGraphNode* Door = Make.Macro(TEXT("Gate"));
+		Pin(Door, TEXT("bStartClosed"))->DefaultValue = TEXT("true");
+		Story.After(Door, TEXT("Exit")).Say(TEXT("gate"));
+		Next().Do(Door, TEXT("Enter"));
+		Next().Do(Door, TEXT("Open"));
+		Next().Do(Door, TEXT("Enter"));
+		Next().Do(Door, TEXT("Toggle"));
+		Next().Do(Door, TEXT("Enter"));
+
+		// Lists: changing a copy must not change the original.
+		const auto List = [&](const TCHAR* Name, const TCHAR* Of, const TMap<FString, FString>& Values = {})
+		{
+			UK2Node_CallFunction* Node = Make.Add<UK2Node_CallArrayFunction>([&](UK2Node_CallArrayFunction& One) { One.SetFromFunction(UKismetArrayLibrary::StaticClass()->FindFunctionByName(Name)); });
+			UEdGraphPin* Target = Node->FindPin(FName(TEXT("TargetArray")));
+			Make.Link(Make.Get(Of)->GetValuePin(), Target ? Target : Pin(Node, TEXT("ArrayA")));
+			for (const auto& Value : Values) Pin(Node, *Value.Key)->DefaultValue = Value.Value;
+			return Node;
+		};
+		UEdGraphNode* SetCopy = Make.Set(TEXT("Copy"));
+		Make.Link(Make.Get(TEXT("Numbers"))->GetValuePin(), Need(SetCopy, FName(TEXT("Copy")), EGPD_Input));
+		Next().Do(SetCopy);
+		UEdGraphNode* Added = List(TEXT("Array_Add"), TEXT("Copy"), { { TEXT("NewItem"), TEXT("9") } });
+		Story.Do(Added).Say(TEXT("added-at"), Pin(Added, TEXT("ReturnValue")));
+		UEdGraphNode* Unique = List(TEXT("Array_AddUnique"), TEXT("Copy"), { { TEXT("NewItem"), TEXT("3") } });
+		Story.Do(Unique).Say(TEXT("unique-at"), Pin(Unique, TEXT("ReturnValue")));
+		Story.Do(List(TEXT("Array_Insert"), TEXT("Copy"), { { TEXT("NewItem"), TEXT("-4") }, { TEXT("Index"), TEXT("1") } }));
+		UEdGraphNode* Gone = List(TEXT("Array_RemoveItem"), TEXT("Copy"), { { TEXT("Item"), TEXT("9") } });
+		Story.Do(Gone).Say(TEXT("removed"), Pin(Gone, TEXT("ReturnValue")));
+		Story.Do(List(TEXT("Array_Remove"), TEXT("Copy"), { { TEXT("IndexToRemove"), TEXT("0") } }));
+		Story.Do(List(TEXT("Array_Remove"), TEXT("Copy"), { { TEXT("IndexToRemove"), TEXT("17") } }));
+		Story.Do(List(TEXT("Array_Set"), TEXT("Copy"), { { TEXT("Index"), TEXT("4") }, { TEXT("Item"), TEXT("8") }, { TEXT("bSizeToFit"), TEXT("true") } }));
+		Story.Do(List(TEXT("Array_Swap"), TEXT("Copy"), { { TEXT("FirstIndex"), TEXT("0") }, { TEXT("SecondIndex"), TEXT("4") } }));
+		Story.Do(List(TEXT("Array_Reverse"), TEXT("Copy")));
+		UEdGraphNode* Append = List(TEXT("Array_Append"), TEXT("Copy"));
+		Make.Link(Make.Get(TEXT("Numbers"))->GetValuePin(), Pin(Append, TEXT("SourceArray")));
+		Story.Do(Append);
+		UEdGraphNode* Sort = Make.Call(Lists, TEXT("SortIntArray"));
+		Make.Link(Make.Get(TEXT("Copy"))->GetValuePin(), Pin(Sort, TEXT("TargetArray")));
+		Next().Do(Sort);
+		UEdGraphNode* SortWords = Make.Call(Lists, TEXT("SortStringArray"), { { TEXT("SortOrder"), TEXT("Descending") } });
+		Make.Link(Make.Get(TEXT("Words"))->GetValuePin(), Pin(SortWords, TEXT("TargetArray")));
+		Story.Do(SortWords);
+		for (const TCHAR* Name : { TEXT("ForEachLoop"), TEXT("ReverseForEachLoop"), TEXT("ForEachLoopWithBreak") })
+		{
+			UEdGraphNode* Each = Make.Macro(Name);
+			Make.Link(Make.Get(TEXT("Copy"))->GetValuePin(), Pin(Each, TEXT("Array")));
+			Next().Do(Each, Each->FindPin(FName(TEXT("Exec"))) ? TEXT("Exec") : TEXT("execute"));
+			Story.After(Each, TEXT("LoopBody")).Say(TEXT("each"), Pin(Each, TEXT("Array Element")));
+		}
+		Next();
+		for (const TCHAR* Name : { TEXT("Array_Length"), TEXT("Array_LastIndex"), TEXT("Array_IsEmpty"), TEXT("Array_IsNotEmpty") }) Story.Say(Name, Pin(List(Name, TEXT("Numbers")), TEXT("ReturnValue")));
+		Story.Say(TEXT("find"), Pin(List(TEXT("Array_Find"), TEXT("Numbers"), { { TEXT("ItemToFind"), TEXT("9") } }), TEXT("ReturnValue")));
+		Story.Say(TEXT("contains"), Pin(List(TEXT("Array_Contains"), TEXT("Words"), { { TEXT("ItemToFind"), TEXT("TWO") } }), TEXT("ReturnValue")));
+		Story.Say(TEXT("valid"), Pin(List(TEXT("Array_IsValidIndex"), TEXT("Numbers"), { { TEXT("IndexToTest"), TEXT("3") } }), TEXT("ReturnValue")));
+		for (const TCHAR* Index : { TEXT("1"), TEXT("12") })
+		{
+			UK2Node_GetArrayItem* Item = Make.Add<UK2Node_GetArrayItem>();
+			Make.Link(Make.Get(TEXT("Numbers"))->GetValuePin(), Item->GetTargetArrayPin());
+			Item->GetIndexPin()->DefaultValue = Index;
+			Story.Say(TEXT("item"), Item->GetResultPin());
+		}
+		UK2Node_MakeArray* Array = Make.Add<UK2Node_MakeArray>([](UK2Node_MakeArray& One) { One.NumInputs = 3; });
+		UEdGraphNode* Words = Make.Call(UKismetStringLibrary::StaticClass(), TEXT("JoinStringArray"), { { TEXT("Separator"), TEXT("+") } });
+		Make.Link(Array->GetOutputPin(), Pin(Words, TEXT("SourceArray")));
+		for (const TCHAR* Index : { TEXT("[0]"), TEXT("[2]") }) Pin(Array, Index)->DefaultValue = Index;
+		Story.Say(TEXT("joined"), Pin(Words, TEXT("ReturnValue")));
+		for (const TCHAR* Name : { TEXT("MaxOfIntArray"), TEXT("MinOfIntArray") })
+		{
+			UEdGraphNode* Best = Make.Call(Maths, Name);
+			Make.Link(Make.Get(TEXT("Numbers"))->GetValuePin(), Pin(Best, TEXT("IntArray")));
+			for (UEdGraphPin* One : TArray<UEdGraphPin*>(Best->Pins)) if (One->Direction == EGPD_Output) Story.Say(TEXT("best"), One);
+		}
+
+		// Switches, each in a loop from 1 to 4.
+		UEdGraphNode* Around = Loop(TEXT("ForLoop"));
+		UK2Node_SwitchInteger* Number = Make.Add<UK2Node_SwitchInteger>([](UK2Node_SwitchInteger& One) { One.StartIndex = 2; });
+		Number->AddPinToSwitchNode();
+		Number->AddPinToSwitchNode();
+		Make.Link(Pin(Around, TEXT("Index")), Number->GetSelectionPin());
+		Next().Do(Around).After(Around, TEXT("LoopBody")).Do(Number);
+		Story.After(Number, TEXT("2")).Say(TEXT("two"));
+		Story.After(Number, TEXT("3")).Say(TEXT("three"));
+		Story.On(Number->GetDefaultPin()).Say(TEXT("other"));
+		for (const bool bExact : { true, false })
+		{
+			UK2Node_SwitchString* Word = Make.Add<UK2Node_SwitchString>([&](UK2Node_SwitchString& One) { One.PinNames = { TEXT("abc"), TEXT("ABC d") }; One.bIsCaseSensitive = bExact; });
+			// Sets the comparison, as the Details panel does.
+			FPropertyChangedEvent Changed(UK2Node_SwitchString::StaticClass()->FindPropertyByName(TEXT("bIsCaseSensitive")));
+			Word->PostEditChangeProperty(Changed);
+			Word->GetSelectionPin()->DefaultValue = TEXT("Abc D");
+			Next().Do(Word);
+			Story.After(Word, TEXT("ABC d")).Say(TEXT("word"));
+			Story.On(Word->GetDefaultPin()).Say(TEXT("no word"));
+		}
+
+		// Own function and event.
+		for (const TCHAR* Value : { TEXT("21"), TEXT("0") })
+		{
+			UK2Node_CallFunction* Twice = Make.Own(TEXT("Twice"), { { TEXT("Value"), Value }, { TEXT("Label"), TEXT("label") } });
+			Next().Do(Twice).Say(TEXT("double"), Pin(Twice, TEXT("Double"))).Say(TEXT("text"), Pin(Twice, TEXT("Text")));
+		}
+		Story.Do(Make.Own(TEXT("Tell"), { { TEXT("What"), TEXT("something") } })).Say(TEXT("after-event"));
+
+		// Split vectors, and values in a text.
+		UK2Node_VariableGet* Place = Make.Get(TEXT("Place"));
+		GetDefault<UEdGraphSchema_K2>()->SplitPin(Place->GetValuePin());
+		Story.Say(TEXT("y"), Pin(Place, TEXT("Place_Y")));
+		UEdGraphNode* Length = Make.Call(Maths, TEXT("VSize"));
+		GetDefault<UEdGraphSchema_K2>()->SplitPin(Pin(Length, TEXT("A")));
+		Pin(Length, TEXT("A_X"))->DefaultValue = TEXT("2.0");
+		Make.Link(Pin(Place, TEXT("Place_Z")), Pin(Length, TEXT("A_Y")));
+		Story.Say(TEXT("length"), Pin(Length, TEXT("ReturnValue")));
+		UK2Node_FormatText* Format = Make.Add<UK2Node_FormatText>();
+		Format->GetFormatPin()->DefaultTextValue = FText::AsCultureInvariant(TEXT("{count} for {price}, {word} {missing} `{plain`}"));
+		Format->PinDefaultValueChanged(Format->GetFormatPin());
+		Make.Link(Make.Get(TEXT("Count"))->GetValuePin(), Pin(Format, TEXT("count")));
+		Make.Link(Make.Get(TEXT("Price"))->GetValuePin(), Pin(Format, TEXT("price")));
+		Make.Link(Make.Get(TEXT("Out"))->GetValuePin(), Pin(Make.Call(UKismetStringLibrary::StaticClass(), TEXT("Len")), TEXT("S")));
+		UEdGraphNode* Word = Make.Call(UKismetTextLibrary::StaticClass(), TEXT("Conv_StringToText"), { { TEXT("InString"), TEXT("now") } });
+		Make.Link(Pin(Word, TEXT("ReturnValue")), Pin(Format, TEXT("word")));
+		Story.Say(TEXT("format"), Need(Format, FName(TEXT("Result"))));
+
+		// A collapsed node.
+		UK2Node_Composite* Composite = Make.Add<UK2Node_Composite>();
+		Composite->GetEntryNode()->CreateUserDefinedPin(TEXT("In"), Type(FSchema::PC_Exec), EGPD_Output);
+		Composite->GetEntryNode()->CreateUserDefinedPin(TEXT("Value"), Type(FSchema::PC_Int), EGPD_Output);
+		Composite->GetExitNode()->CreateUserDefinedPin(TEXT("Done"), Type(FSchema::PC_Exec), EGPD_Input);
+		Composite->GetExitNode()->CreateUserDefinedPin(TEXT("Next"), Type(FSchema::PC_Int), EGPD_Input);
+		Composite->ReconstructNode();
+		{
+			FMaker Inner{ Make.World, Make.Blueprint, Composite->BoundGraph };
+			FStory InnerStory{ Inner };
+			InnerStory.After(Composite->GetEntryNode(), TEXT("In")).Say(TEXT("inside"), Pin(Composite->GetEntryNode(), TEXT("Value")));
+			Inner.Link(InnerStory.Last, Pin(Composite->GetExitNode(), TEXT("Done")));
+			UEdGraphNode* Sum = Inner.Call(Maths, TEXT("Add_IntInt"), { { TEXT("B"), TEXT("1") } });
+			Inner.Link(Pin(Composite->GetEntryNode(), TEXT("Value")), Pin(Sum, TEXT("A")));
+			Inner.Link(Pin(Sum, TEXT("ReturnValue")), Pin(Composite->GetExitNode(), TEXT("Next")));
+		}
+		Pin(Composite, TEXT("Value"))->DefaultValue = TEXT("41");
+		Story.Do(Composite, TEXT("In")).After(Composite, TEXT("Done")).Say(TEXT("outside"), Pin(Composite, TEXT("Next")));
+		UE_LOG(LogTests, Display, TEXT("Flow has %d parts"), Part);
+	}
+
+	/** Runs the Level Blueprint in Unreal, and writes all its variables and its script for tests/blueprint.lua. */
+	void Compare(FMaker& Make, const TCHAR* Name)
+	{
+		const FString Folder = FPaths::ProjectSavedDir() / TEXT("Blueprints");
+		const FBDSMBlueprint Own(*Make.Blueprint);
+		for (const FBDSMNodeProblem& One : Own.Problems) UE_LOG(LogTests, Error, TEXT("%s: %s %s"), Name, One.Node ? *One.Node->GetNodeTitle(ENodeTitleType::ListView).ToString() : TEXT(""), *One.Text);
+		AActor* Actor = Make.World->SpawnActor(Make.Blueprint->GeneratedClass);
+		check(Actor);
+		{
+			FEditorScriptExecutionGuard Allow;
+			Actor->ProcessEvent(Actor->FindFunctionChecked(TEXT("ReceiveBeginPlay")), nullptr);
+		}
+		FString Text = TEXT("return {\n");
+		for (const FBPVariableDescription& Variable : Make.Blueprint->NewVariables)
+		{
+			const FProperty* Property = FindFProperty<FProperty>(Actor->GetClass(), Variable.VarName);
+			Text += FString::Printf(TEXT("    [\"%s\"] = %s,\n"), *Variable.VarName.ToString(), *FBDSMBlueprint::ToLua(Property, Property->ContainerPtrToValuePtr<void>(Actor)));
+		}
+		Text += TEXT("}\n");
+		Actor->Destroy();
+		const auto Save = [&](const FString& What, const TCHAR* Ending) { return FFileHelper::SaveStringToFile(What, *(Folder / Name + Ending), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM); };
+		if (!Save(TEXT("local B = nil\n") + Text, TEXT(".wanted.lua")) || !Save(Own.MakeScript(), TEXT(".lua"))) UE_LOG(LogTests, Error, TEXT("%s can't be saved"), Name);
+	}
+
 	// What can't work: a function that isn't known, and a gate that is none.
 	void Mistakes(FMaker& Make)
 	{
 		UEdGraphNode* Open = Make.Call(UBDSMNodes::StaticClass(), TEXT("OpenGate"));
-		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Open->FindPinChecked(FName(TEXT("Gate"))));
+		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Open, FName(TEXT("Gate"))));
 		Make.Chain({ Make.On(TEXT("crossed"), TEXT("OnEntered")), Open, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("QuitGame")), Make.Call(UBDSMNodes::StaticClass(), TEXT("CloseGate")) });
+		// Every frame, and a function that isn't known behind a macro.
+		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
+		{
+			One.EventReference.SetExternalMember(TEXT("ReceiveTick"), AActor::StaticClass());
+			One.bOverrideFunction = true;
+		});
+		UEdGraphNode* Once = Make.Macro(TEXT("DoOnce"));
+		Make.Link(Need(Tick, UEdGraphSchema_K2::PN_Then), Make.Call(UBDSMNodes::StaticClass(), TEXT("ShowMessage"))->FindPinChecked(UEdGraphSchema_K2::PN_Execute));
+		Make.Link(Need(Make.Begin(), UEdGraphSchema_K2::PN_Then), Once->Pins[0]);
+		UEdGraphNode* Actor = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("ExecuteConsoleCommand"));
+		Make.Link(Need(Once, FName(TEXT("Completed"))), Need(Actor, UEdGraphSchema_K2::PN_Execute));
 	}
 }
 
 int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 {
-	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Trial"), &Trial }, { TEXT("Mistakes"), &Mistakes } };
+	const TPair<const TCHAR*, void (*)(FMaker&)> Levels[] = { { TEXT("Trial"), &Trial }, { TEXT("Functions"), &Functions }, { TEXT("Flow"), &Flow }, { TEXT("Mistakes"), &Mistakes } };
+	FString Only;
+	int32 Failed = 0;
+	FParse::Value(*Params, TEXT("Only="), Only);
 	for (const auto& Level : Levels)
 	{
+		if (!Only.IsEmpty() && Only != Level.Key) continue;
 		UWorld* World = UEditorLoadingAndSavingUtils::LoadMap(TEXT("/Game/Example/Example"));
 		if (!World) return 1;
 		ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint();
@@ -139,10 +641,14 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		FCompilerResultsLog Results;
 		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection, &Results);
 		for (const auto& Message : Results.Messages) UE_LOG(LogTests, Display, TEXT("%s: %s"), Level.Key, *Message->ToText().ToString());
+		if (Level.Value == &Functions || Level.Value == &Flow) Compare(Make, Level.Key);
 		const FString Path = FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
+		const int32 Wanted = Level.Value == &Mistakes ? 5 : 0;
+		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
+		Failed += Results.NumErrors != Wanted;
 	}
 	GLog->Flush();
-	FPlatformMisc::RequestExitWithStatus(true, 0);
-	return 0;
+	FPlatformMisc::RequestExitWithStatus(true, Failed);
+	return Failed;
 }

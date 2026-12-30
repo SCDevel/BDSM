@@ -2,46 +2,50 @@
 
 #include "BDSMActors.h"
 #include "BDSMBlueprintCheck.h"
+#include "BDSMBlueprintFunctions.h"
 #include "BDSMMap.h"
 #include "BDSMNodes.h"
 #include "BlueprintCompilationManager.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Level.h"
 #include "Engine/LevelScriptBlueprint.h"
+#include "Interfaces/IPluginManager.h"
 #include "K2Node_ActorBoundEvent.h"
+#include "K2Node_AssignmentStatement.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CommutativeAssociativeBinaryOperator.h"
+#include "K2Node_Composite.h"
+#include "K2Node_CustomEvent.h"
 #include "K2Node_Event.h"
 #include "K2Node_ExecutionSequence.h"
+#include "K2Node_FormatText.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
+#include "K2Node_GetArrayItem.h"
 #include "K2Node_IfThenElse.h"
 #include "K2Node_Knot.h"
 #include "K2Node_Literal.h"
+#include "K2Node_MacroInstance.h"
+#include "K2Node_MakeArray.h"
+#include "K2Node_PromotableOperator.h"
+#include "K2Node_SwitchInteger.h"
+#include "K2Node_SwitchName.h"
+#include "K2Node_SwitchString.h"
+#include "K2Node_TemporaryVariable.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
+#include "K2Node_VariableSetRef.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "KismetCompiler.h"
+#include "Misc/FileHelper.h"
+#include "UObject/TextProperty.h"
 
 namespace
 {
-	const TCHAR* const NotSupported = TEXT("can't be used in Bodycam");
+	using FSchema = UEdGraphSchema_K2;
 
-	// Unreal's own functions, with the names of their inputs.
-	const TMap<FName, FString>& GetFunctions()
-	{
-		static const TMap<FName, FString> Functions = {
-			{ TEXT("PrintString"), TEXT("log({InString})") },
-			{ TEXT("Not_PreBool"), TEXT("not {A}") },
-			{ TEXT("BooleanAND"), TEXT("{A} and {B}") },
-			{ TEXT("BooleanOR"), TEXT("{A} or {B}") },
-			{ TEXT("Add_IntInt"), TEXT("{A} + {B}") },
-			{ TEXT("Less_IntInt"), TEXT("{A} < {B}") },
-			{ TEXT("Greater_IntInt"), TEXT("{A} > {B}") },
-			{ TEXT("EqualEqual_IntInt"), TEXT("{A} == {B}") },
-			{ TEXT("Conv_IntToString"), TEXT("tostring({InInt})") },
-			{ TEXT("Concat_StrStr"), TEXT("{A} .. {B}") },
-		};
-		return Functions;
-	}
+	const TCHAR* const NotSupported = TEXT("can't be used in Bodycam");
 
 	FString Quoted(const FString& Text)
 	{
@@ -59,6 +63,20 @@ namespace
 		return TEXT("\"") + Safe + TEXT("\"");
 	}
 
+	FString Quoted(FName Name) { return Quoted(Name.ToString()); }
+
+	FString NumberText(double Value)
+	{
+		if (!FMath::IsFinite(Value)) return FMath::IsNaN(Value) ? TEXT("(0 / 0)") : Value > 0 ? TEXT("math.huge") : TEXT("-math.huge");
+		const FString Text = FString::Printf(TEXT("%.17g"), Value);
+		int32 At;
+		return Text.FindChar('.', At) || Text.FindChar('e', At) ? Text : Text + TEXT(".0");
+	}
+
+	FString VectorText(const FVector& Value) { return FString::Printf(TEXT("B.vector(%s, %s, %s)"), *NumberText(Value.X), *NumberText(Value.Y), *NumberText(Value.Z)); }
+
+	FString NameText(const FString& Text) { return Quoted(Text.IsEmpty() ? FString(TEXT("None")) : Text); }
+
 	FString TitleOf(const UEdGraphNode* Node)
 	{
 		FString Title = Node->GetNodeTitle(ENodeTitleType::ListView).ToString();
@@ -66,22 +84,7 @@ namespace
 		return Title.Replace(TEXT("\r"), TEXT(""));
 	}
 
-	// Where a wire comes from or goes to, past the points that only bend it.
-	const UEdGraphPin* Follow(const UEdGraphPin* Pin)
-	{
-		const EEdGraphPinDirection Side = Pin->Direction;
-		TSet<const UEdGraphNode*> Seen;
-		while (Pin && !Pin->LinkedTo.IsEmpty())
-		{
-			Pin = Pin->LinkedTo[0];
-			const UK2Node_Knot* Knot = Cast<UK2Node_Knot>(Pin->GetOwningNode());
-			if (!Knot) return Pin;
-			if (Seen.Contains(Knot)) return nullptr;
-			Seen.Add(Knot);
-			Pin = Side == EGPD_Output ? Knot->GetOutputPin() : Knot->GetInputPin();
-		}
-		return nullptr;
-	}
+	bool IsExec(const UEdGraphPin* Pin) { return Pin->PinType.PinCategory == FSchema::PC_Exec; }
 
 	bool IsPure(const UEdGraphNode* Node)
 	{
@@ -89,83 +92,166 @@ namespace
 		return Own && Own->IsNodePure();
 	}
 
-	const TCHAR* const Head = TEXT(R"LUA(-- Made by BDSM DevKit from the Level Blueprint. Each export writes this file again: change the Blueprint instead.
-local BDSM = require("BDSM")
+	/** The graph inside of a macro or collapsed node, or nullptr for others. */
+	const UEdGraph* GraphIn(const UEdGraphNode* Node)
+	{
+		if (const UK2Node_MacroInstance* Macro = Cast<UK2Node_MacroInstance>(Node)) return Macro->GetMacroGraph();
+		const UK2Node_Composite* Composite = Cast<UK2Node_Composite>(Node);
+		return Composite ? Composite->BoundGraph.Get() : nullptr;
+	}
 
-local LIMIT = 1000000 -- nodes in one go, as in Unreal
-local match -- the one that runs now
-local V = {} -- the Blueprint's variables
-local waiting = {} -- the Delay nodes that are running
-local N = {} -- the nodes
-local steps, running = 0, false
+	/** Where the wires come into such a graph, or leave it. */
+	const UK2Node_Tunnel* TunnelIn(const UEdGraph* Graph, bool bEntry)
+	{
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UK2Node_Tunnel* Tunnel = Cast<UK2Node_Tunnel>(Node);
+			if (Tunnel && !GraphIn(Tunnel) && !Tunnel->IsA<UK2Node_MacroInstance>() && (bEntry ? Tunnel->bCanHaveOutputs : Tunnel->bCanHaveInputs)) return Tunnel;
+		}
+		return nullptr;
+	}
 
-local function log(text) print(("[Blueprint] %s\n"):format(text)) end
+	bool IsTunnel(const UEdGraphNode* Node) { return Node->GetClass() == UK2Node_Tunnel::StaticClass(); }
 
-local function message(text)
-    for _, player in ipairs(BDSM.players()) do BDSM.message(text, player.controller) end
-end
+	bool IsLocal(const UK2Node_Variable* Node) { return Node->VariableReference.IsLocalScope(); }
 
-local function step()
-    steps = steps + 1
-    if steps > LIMIT then error("the Level Blueprint has an endless loop", 0) end
-end
-
-local function run(node)
-    if running then return node() end
-    steps, running = 0, true
-    local ok, problem = pcall(node)
-    running = false
-    if not ok then log("ERROR: " .. tostring(problem)) end
-end
-
-local function delay(id, seconds, node)
-    if waiting[id] then return end
-    waiting[id] = true
-    local own = match
-    match:every(math.max(1, math.floor(seconds * 1000)), function()
-        if own == match then
-            waiting[id] = nil
-            run(node)
-        end
-        return true
-    end)
-end
-)LUA");
-
-	// Only the host runs the Blueprint. Each match starts with new variables.
-	const TCHAR* const Foot = TEXT(R"LUA(
-local function start(now, node)
-    if now.role == "guest" then return end
-    if now ~= match then match, V, waiting = now, variables(), {} end
-    if node then run(node) end
-end
-
-return function(map)
-    local own = map.on_start
-    map.on_start = function(now)
-        if own then own(now) end
-        start(now, BEGIN)
-    end
-)LUA");
+	FString Joined(const TArray<FString>& Parts) { return FString::Join(Parts, TEXT(", ")); }
 }
 
 FBDSMBlueprint::FBDSMBlueprint(const UBlueprint& InBlueprint) : Blueprint(InBlueprint)
 {
 	AddVariables();
-	for (const UEdGraph* Graph : Blueprint.UbergraphPages)
+	for (const UEdGraph* Graph : Blueprint.UbergraphPages) AddEvents(Graph, nullptr);
+	for (int32 Index = 0; Index < Waiting.Num(); ++Index)
 	{
-		for (const UEdGraphNode* Node : Graph->Nodes)
-		{
-			if (Node && Node->IsA<UK2Node_Event>() && Node->IsNodeEnabled()) AddEvent(Node);
-		}
+		const FPlacedNode Next = Waiting[Index];
+		AddNode(Next);
 	}
-	for (int32 Index = 0; Index < Waiting.Num(); ++Index) AddNode(Waiting[Index]);
 }
 
-void FBDSMBlueprint::Fail(const UEdGraphNode* Node, const FString& Text)
+void FBDSMBlueprint::Fail(const UEdGraphNode* Node, const FScope* Scope, const FString& Text)
 {
+	// Inside of Unreal's own macros nobody can change anything, so it is reported where the macro is used.
+	for (; Scope && Scope->Instance; Scope = Scope->Parent)
+	{
+		if (!Node->IsIn(&Blueprint)) Node = Scope->Instance;
+	}
 	const bool bKnown = Problems.ContainsByPredicate([&](const FBDSMNodeProblem& One) { return One.Node == Node && One.Text == Text; });
 	if (!bKnown) Problems.Add({ Text, Node });
+}
+
+const FBDSMBlueprint::FScope* FBDSMBlueprint::Inside(const UEdGraphNode* Instance, const FScope* Parent, bool bFunction)
+{
+	for (const TUniquePtr<FScope>& Scope : Scopes) if (Scope->Instance == Instance && Scope->Parent == Parent) return Scope.Get();
+	FScope* Scope = Scopes.Add_GetRef(MakeUnique<FScope>()).Get();
+	Scope->Parent = Parent;
+	Scope->Instance = Instance;
+	Scope->bFunction = bFunction || (Parent && Parent->bFunction);
+	return Scope;
+}
+
+// Variables and types ---------------------------------------------------------
+
+bool FBDSMBlueprint::IsKnown(const FEdGraphPinType& Type)
+{
+	if (Type.ContainerType != EPinContainerType::None && Type.ContainerType != EPinContainerType::Array) return false;
+	const FName Kind = Type.PinCategory;
+	return Kind == FSchema::PC_Boolean || Kind == FSchema::PC_Int || Kind == FSchema::PC_Int64 || Kind == FSchema::PC_Byte || Kind == FSchema::PC_Real
+		|| Kind == FSchema::PC_String || Kind == FSchema::PC_Name || Kind == FSchema::PC_Text
+		|| (Kind == FSchema::PC_Struct && Type.PinSubCategoryObject == TBaseStructure<FVector>::Get());
+}
+
+FString FBDSMBlueprint::Default(const FEdGraphPinType& Type)
+{
+	FString Lua;
+	if (Type.IsArray()) return TEXT("{}");
+	return Constant(Type, FString(), Lua) ? Lua : FString(TEXT("nil"));
+}
+
+bool FBDSMBlueprint::Constant(const FEdGraphPinType& Type, const FString& Text, FString& Lua)
+{
+	if (!IsKnown(Type) || Type.IsContainer()) return false;
+	const FName Kind = Type.PinCategory;
+	if (Kind == FSchema::PC_Boolean) Lua = Text.ToBool() ? TEXT("true") : TEXT("false");
+	else if (Kind == FSchema::PC_Int) Lua = FString::FromInt(FCString::Atoi(*Text));
+	else if (Kind == FSchema::PC_Int64) Lua = FString::Printf(TEXT("%lld"), FCString::Atoi64(*Text));
+	else if (Kind == FSchema::PC_Byte)
+	{
+		const UEnum* Enum = Cast<UEnum>(Type.PinSubCategoryObject.Get());
+		Lua = FString::FromInt(Enum && !Text.IsEmpty() ? static_cast<int32>(Enum->GetValueByNameString(Text)) : FCString::Atoi(*Text));
+	}
+	else if (Kind == FSchema::PC_Real) Lua = NumberText(FCString::Atod(*Text));
+	else if (Kind == FSchema::PC_Name) Lua = NameText(Text);
+	else if (Kind == FSchema::PC_Struct)
+	{
+		FVector Value = FVector::ZeroVector;
+		if (Text.Contains(TEXT("="))) Value.InitFromString(Text);
+		else
+		{
+			TArray<FString> Parts;
+			Text.ParseIntoArray(Parts, TEXT(","));
+			for (int32 Axis = 0; Axis < FMath::Min(3, Parts.Num()); ++Axis) Value[Axis] = FCString::Atod(*Parts[Axis]);
+		}
+		Lua = VectorText(Value);
+	}
+	else Lua = Quoted(Text);
+	return true;
+}
+
+FString FBDSMBlueprint::ToLua(const FProperty* Property, const void* Value)
+{
+	if (const FBoolProperty* Boolean = CastField<FBoolProperty>(Property)) return Boolean->GetPropertyValue(Value) ? TEXT("true") : TEXT("false");
+	if (const FNumericProperty* Number = CastField<FNumericProperty>(Property))
+	{
+		return Number->IsFloatingPoint() ? NumberText(Number->GetFloatingPointPropertyValue(Value)) : FString::Printf(TEXT("%lld"), Number->GetSignedIntPropertyValue(Value));
+	}
+	if (const FStrProperty* String = CastField<FStrProperty>(Property)) return Quoted(String->GetPropertyValue(Value));
+	if (const FNameProperty* Name = CastField<FNameProperty>(Property)) return NameText(Name->GetPropertyValue(Value).ToString());
+	if (const FTextProperty* Text = CastField<FTextProperty>(Property)) return Quoted(Text->GetPropertyValue(Value).ToString());
+	if (const FStructProperty* Struct = CastField<FStructProperty>(Property); Struct && Struct->Struct == TBaseStructure<FVector>::Get())
+	{
+		return VectorText(*static_cast<const FVector*>(Value));
+	}
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+	{
+		FScriptArrayHelper Items(Array, Value);
+		TArray<FString> Parts;
+		for (int32 Index = 0; Index < Items.Num(); ++Index) Parts.Add(ToLua(Array->Inner, Items.GetRawPtr(Index)));
+		return Parts.Contains(FString()) ? FString() : TEXT("{ ") + Joined(Parts) + TEXT(" }");
+	}
+	return {};
+}
+
+FEdGraphPinType FBDSMBlueprint::TypeOf(const UEdGraphPin* Pin, const FScope* Scope) const
+{
+	FEdGraphPinType Type = Pin->PinType;
+	// The nodes in a macro for all types only know theirs where the macro is used.
+	for (; Type.PinCategory == FSchema::PC_Wildcard && Scope && Scope->Instance; Scope = Scope->Parent)
+	{
+		const UK2Node_MacroInstance* Macro = Cast<UK2Node_MacroInstance>(Scope->Instance);
+		if (!Macro) continue;
+		// Its pins have the types that are used there. ResolvedWildcardType can be empty.
+		FEdGraphPinType Found;
+		const UEdGraph* Graph = Macro->GetMacroGraph();
+		for (const UEdGraphNode* Tunnel : Graph ? Graph->Nodes : TArray<TObjectPtr<UEdGraphNode>>())
+		{
+			if (Tunnel->GetClass() != UK2Node_Tunnel::StaticClass()) continue;
+			for (const UEdGraphPin* Inside : Tunnel->Pins)
+			{
+				if (Inside->PinType.PinCategory != FSchema::PC_Wildcard) continue;
+				const UEdGraphPin* Outside = Macro->FindPin(Inside->PinName, UEdGraphPin::GetComplementaryDirection(Inside->Direction));
+				if (!Outside || Outside->PinType.PinCategory == FSchema::PC_Wildcard) continue;
+				const FEdGraphPinType& Now = Outside->PinType;
+				if (!Found.PinCategory.IsNone() && (Found.PinCategory != Now.PinCategory || Found.PinSubCategoryObject != Now.PinSubCategoryObject)) return {};
+				Found = Now;
+			}
+		}
+		// Not known yet: it may be a macro in another one.
+		if (Found.PinCategory.IsNone()) continue;
+		Found.ContainerType = Type.ContainerType;
+		Type = Found;
+	}
+	return Type;
 }
 
 void FBDSMBlueprint::AddVariables()
@@ -174,212 +260,530 @@ void FBDSMBlueprint::AddVariables()
 	const UObject* Defaults = Class ? Class->GetDefaultObject(false) : nullptr;
 	for (const FBPVariableDescription& Variable : Blueprint.NewVariables)
 	{
-		FString Text = Variable.DefaultValue, Lua;
-		const FProperty* Property = Defaults ? FindFProperty<FProperty>(Class, Variable.VarName) : nullptr;
-		if (Property) FBlueprintEditorUtils::PropertyValueToString(Property, reinterpret_cast<const uint8*>(Defaults), Text);
 		// One of another type only matters if a node uses it, and is reported there.
-		if (!Constant(Variable.VarType, Text, Lua)) continue;
+		if (!IsKnown(Variable.VarType)) continue;
+		const FProperty* Property = Defaults ? FindFProperty<FProperty>(Class, Variable.VarName) : nullptr;
+		FString Lua = Property ? ToLua(Property, Property->ContainerPtrToValuePtr<void>(Defaults)) : FString();
+		if (Lua.IsEmpty() && !Constant(Variable.VarType, Variable.DefaultValue, Lua)) Lua = Default(Variable.VarType);
 		VariableNames.Add(Variable.VarName);
-		Variables.Add(FString::Printf(TEXT("[%s] = %s"), *Quoted(Variable.VarName.ToString()), *Lua));
+		Variables.Add(FString::Printf(TEXT("[%s] = %s"), *Quoted(Variable.VarName), *Lua));
 	}
 }
 
-int32 FBDSMBlueprint::Use(const UEdGraphNode* Node)
+// Wires -----------------------------------------------------------------------
+
+int32 FBDSMBlueprint::NumberOf(const UEdGraphNode* Node, const FScope* Scope)
 {
-	if (const int32* Known = Numbers.Find(Node)) return *Known;
-	Waiting.Add(Node);
-	return Numbers.Add(Node, Waiting.Num());
+	const FPlacedNode Placed(Node, Scope);
+	const int32* Known = Numbers.Find(Placed);
+	return Known ? *Known : Numbers.Add(Placed, Numbers.Num() + 1);
 }
 
-FString FBDSMBlueprint::Go(const UEdGraphPin* Pin)
+int32 FBDSMBlueprint::Use(const UEdGraphNode* Node, const FScope* Scope)
 {
-	const UEdGraphPin* Next = Pin ? Follow(Pin) : nullptr;
-	return Next ? FString::Printf(TEXT("N[%d]()"), Use(Next->GetOwningNode())) : FString();
+	const FPlacedNode Placed(Node, Scope);
+	bool bKnown;
+	Used.Add(Placed, &bKnown);
+	if (!bKnown) Waiting.Add(Placed);
+	return NumberOf(Node, Scope);
 }
 
-void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node)
+FBDSMBlueprint::FPlacedPin FBDSMBlueprint::Follow(const UEdGraphPin* Pin, const FScope* Scope)
 {
-	const UEdGraphPin* Then = Node->FindPin(UEdGraphSchema_K2::PN_Then);
-	const UEdGraphPin* First = Then ? Follow(Then) : nullptr;
-	if (!First) return;
+	// An output only starts a white wire. Values are followed from the input back to where they come from.
+	const EEdGraphPinDirection Side = Pin->Direction;
+	FString Part;
+	for (int32 Left = 1000; Left > 0; --Left)
+	{
+		if (Pin->LinkedTo.IsEmpty()) return Side == EGPD_Output ? FPlacedPin() : FPlacedPin{ Pin, Scope, Part };
+		const UEdGraphPin* Other = Pin->LinkedTo[0];
+		const UEdGraphNode* Node = Other->GetOwningNode();
+		if (Other->ParentPin)
+		{
+			Part = Other->PinName.ToString().Right(1);
+			Other = Other->ParentPin;
+		}
+		const UEdGraphPin* Next = nullptr;
+		const FScope* NextScope = Scope;
+		if (const UK2Node_Knot* Knot = Cast<UK2Node_Knot>(Node)) Next = Side == EGPD_Output ? Knot->GetOutputPin() : Knot->GetInputPin();
+		else if (const UEdGraph* Graph = GraphIn(Node))
+		{
+			const UK2Node_Tunnel* Tunnel = TunnelIn(Graph, Side == EGPD_Output);
+			Next = Tunnel ? Tunnel->FindPin(Other->PinName, Side) : nullptr;
+			NextScope = Inside(Node, Scope);
+			if (!Next) Fail(Node, Scope, NotSupported);
+		}
+		else if (IsTunnel(Node) && Scope && Scope->Instance)
+		{
+			Next = Scope->Instance->FindPin(Other->PinName, Side);
+			NextScope = Scope->Parent;
+		}
+		else return { Other, Scope, Part };
+		if (!Next) return {};
+		Pin = Next;
+		Scope = NextScope;
+		// The other end can be split as well.
+		if (!Part.IsEmpty() && !Pin->SubPins.IsEmpty())
+		{
+			for (const UEdGraphPin* Sub : Pin->SubPins) if (Sub->PinName.ToString().EndsWith(TEXT("_") + Part)) Pin = Sub;
+			Part.Empty();
+		}
+	}
+	return {};
+}
+
+FString FBDSMBlueprint::Go(const UEdGraphPin* Pin, const FScope* Scope)
+{
+	const FPlacedPin Next = Pin ? Follow(Pin, Scope) : FPlacedPin();
+	return Next.Pin ? FString::Printf(TEXT("N[%d]()"), Use(Next.Pin->GetOwningNode(), Next.Scope)) : FString();
+}
+
+// Nodes with a white wire -----------------------------------------------------
+
+void FBDSMBlueprint::AddEvents(const UEdGraph* Graph, const FScope* Scope)
+{
+	for (const UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (!Node || !Node->IsNodeEnabled()) continue;
+		if (Node->IsA<UK2Node_Event>()) AddEvent(Node, Scope);
+		else if (const UK2Node_Composite* Composite = Cast<UK2Node_Composite>(Node); Composite && Composite->BoundGraph) AddEvents(Composite->BoundGraph, Inside(Node, Scope));
+	}
+}
+
+void FBDSMBlueprint::AddEvent(const UEdGraphNode* Node, const FScope* Scope)
+{
+	const UEdGraphPin* Then = Node->FindPin(FSchema::PN_Then);
+	// Own events only start when another node calls them.
+	if (!Then || Then->LinkedTo.IsEmpty() || Node->IsA<UK2Node_CustomEvent>()) return;
+	const FPlacedPin First = Follow(Then, Scope);
+	if (!First.Pin) return;
 	if (const UK2Node_ActorBoundEvent* Bound = Cast<UK2Node_ActorBoundEvent>(Node))
 	{
 		const AActor* Actor = Bound->GetReferencedLevelActor();
-		if (!Actor) return Fail(Node, TEXT("belongs to an actor that the level doesn't have any more"));
-		if (!Actor->IsA<ABDSMTrigger>() && !Actor->IsA<ABDSMButton>()) return Fail(Node, NotSupported);
-		Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) start(event.match, N[%d]) end) -- %s"),
-			*Quoted(Actor->GetActorLabel()), Use(First->GetOwningNode()), *TitleOf(Node)));
+		if (!Actor) return Fail(Node, Scope, TEXT("belongs to an actor that the level doesn't have any more"));
+		if (!Actor->IsA<ABDSMTrigger>() && !Actor->IsA<ABDSMButton>()) return Fail(Node, Scope, NotSupported);
+		Events.Add(FString::Printf(TEXT("    map:on_event(%s, function(event) B.start(event.match, N[%d]) end) -- %s"),
+			*Quoted(Actor->GetActorLabel()), Use(First.Pin->GetOwningNode(), First.Scope), *TitleOf(Node)));
 		return;
 	}
 	const UK2Node_Event* Event = CastChecked<UK2Node_Event>(Node);
-	if (Event->GetClass() != UK2Node_Event::StaticClass() || Event->GetFunctionName() != TEXT("ReceiveBeginPlay")) return Fail(Node, NotSupported);
-	Start = Use(First->GetOwningNode());
+	if (Event->GetClass() != UK2Node_Event::StaticClass() || Event->GetFunctionName() != TEXT("ReceiveBeginPlay")) return Fail(Node, Scope, NotSupported);
+	Start = Use(First.Pin->GetOwningNode(), First.Scope);
 }
 
-void FBDSMBlueprint::AddNode(const UEdGraphNode* Node)
+void FBDSMBlueprint::AddNode(const FPlacedNode& Placed)
 {
+	const UEdGraphNode* Node = Placed.Key;
+	const FScope* Scope = Placed.Value;
 	FBody Body;
-	const FString Last = [&]() -> FString
-	{
-		if (!Node->IsNodeEnabled())
-		{
-			Fail(Node, TEXT("is disabled; delete it or enable it"));
-			return {};
-		}
-		if (const UK2Node_IfThenElse* Branch = Cast<UK2Node_IfThenElse>(Node))
-		{
-			const FString Condition = Value(Branch->GetConditionPin(), Body);
-			return FString::Printf(TEXT("if %s then return %s else return %s end"), *Condition, *Go(Branch->GetThenPin()), *Go(Branch->GetElsePin()));
-		}
-		if (Node->IsA<UK2Node_ExecutionSequence>())
-		{
-			for (const UEdGraphPin* Pin : Node->Pins)
-			{
-				const FString Next = Pin->Direction == EGPD_Output ? Go(Pin) : FString();
-				if (!Next.IsEmpty()) Body.Lines.Add(Next);
-			}
-			return {};
-		}
-		if (const UK2Node_VariableSet* Set = Cast<UK2Node_VariableSet>(Node))
-		{
-			const FName Name = Set->GetVarName();
-			if (!Set->VariableReference.IsSelfContext() || !VariableNames.Contains(Name)) Fail(Node, NotSupported);
-			else
-			{
-				const FString New = Value(Set->FindPin(Name, EGPD_Input), Body);
-				Body.Lines.Add(FString::Printf(TEXT("V[%s] = %s"), *Quoted(Name.ToString()), *New));
-			}
-			return TEXT("return ") + Go(Node->FindPin(UEdGraphSchema_K2::PN_Then));
-		}
-		if (const UK2Node_CallFunction* Function = Cast<UK2Node_CallFunction>(Node))
-		{
-			const FString Next = Go(Node->FindPin(UEdGraphSchema_K2::PN_Then));
-			if (Function->GetFunctionName() == TEXT("Delay"))
-			{
-				const FString Seconds = Value(Node->FindPin(TEXT("Duration")), Body);
-				Body.Lines.Add(FString::Printf(TEXT("delay(%d, %s, function() return %s end)"), Numbers[Node], *Seconds, *Next));
-				return {};
-			}
-			const FString Text = Call(Function, Body);
-			Body.Lines.Add(Text);
-			return TEXT("return ") + Next;
-		}
-		Fail(Node, NotSupported);
-		return {};
-	}();
-	FString Text = FString::Printf(TEXT("N[%d] = function() -- %s\n    step()\n"), Numbers[Node], *TitleOf(Node));
+	FString Last;
+	if (!Node->IsNodeEnabled()) Fail(Node, Scope, TEXT("is disabled; delete it or enable it"));
+	else Last = Statement(Node, Scope, Body);
+	FString Text = FString::Printf(TEXT("N[%d] = function() -- %s\n    B.step()\n"), NumberOf(Node, Scope), *TitleOf(Node));
 	for (const FString& Line : Body.Lines) Text += TEXT("    ") + Line + TEXT("\n");
 	if (!Last.IsEmpty() && Last != TEXT("return ")) Text += TEXT("    ") + Last + TEXT("\n");
 	Functions.Add(Text + TEXT("end\n"));
 }
 
-FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, FBody& Body)
+FString FBDSMBlueprint::Statement(const UEdGraphNode* Node, const FScope* Scope, FBody& Body)
 {
-	const UFunction* Function = Node->GetTargetFunction();
-	const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
-	const bool bOwn = Owner == UBDSMNodes::StaticClass();
-	const FString* Known = Owner && Owner->GetOutermost()->GetName() == TEXT("/Script/Engine") ? GetFunctions().Find(Function->GetFName()) : nullptr;
-	FString Text = bOwn ? Function->GetMetaData(TEXT("BDSMLua")) : Known ? *Known : FString();
-	if (Text.IsEmpty())
+	const FString Next = TEXT("return ") + Go(Node->FindPin(FSchema::PN_Then, EGPD_Output), Scope);
+	const TCHAR* Store = Scope && Scope->bFunction ? TEXT("L") : TEXT("V");
+	if (Node->IsA<UK2Node_FunctionEntry>())
 	{
-		Fail(Node, NotSupported);
-		return TEXT("nil");
+		AddFunction(Node, Scope, Body);
+		return Next;
 	}
-	const FString GatePin = bOwn ? Function->GetMetaData(TEXT("BDSMGate")) : FString();
+	if (Node->IsA<UK2Node_FunctionResult>())
+	{
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin->Direction == EGPD_Input && !IsExec(Pin) && !Pin->ParentPin) Body.Lines.Add(FString::Printf(TEXT("L[%s] = %s"), *Quoted(Pin->PinName), *Copied(Pin, Scope, Body)));
+		}
+		return TEXT("L[0] = true"); // nothing of this function runs after it
+	}
+	if (const UK2Node_IfThenElse* Branch = Cast<UK2Node_IfThenElse>(Node))
+	{
+		const FString Condition = Value(Branch->GetConditionPin(), Scope, Body);
+		return FString::Printf(TEXT("if %s then return %s else return %s end"), *Condition, *Go(Branch->GetThenPin(), Scope), *Go(Branch->GetElsePin(), Scope));
+	}
+	// Not those that are made from it, such as Multi Gate.
+	if (Node->GetClass() == UK2Node_ExecutionSequence::StaticClass())
+	{
+		TArray<FString> Parts;
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			const FString One = Pin->Direction == EGPD_Output ? Go(Pin, Scope) : FString();
+			if (!One.IsEmpty()) Parts.Add(One);
+		}
+		if (Parts.IsEmpty()) return {};
+		// The last one ends this function, so that loops don't pile up.
+		const FString Final = Parts.Pop();
+		for (const FString& One : Parts) Body.Lines.Add(One + (Scope && Scope->bFunction ? TEXT(" if L[0] then return end") : TEXT("")));
+		return TEXT("return ") + Final;
+	}
+	if (const UK2Node_Switch* Switch = Cast<UK2Node_Switch>(Node))
+	{
+		const bool bNumber = Node->IsA<UK2Node_SwitchInteger>(), bName = Node->IsA<UK2Node_SwitchName>();
+		const UK2Node_SwitchString* String = Cast<UK2Node_SwitchString>(Node);
+		if (!bNumber && !bName && !String)
+		{
+			Fail(Node, Scope, NotSupported);
+			return {};
+		}
+		const bool bExact = bNumber || (String && String->bIsCaseSensitive);
+		Body.Lines.Add(TEXT("local case = ") + Value(Switch->GetSelectionPin(), Scope, Body));
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin->Direction != EGPD_Output || !IsExec(Pin) || Pin == Switch->GetDefaultPin()) continue;
+			const FString Case = bNumber ? Pin->PinName.ToString() : Quoted(Pin->PinName);
+			const FString Test = bExact ? TEXT("case == ") + Case : TEXT("B.same_text(case, ") + Case + TEXT(")");
+			Body.Lines.Add(FString::Printf(TEXT("if %s then return %s end"), *Test, *Go(Pin, Scope)));
+		}
+		return Switch->GetDefaultPin() ? TEXT("return ") + Go(Switch->GetDefaultPin(), Scope) : FString();
+	}
+	if (const UK2Node_VariableSet* Set = Cast<UK2Node_VariableSet>(Node))
+	{
+		const FName Name = Set->GetVarName();
+		if (!IsLocal(Set) && (!Set->VariableReference.IsSelfContext() || !VariableNames.Contains(Name))) Fail(Node, Scope, NotSupported);
+		else Body.Lines.Add(FString::Printf(TEXT("%s[%s] = %s"), IsLocal(Set) ? TEXT("L") : TEXT("V"), *Quoted(Name), *Copied(Set->FindPin(Name, EGPD_Input), Scope, Body)));
+		return Next;
+	}
+	const UK2Node_AssignmentStatement* Assign = Cast<UK2Node_AssignmentStatement>(Node);
+	const UK2Node_VariableSetRef* Reference = Cast<UK2Node_VariableSetRef>(Node);
+	if (Assign || Reference)
+	{
+		const FString Where = Target(Assign ? Assign->GetVariablePin() : Reference->GetTargetPin(), Scope);
+		if (Where.IsEmpty()) Fail(Node, Scope, NotSupported);
+		else Body.Lines.Add(Where + TEXT(" = ") + Copied(Assign ? Assign->GetValuePin() : Reference->GetValuePin(), Scope, Body));
+		return Next;
+	}
+	if (const UK2Node_CallFunction* Function = Cast<UK2Node_CallFunction>(Node); Function && !IsPure(Node))
+	{
+		const FName Name = Function->GetFunctionName();
+		const bool bAgain = Name == TEXT("RetriggerableDelay"), bTick = Name == TEXT("DelayUntilNextTick");
+		if (Name == TEXT("Delay") || bAgain || bTick)
+		{
+			const FString Seconds = bTick ? FString(TEXT("0")) : Value(Node->FindPin(TEXT("Duration")), Scope, Body);
+			Body.Lines.Add(FString::Printf(TEXT("B.delay(%d, %s, function() %s end, %s)"), NumberOf(Node, Scope), *Seconds, *Next, bAgain ? TEXT("true") : TEXT("false")));
+			return {};
+		}
+		bool bMany = false;
+		const FString Text = Call(Function, Scope, Body, bMany);
+		const bool bNeeded = Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin)
+		{
+			return Pin->Direction == EGPD_Output && !IsExec(Pin) && (!Pin->LinkedTo.IsEmpty() || Pin->SubPins.ContainsByPredicate([](const UEdGraphPin* Sub) { return !Sub->LinkedTo.IsEmpty(); }));
+		});
+		Body.Lines.Add(bNeeded ? FString::Printf(TEXT("%s[%d] = %s"), Store, NumberOf(Node, Scope), *Text) : Text);
+		return Next;
+	}
+	Fail(Node, Scope, NotSupported);
+	return {};
+}
+
+void FBDSMBlueprint::AddFunction(const UEdGraphNode* Node, const FScope* Scope, FBody& Body)
+{
+	for (const FBPVariableDescription& Variable : CastChecked<UK2Node_FunctionEntry>(Node)->LocalVariables)
+	{
+		FString Lua;
+		if (!IsKnown(Variable.VarType)) continue;
+		if (!Constant(Variable.VarType, Variable.DefaultValue, Lua))
+		{
+			Lua = Default(Variable.VarType);
+			if (!Variable.DefaultValue.IsEmpty() && Variable.DefaultValue != TEXT("()")) Fail(Node, Scope, FString::Printf(TEXT("has the variable %s, whose list must be empty at first"), *Variable.VarName.ToString()));
+		}
+		Body.Lines.Add(FString::Printf(TEXT("L[%s] = %s"), *Quoted(Variable.VarName), *Lua));
+	}
+	for (const UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin->Direction == EGPD_Output && Pin->PinType.bIsReference && !Pin->PinType.bIsConst) Fail(Node, Scope, TEXT("has an input by reference, which can't be used in Bodycam"));
+	}
+}
+
+// Functions -------------------------------------------------------------------
+
+FString FBDSMBlueprint::Fill(FString Text, TFunctionRef<FString(const FString&)> Get) const
+{
 	FString Done;
 	for (int32 From; Text.FindChar('{', From); )
 	{
+		// A { that is Lua's own has no name after it.
+		const bool bName = From + 1 < Text.Len() && (FChar::IsAlpha(Text[From + 1]) || Text[From + 1] == '@');
 		int32 To = From;
-		while (To < Text.Len() && Text[To] != '}') ++To;
-		const FString Name = Text.Mid(From + 1, To - From - 1);
-		const UEdGraphPin* Pin = Node->FindPin(FName(*Name), EGPD_Input);
-		if (!Pin) Fail(Node, FString::Printf(TEXT("has no input %s"), *Name));
-		Done += Text.Left(From) + (!Pin ? FString() : Name == GatePin ? Gate(Pin) : Value(Pin, Body));
+		while (bName && To < Text.Len() && Text[To] != '}') ++To;
+		if (!bName)
+		{
+			Done += Text.Left(From + 1);
+			Text.RightChopInline(From + 1);
+			continue;
+		}
+		FString New = Get(Text.Mid(From + 1, To - From - 1));
+		// Lua needs this for "text":upper().
+		if (To + 1 < Text.Len() && Text[To + 1] == ':') New = TEXT("(") + New + TEXT(")");
+		Done += Text.Left(From) + New;
 		Text.RightChopInline(To + 1);
 	}
 	return Done + Text;
 }
 
-FString FBDSMBlueprint::Gate(const UEdGraphPin* Pin)
+FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany)
+{
+	const UFunction* Function = Node->GetTargetFunction();
+	const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
+	if (Node->FunctionReference.IsSelfContext()) return OwnFunction(Node, Scope, Body, bMany);
+	const bool bOwn = Owner == UBDSMNodes::StaticClass();
+	const FString* Known = Owner && Owner->GetOutermost()->GetName() == TEXT("/Script/Engine") ? GetBDSMFunctions().Find(Function->GetFName()) : nullptr;
+	FString Text = bOwn ? Function->GetMetaData(TEXT("BDSMLua")) : Known ? *Known : FString();
+	if (Text.IsEmpty())
+	{
+		Fail(Node, Scope, NotSupported);
+		return TEXT("nil");
+	}
+	bMany = Text.RemoveFromStart(TEXT("="));
+	const FString GatePin = bOwn ? Function->GetMetaData(TEXT("BDSMGate")) : FString();
+	const auto Get = [&](const FString& Name)
+	{
+		const bool bDefault = Name.StartsWith(TEXT("@"));
+		const UEdGraphPin* Pin = Node->FindPin(FName(*Name.RightChop(bDefault ? 1 : 0)));
+		if (!Pin)
+		{
+			Fail(Node, Scope, FString::Printf(TEXT("has no input %s"), *Name));
+			return FString(TEXT("nil"));
+		}
+		if (bDefault)
+		{
+			FEdGraphPinType Type = TypeOf(Pin, Scope);
+			Type.ContainerType = EPinContainerType::None;
+			return Default(Type);
+		}
+		return Name == GatePin ? Gate(Pin, Scope) : Value(Pin, Scope, Body);
+	};
+	FString Done = Fill(Text, Get);
+	// Operators can have more inputs than the two of their function.
+	if (Node->IsA<UK2Node_PromotableOperator>() || Node->IsA<UK2Node_CommutativeAssociativeBinaryOperator>())
+	{
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin->Direction != EGPD_Input || IsExec(Pin) || Pin->ParentPin || Pin->PinName == FSchema::PN_Self || Function->FindPropertyByName(Pin->PinName)) continue;
+			const FString Before = TEXT("(") + Done + TEXT(")");
+			Done = Fill(Text, [&](const FString& Name) { return Name == TEXT("A") ? Before : Name == TEXT("B") ? Value(Pin, Scope, Body) : Get(Name); });
+		}
+	}
+	return Done;
+}
+
+FString FBDSMBlueprint::OwnFunction(const UK2Node_CallFunction* Node, const FScope* Scope, FBody& Body, bool& bMany)
+{
+	const FName Name = Node->GetFunctionName();
+	TArray<FString> Inputs;
+	for (const UEdGraphPin* Pin : Node->Pins)
+	{
+		if (Pin->Direction == EGPD_Input && !IsExec(Pin) && !Pin->ParentPin && Pin->PinName != FSchema::PN_Self) Inputs.Add(FString::Printf(TEXT("[%s] = %s"), *Quoted(Pin->PinName), *Copied(Pin, Scope, Body)));
+	}
+	const FString Frame = Inputs.IsEmpty() ? FString(TEXT("{}")) : TEXT("{ ") + Joined(Inputs) + TEXT(" }");
+	bMany = true;
+	for (const UEdGraph* Graph : Blueprint.FunctionGraphs)
+	{
+		if (!Graph || Graph->GetFName() != Name) continue;
+		TArray<UK2Node_FunctionEntry*> Entries;
+		Graph->GetNodesOfClass(Entries);
+		if (!Entries.IsEmpty()) return FString::Printf(TEXT("B.call(N[%d], %s)"), Use(Entries[0], Inside(Entries[0], nullptr, true)), *Frame);
+	}
+	TArray<UK2Node_CustomEvent*> Own;
+	FBlueprintEditorUtils::GetAllNodesOfClass(&Blueprint, Own);
+	for (const UK2Node_CustomEvent* Event : Own)
+	{
+		if (Event->CustomFunctionName != Name) continue;
+		if (Event->GetNetFlags() & FUNC_Net) Fail(Event, nullptr, TEXT("must not be replicated: the Blueprint runs on the host, and BDSM's nodes act for all players"));
+		// Where the event is, if it is in a collapsed node.
+		const FScope* Place = nullptr;
+		TArray<const UEdGraphNode*> Around;
+		for (const UObject* Outer = Event->GetOuter(); Outer; Outer = Outer->GetOuter()) if (const UK2Node_Composite* Composite = Cast<UK2Node_Composite>(Outer)) Around.Insert(Composite, 0);
+		for (const UEdGraphNode* One : Around) Place = Inside(One, Place);
+		const FString Next = Go(Event->FindPin(FSchema::PN_Then), Place);
+		Body.Lines.Add(FString::Printf(TEXT("V[%d] = %s"), NumberOf(Event, Place), *Frame));
+		return Next.IsEmpty() ? FString(TEXT("B.step()")) : Next;
+	}
+	Fail(Node, Scope, NotSupported);
+	return TEXT("nil");
+}
+
+FString FBDSMBlueprint::Gate(const UEdGraphPin* Pin, const FScope* Scope)
 {
 	const UEdGraphNode* Node = Pin->GetOwningNode();
-	const UEdGraphPin* Source = Follow(Pin);
-	const UK2Node_Literal* Literal = Source ? Cast<UK2Node_Literal>(Source->GetOwningNode()) : nullptr;
+	const FPlacedPin Source = Follow(Pin, Scope);
+	const UK2Node_Literal* Literal = Source.Pin ? Cast<UK2Node_Literal>(Source.Pin->GetOwningNode()) : nullptr;
 	const AActor* Actor = Literal ? Cast<AActor>(Literal->GetObjectRef()) : nullptr;
 	if (!Actor)
 	{
-		Fail(Node, TEXT("needs a gate: drag an actor with the tag Gate from the level into this graph, and connect it"));
+		Fail(Node, Scope, TEXT("needs a gate: drag an actor with the tag Gate from the level into this graph, and connect it"));
 		return TEXT("nil");
 	}
 	const FString Name = BDSMGateOf(Actor);
-	if (Name.IsEmpty()) Fail(Node, FString::Printf(TEXT("needs a gate, but %s has no tag Gate"), *Actor->GetActorLabel()));
+	if (Name.IsEmpty()) Fail(Node, Scope, FString::Printf(TEXT("needs a gate, but %s has no tag Gate"), *Actor->GetActorLabel()));
 	return Quoted(Name);
 }
 
-FString FBDSMBlueprint::Value(const UEdGraphPin* Pin, FBody& Body)
+FString FBDSMBlueprint::FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body)
+{
+	const UK2Node_FormatText* Format = CastChecked<UK2Node_FormatText>(Node);
+	TArray<FString> Inputs;
+	for (int32 Index = 0; Index < Format->GetArgumentCount(); ++Index)
+	{
+		const FString Name = Format->GetArgumentName(Index).ToString();
+		const UEdGraphPin* Pin = Format->FindArgumentPin(FName(*Name));
+		// As in Unreal, one without a wire is empty.
+		if (Pin) Inputs.Add(FString::Printf(TEXT("[%s] = %s"), *Quoted(Name), Pin->LinkedTo.IsEmpty() ? TEXT("\"\"") : *Value(Pin, Scope, Body)));
+	}
+	return FString::Printf(TEXT("B.format(%s, { %s })"), *Value(Format->GetFormatPin(), Scope, Body), *Joined(Inputs));
+}
+
+// Values ----------------------------------------------------------------------
+
+FString FBDSMBlueprint::Value(const UEdGraphPin* Pin, const FScope* Scope, FBody& Body)
 {
 	if (!Pin) return TEXT("nil");
-	const UEdGraphNode* Reader = Pin->GetOwningNode();
-	if (Pin->bOrphanedPin || !Pin->SubPins.IsEmpty())
+	if (Pin->bOrphanedPin)
 	{
-		Fail(Reader, FString::Printf(TEXT("has an input that can't be used in Bodycam: %s"), *Pin->GetDisplayName().ToString()));
+		Fail(Pin->GetOwningNode(), Scope, FString::Printf(TEXT("has an input that doesn't exist any more: %s"), *Pin->GetDisplayName().ToString()));
 		return TEXT("nil");
 	}
-	if (Pin->LinkedTo.IsEmpty()) return Default(Pin);
-	const UEdGraphPin* Source = Follow(Pin);
-	const UEdGraphNode* Node = Source ? Source->GetOwningNode() : nullptr;
+	const FPlacedPin Source = Follow(Pin, Scope);
+	if (!Source.Pin)
+	{
+		Fail(Pin->GetOwningNode(), Scope, NotSupported);
+		return TEXT("nil");
+	}
+	const FString Text = Source.Pin->Direction == EGPD_Input ? Input(Source, Body) : Output(Source, Body);
+	return Source.Part.IsEmpty() ? Text : FString::Printf(TEXT("(%s).%s"), *Text, *Source.Part);
+}
+
+FString FBDSMBlueprint::Copied(const UEdGraphPin* Pin, const FScope* Scope, FBody& Body)
+{
+	const FString Text = Value(Pin, Scope, Body);
+	return Pin && TypeOf(Pin, Scope).IsArray() ? TEXT("B.copy(") + Text + TEXT(")") : Text;
+}
+
+FString FBDSMBlueprint::Input(const FPlacedPin& Place, FBody& Body)
+{
+	const UEdGraphPin* Pin = Place.Pin;
+	const FEdGraphPinType Type = TypeOf(Pin, Place.Scope);
+	if (!Pin->SubPins.IsEmpty() && IsKnown(Type))
+	{
+		TArray<FString> Parts;
+		for (const UEdGraphPin* Sub : Pin->SubPins) Parts.Add(Value(Sub, Place.Scope, Body));
+		return TEXT("B.vector(") + Joined(Parts) + TEXT(")");
+	}
+	FString Lua;
+	const FString Text = Type.PinCategory == FSchema::PC_Text ? Pin->DefaultTextValue.ToString() : Pin->DefaultValue;
+	if (Type.IsArray() && IsKnown(Type)) return TEXT("{}");
+	if (Pin->SubPins.IsEmpty() && Constant(Type, Text, Lua)) return Lua;
+	Fail(Pin->GetOwningNode(), Place.Scope, FString::Printf(TEXT("has an input that can't be used in Bodycam: %s"), *Pin->GetDisplayName().ToString()));
+	return TEXT("nil");
+}
+
+FString FBDSMBlueprint::Target(const UEdGraphPin* Pin, const FScope* Scope)
+{
+	const FPlacedPin Source = Follow(Pin, Scope);
+	const UEdGraphNode* Node = Source.Pin ? Source.Pin->GetOwningNode() : nullptr;
+	const bool bFunction = Source.Scope && Source.Scope->bFunction;
+	if (Node && Node->IsA<UK2Node_TemporaryVariable>()) return FString::Printf(TEXT("%s[%d]"), bFunction ? TEXT("L") : TEXT("V"), NumberOf(Node, Source.Scope));
+	const UK2Node_VariableGet* Get = Cast<UK2Node_VariableGet>(Node);
+	if (!Get || !Source.Part.IsEmpty() || (!IsLocal(Get) && (!Get->VariableReference.IsSelfContext() || !VariableNames.Contains(Get->GetVarName())))) return {};
+	return FString::Printf(TEXT("%s[%s]"), IsLocal(Get) ? TEXT("L") : TEXT("V"), *Quoted(Get->GetVarName()));
+}
+
+FString FBDSMBlueprint::Output(const FPlacedPin& Place, FBody& Body)
+{
+	const UEdGraphPin* Pin = Place.Pin;
+	const UEdGraphNode* Node = Pin->GetOwningNode();
+	const FScope* Scope = Place.Scope;
+	const TCHAR* Store = Scope && Scope->bFunction ? TEXT("L") : TEXT("V");
+	const FEdGraphPinType Type = TypeOf(Pin, Scope);
+	const FString First = Default(Type);
+	const FString Name = Quoted(Pin->PinName);
 	if (const UK2Node_Variable* Variable = Cast<UK2Node_Variable>(Node))
 	{
-		if (Variable->VariableReference.IsSelfContext() && VariableNames.Contains(Variable->GetVarName())) return FString::Printf(TEXT("V[%s]"), *Quoted(Variable->GetVarNameString()));
+		if (IsLocal(Variable) && IsKnown(Type)) return FString::Printf(TEXT("L[%s]"), *Quoted(Variable->GetVarName()));
+		if (!IsLocal(Variable) && Variable->VariableReference.IsSelfContext() && VariableNames.Contains(Variable->GetVarName())) return FString::Printf(TEXT("V[%s]"), *Quoted(Variable->GetVarName()));
+		Fail(Node, Scope, NotSupported);
+		return TEXT("nil");
 	}
-	else if (const UK2Node_CallFunction* Function = Cast<UK2Node_CallFunction>(Node); Function && IsPure(Node))
+	if (!IsKnown(Type))
 	{
-		if (const FString* Known = Body.Known.Find(Node)) return *Known;
-		if (Body.Open.Contains(Node))
+		Fail(Node, Scope, FString::Printf(TEXT("has an output that can't be used in Bodycam: %s"), *Pin->GetDisplayName().ToString()));
+		return TEXT("nil");
+	}
+	if (Node->IsA<UK2Node_TemporaryVariable>()) return FString::Printf(TEXT("B.known(%s[%d], %s)"), Store, NumberOf(Node, Scope), *First);
+	if (Node->IsA<UK2Node_FunctionEntry>()) return FString::Printf(TEXT("B.known(L[%s], %s)"), *Name, *First);
+	if (Node->IsA<UK2Node_CustomEvent>()) return FString::Printf(TEXT("B.out(V[%d], %s, %s)"), NumberOf(Node, Scope), *Name, *First);
+
+	const UK2Node_CallFunction* Function = Cast<UK2Node_CallFunction>(Node);
+	const auto IsMany = [&]
+	{
+		if (Function->FunctionReference.IsSelfContext()) return true;
+		const UFunction* Known = Function->GetTargetFunction();
+		const FString* Text = Known ? GetBDSMFunctions().Find(Known->GetFName()) : nullptr;
+		return Text && Text->StartsWith(TEXT("="));
+	};
+	if (Function && !IsPure(Node))
+	{
+		const FString Given = FString::Printf(TEXT("%s[%d]"), Store, NumberOf(Node, Scope));
+		return IsMany() ? FString::Printf(TEXT("B.out(%s, %s, %s)"), *Given, *Name, *First) : FString::Printf(TEXT("B.known(%s, %s)"), *Given, *First);
+	}
+
+	// A node without a white wire: its value is a local in the function that needs it.
+	const FPlacedNode Placed(Node, Scope);
+	FString Local;
+	if (const FString* Known = Body.Known.Find(Placed)) Local = *Known;
+	else
+	{
+		if (Body.Open.Contains(Placed))
 		{
-			Fail(Node, TEXT("needs its own result"));
+			Fail(Node, Scope, TEXT("needs its own result"));
 			return TEXT("nil");
 		}
-		Body.Open.Add(Node);
-		const FString Text = Call(Function, Body);
-		Body.Open.Remove(Node);
-		const FString Name = FString::Printf(TEXT("v%d"), Body.Known.Num() + 1);
-		Body.Lines.Add(FString::Printf(TEXT("local %s = %s"), *Name, *Text));
-		return Body.Known.Add(Node, Name);
+		Body.Open.Add(Placed);
+		FString Text;
+		bool bMany;
+		if (Function) Text = Call(Function, Scope, Body, bMany);
+		else if (Node->IsA<UK2Node_FormatText>()) Text = FormatText(Node, Scope, Body);
+		else if (const UK2Node_GetArrayItem* Item = Cast<UK2Node_GetArrayItem>(Node))
+		{
+			Text = Value(Item->GetTargetArrayPin(), Scope, Body);
+			Text = FString::Printf(TEXT("B.at(%s, %s, %s)"), *Text, *Value(Item->GetIndexPin(), Scope, Body), *First);
+		}
+		else if (Node->IsA<UK2Node_MakeArray>())
+		{
+			TArray<FString> Items;
+			for (const UEdGraphPin* One : Node->Pins) if (One->Direction == EGPD_Input && !One->ParentPin) Items.Add(Value(One, Scope, Body));
+			Text = TEXT("{ ") + Joined(Items) + TEXT(" }");
+		}
+		else
+		{
+			Fail(Node, Scope, NotSupported);
+			Text = TEXT("nil");
+		}
+		Body.Open.Remove(Placed);
+		Local = FString::Printf(TEXT("v%d"), Body.Known.Num() + 1);
+		Body.Lines.Add(FString::Printf(TEXT("local %s = %s"), *Local, *Text));
+		Body.Known.Add(Placed, Local);
 	}
-	Fail(Node ? Node : Reader, NotSupported);
-	return TEXT("nil");
+	return Function && IsMany() ? FString::Printf(TEXT("B.out(%s, %s, %s)"), *Local, *Name, *First) : Local;
 }
 
-FString FBDSMBlueprint::Default(const UEdGraphPin* Pin)
-{
-	FString Lua;
-	const FString Text = Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Text ? Pin->DefaultTextValue.ToString() : Pin->DefaultValue;
-	if (Constant(Pin->PinType, Text, Lua)) return Lua;
-	Fail(Pin->GetOwningNode(), FString::Printf(TEXT("has an input that can't be used in Bodycam: %s"), *Pin->GetDisplayName().ToString()));
-	return TEXT("nil");
-}
-
-bool FBDSMBlueprint::Constant(const FEdGraphPinType& Type, const FString& Text, FString& Lua) const
-{
-	if (Type.ContainerType != EPinContainerType::None) return false;
-	const FName Kind = Type.PinCategory;
-	if (Kind == UEdGraphSchema_K2::PC_Boolean) Lua = Text.ToBool() ? TEXT("true") : TEXT("false");
-	else if (Kind == UEdGraphSchema_K2::PC_Int) Lua = FString::FromInt(FCString::Atoi(*Text));
-	else if (Kind == UEdGraphSchema_K2::PC_Real) Lua = FString::SanitizeFloat(FCString::Atod(*Text));
-	else if (Kind == UEdGraphSchema_K2::PC_String || Kind == UEdGraphSchema_K2::PC_Name || Kind == UEdGraphSchema_K2::PC_Text) Lua = Quoted(Text);
-	else return false;
-	return true;
-}
+// The script ------------------------------------------------------------------
 
 FString FBDSMBlueprint::MakeScript() const
 {
-	const FString Begin = Start ? FString::Printf(TEXT("N[%d]"), Start) : TEXT("nil");
-	FString Text = FString(Head) + TEXT("\nlocal function variables()\n    return {");
+	FString Text;
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("BDSMDevKit"));
+	if (!Plugin || !FFileHelper::LoadFileToString(Text, *(Plugin->GetBaseDir() / TEXT("Resources/Blueprint.lua")))) return {};
+	Text += TEXT("\n-- The Level Blueprint ---------------------------------------------------------\n\nfunction B.variables()\n    return {");
 	for (const FString& Variable : Variables) Text += TEXT("\n        ") + Variable + TEXT(",");
 	Text += Variables.IsEmpty() ? TEXT("}\nend\n") : TEXT("\n    }\nend\n");
 	for (const FString& Function : Functions) Text += TEXT("\n") + Function;
-	Text += FString(Foot).Replace(TEXT("BEGIN"), *Begin, ESearchCase::CaseSensitive);
+	Text += FString::Printf(TEXT("\nreturn function(map)\n    B.attach(map, %s)\n"), Start ? *FString::Printf(TEXT("N[%d]"), Start) : TEXT("nil"));
 	for (const FString& Event : Events) Text += Event + TEXT("\n");
 	return Text + TEXT("end\n");
 }

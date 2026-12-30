@@ -16,6 +16,14 @@ wait $example || fail "the example can't be exported"
 for file in mod.toml Scripts/main.lua map/map.glb map/map.json; do [ -s "$out/example-map/$file" ] || fail "no $file"; done
 [ $project = 0 ] || fail "a new project can't be exported"
 for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file in a new project"; done
+# Blueprints: Unreal runs them, and Lua runs their scripts.
+if command -v lua >/dev/null; then
+    log=$out/blueprints.log
+    "${UE:-$HOME/UnrealEngine/5.7.4}/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PWD/Development.uproject" -run=MakeBlueprints \
+        -unattended -nosplash -nosound -nullrhi "-abslog=$log" >/dev/null 2>&1 \
+        || { grep -o 'LogTests: .*' "$log"; fail "the test Blueprints have mistakes"; }
+    lua ../tests/blueprint.lua Saved/Blueprints || fail "a script does something else than its Blueprint"
+fi
 # With BDSM's branch main next to this folder, its own reader decides.
 bdsm=${BDSM:-../../main}
 if [ -f "$bdsm/lua/shared/BDSM/map_file.lua" ] && command -v lua >/dev/null; then

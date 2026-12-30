@@ -1,0 +1,468 @@
+-- Made by BDSM DevKit from the Level Blueprint. Each export writes this file again: change the Blueprint instead.
+local BDSM = require("BDSM")
+
+local LIMIT = 1000000 -- nodes in one go, as in Unreal
+local match -- the one that runs now
+local V = {} -- the Blueprint's variables by name, and what nodes gave back by number
+local L -- the same for the function that runs now
+local N = {} -- the nodes
+local B = {} -- what the nodes need
+local waiting = {} -- the Delay nodes that are running
+local steps, running = 0, false
+
+function B.log(text) print(("[Blueprint] %s\n"):format(text)) end
+
+-- Nodes -----------------------------------------------------------------------
+
+function B.step()
+    steps = steps + 1
+    if steps > LIMIT then error("the Level Blueprint has an endless loop", 0) end
+end
+
+function B.run(node)
+    if running then return node() end
+    steps, running = 0, true
+    local ok, problem = pcall(node)
+    running = false
+    if not ok then B.log("ERROR: " .. tostring(problem)) end
+end
+
+-- `again`: starting it while it waits starts the time again.
+function B.delay(id, seconds, node, again)
+    if waiting[id] and not again then return end
+    local own, token = match, {}
+    waiting[id] = token
+    match:every(math.max(1, math.floor(seconds * 1000)), function()
+        if own == match and waiting[id] == token then
+            waiting[id] = nil
+            B.run(node)
+        end
+        return true
+    end)
+end
+
+-- Runs a function of the Blueprint. `frame` has its inputs, and gets its outputs.
+function B.call(node, frame)
+    local old = L
+    L = frame
+    node()
+    L = old
+    return frame
+end
+
+-- Before a node has run, its outputs have the default of their type.
+function B.known(value, default)
+    if value == nil then return default end
+    return value
+end
+
+function B.out(values, name, default)
+    if values == nil or values[name] == nil then return default end
+    return values[name]
+end
+
+-- Only the host runs the Blueprint. Each match starts with new variables.
+function B.start(now, node, id, values)
+    if now.role == "guest" then return end
+    if now ~= match then match, V, waiting = now, B.variables(), {} end
+    if id then V[id] = values end
+    if node then B.run(node) end
+end
+
+function B.attach(map, begin)
+    local own = map.on_start
+    map.on_start = function(now)
+        if own then own(now) end
+        B.start(now, begin)
+    end
+end
+
+-- BDSM's nodes -----------------------------------------------------------------
+
+function B.message(text)
+    for _, player in ipairs(BDSM.players()) do BDSM.message(text, player.controller) end
+end
+
+-- Numbers ---------------------------------------------------------------------
+
+function B.int(value) return ((value + 0x80000000) & 0xFFFFFFFF) - 0x80000000 end
+
+function B.byte(value) return value & 0xFF end
+
+function B.idiv(a, b)
+    if b == 0 then return 0 end
+    local result = a // b
+    if result < 0 and result * b ~= a then result = result + 1 end
+    return result
+end
+
+function B.imod(a, b) return b == 0 and 0 or math.fmod(a, b) end
+function B.fdiv(a, b) return b == 0 and 0.0 or a / b end
+function B.fmod(a, b) return b == 0 and 0.0 or math.fmod(a, b) end
+
+function B.floor(value) return math.tointeger(math.floor(value)) or 0 end
+function B.ceil(value) return math.tointeger(math.ceil(value)) or 0 end
+function B.trunc(value) return value < 0 and B.ceil(value) or B.floor(value) end
+function B.round(value) return B.floor(value + 0.5) end
+function B.sign(value) return value > 0 and 1 or value < 0 and -1 or 0 end
+function B.clamp(value, low, high) return value < low and low or value < high and value or high end
+
+function B.pow(base, power)
+    local result = base ^ power
+    return result == result and result or 0.0
+end
+
+function B.wrap(value, low, high)
+    local size = high - low
+    if size == 0 then return high end
+    local rest = math.fmod(value < low and low - value or value - high, size)
+    if value < low then return rest == 0 and low or high - rest end
+    if value > high then return rest == 0 and high or low + rest end
+    return value
+end
+
+function B.in_range(value, low, high, with_low, with_high)
+    return (with_low and value >= low or value > low) and (with_high and value <= high or value < high)
+end
+
+function B.map_range(value, a, b, c, d, clamped)
+    local part = B.fdiv(value - a, b - a)
+    if a == b then part = value >= b and 1.0 or 0.0 end
+    if clamped then part = B.clamp(part, 0.0, 1.0) end
+    return c + part * (d - c)
+end
+
+function B.normal_range(value, low, high)
+    if low == high then return value < low and 0.0 or 1.0 end
+    if low > high then low, high = high, low end
+    return (value - low) / (high - low)
+end
+
+function B.snap(value, grid) return grid == 0 and value or math.floor((value + grid / 2) / grid) * grid + 0.0 end
+
+-- What fits how often, and what is left.
+function B.divide(value, by)
+    if by == 0 then return { ReturnValue = 0, Remainder = 0.0 } end
+    local result = B.trunc(value / by)
+    return { ReturnValue = result, Remainder = value - by * result }
+end
+
+function B.random(low, high) return high <= low and low or math.random(low, high) end
+function B.random_float(low, high) return low + (high - low) * math.random() end
+
+-- The highest or lowest number in a list, and its place.
+function B.best(list, better, place, value, none)
+    local result = { [place] = -1, [value] = none }
+    for index, one in ipairs(list) do
+        if index == 1 or better(one, result[value]) then result[place], result[value] = index - 1, one end
+    end
+    return result
+end
+
+function B.more(a, b) return a > b end
+function B.less(a, b) return a < b end
+
+function B.pick(first, a, b)
+    if first then return a end
+    return b
+end
+
+-- Vectors ---------------------------------------------------------------------
+
+function B.vector(x, y, z) return { X = x, Y = y, Z = z } end
+
+-- `run` for each axis. A number counts for all three.
+local function axes(run, a, b)
+    if type(a) == "number" then a = B.vector(a, a, a) end
+    if type(b) == "number" then b = B.vector(b, b, b) end
+    return B.vector(run(a.X, b.X) + 0.0, run(a.Y, b.Y) + 0.0, run(a.Z, b.Z) + 0.0)
+end
+
+function B.vadd(a, b) return axes(function(x, y) return x + y end, a, b) end
+function B.vsub(a, b) return axes(function(x, y) return x - y end, a, b) end
+function B.vmul(a, b) return axes(function(x, y) return x * y end, a, b) end
+function B.vdiv(a, b)
+    if b == 0 or type(b) == "table" and (b.X == 0 or b.Y == 0 or b.Z == 0) then return B.vector(0.0, 0.0, 0.0) end
+    return axes(B.fdiv, a, b)
+end
+
+function B.dot(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end
+function B.cross(a, b) return B.vector(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X) end
+function B.length(a) return math.sqrt(B.dot(a, a)) end
+function B.flat(a) return B.vector(a.X, a.Y, 0.0) end
+function B.distance(a, b) return B.length(B.vsub(a, b)) end
+
+function B.normal(a, tolerance)
+    local square = B.dot(a, a)
+    if square <= tolerance then return B.vector(0.0, 0.0, 0.0) end
+    return B.vmul(a, 1 / math.sqrt(square))
+end
+
+function B.vlerp(a, b, part) return B.vadd(a, B.vmul(B.vsub(b, a), part)) end
+
+function B.vnear(a, b, tolerance)
+    return math.abs(a.X - b.X) <= tolerance and math.abs(a.Y - b.Y) <= tolerance and math.abs(a.Z - b.Z) <= tolerance
+end
+
+-- Texts -----------------------------------------------------------------------
+
+function B.float_text(value)
+    return (("%f"):format(value):gsub("0+$", ""):gsub("%.$", ".0"))
+end
+
+function B.vector_text(a) return ("X=%.3f Y=%.3f Z=%.3f"):format(a.X, a.Y, a.Z) end
+
+-- A number as English texts have it: 1,234.5
+function B.number(value, sign, group, least, places)
+    local text
+    if math.type(value) == "integer" then
+        text = ("%d"):format(value)
+    else
+        text = ("%." .. places .. "f"):format(value)
+        if places > 0 then text = text:gsub("0+$", ""):gsub("%.$", "") end
+    end
+    local minus, whole, rest = text:match("^(%-?)(%d+)(.*)$")
+    if not whole then return text end
+    if whole == "0" then whole = "" end
+    local digits, backwards, left = #whole, {}, 3
+    -- The zeros in front have one more digit in each group, as in Unreal.
+    for index = 1, math.max(digits, math.min(least, 20)) do
+        if group and left == 0 then
+            backwards[#backwards + 1] = ","
+            left = index > digits and 4 or 3
+        end
+        left = left - 1
+        backwards[#backwards + 1] = index > digits and "0" or whole:sub(-index, -index)
+    end
+    whole = table.concat(backwards):reverse()
+    if minus == "" and sign then minus = "+" end
+    return minus .. whole .. rest
+end
+
+local function display(value)
+    if type(value) == "number" then return B.number(value, false, true, 1, 3) end
+    if type(value) == "table" then
+        return ("X=%s Y=%s Z=%s"):format(display(value.X), display(value.Y), display(value.Z))
+    end
+    return tostring(value)
+end
+
+-- Puts values into a text at {Name}. A ` in front makes a { plain.
+function B.format(pattern, values)
+    local plain = pattern:gsub("`([`{}])", function(letter) return ("\1%d\2"):format(letter:byte()) end)
+    plain = plain:gsub("{([^{}]*)}", function(name)
+        local value = values[name]
+        if value == nil then return nil end
+        return display(value)
+    end)
+    return (plain:gsub("\1(%d+)\2", function(letter) return string.char(tonumber(letter)) end))
+end
+
+function B.name(text) return text == "" and "None" or text end
+function B.to_int(text) return B.int(math.tointeger(tonumber(text:match("^%s*([+-]?%d+)"))) or 0) end
+
+function B.to_float(text)
+    local number = text:match("^%s*([+-]?%d+%.?%d*[eE][+-]?%d+)") or text:match("^%s*([+-]?%d+%.?%d*)")
+        or text:match("^%s*([+-]?%.%d+)")
+    return (tonumber(number) or 0) + 0.0
+end
+
+function B.same_text(a, b) return a:lower() == b:lower() end
+function B.len(text) return utf8.len(text) or #text end
+
+function B.letters(text)
+    local list = {}
+    for index = 0, B.len(text) - 1 do list[index + 1] = B.mid(text, index, 1) end
+    return list
+end
+
+-- `count` letters from `start`, which is 0 for the first one.
+function B.mid(text, start, count)
+    local all = B.len(text)
+    if start < 0 then start, count = 0, count + start end
+    count = math.min(count, all - start)
+    if count <= 0 then return "" end
+    if all == #text then return text:sub(start + 1, start + count) end
+    return text:sub(utf8.offset(text, start + 1), utf8.offset(text, start + count + 1) - 1)
+end
+
+function B.left(text, count) return B.mid(text, 0, count) end
+function B.right(text, count) return B.mid(text, math.max(0, B.len(text) - count), count) end
+function B.left_chop(text, count) return B.left(text, B.len(text) - math.max(0, count)) end
+function B.right_chop(text, count) return B.right(text, B.len(text) - math.max(0, count)) end
+
+-- Nothing if the start is outside of the text.
+function B.substring(text, start, count) return start >= 0 and start < B.len(text) and B.mid(text, start, count) or "" end
+
+-- Where a text is in another, or -1.
+function B.find(text, part, with_case, from_end, start)
+    if not with_case then text, part = text:lower(), part:lower() end
+    local all, found = B.len(text), -1
+    -- Unreal finds an empty text everywhere.
+    if part == "" then
+        if from_end then return (start < 0 or start > all) and all - 1 or start - 1 end
+        return math.max(0, math.min(start, all - 1))
+    end
+    local first = 1
+    if not from_end and start > 0 and all > 0 then first = utf8.offset(text, math.min(start, all - 1) + 1) end
+    while true do
+        local at = text:find(part, first, true)
+        if not at then return found end
+        local place = utf8.len(text, 1, at) - 1
+        if not from_end then return place end
+        if start >= 0 and place + B.len(part) > start then return found end
+        found, first = place, at + 1
+    end
+end
+
+function B.starts(text, part, with_case)
+    if not with_case then text, part = text:lower(), part:lower() end
+    return part ~= "" and text:sub(1, #part) == part
+end
+
+function B.ends(text, part, with_case)
+    if not with_case then text, part = text:lower(), part:lower() end
+    return part ~= "" and #part <= #text and text:sub(-#part) == part
+end
+
+function B.replace(text, from, to, with_case)
+    if from == "" then return text end
+    local search, done, first = with_case and text or text:lower(), {}, 1
+    if not with_case then from = from:lower() end
+    while true do
+        local at = search:find(from, first, true)
+        if not at then return table.concat(done) .. text:sub(first) end
+        done[#done + 1], first = text:sub(first, at - 1) .. to, at + #from
+    end
+end
+
+function B.split(text, by, with_case, from_end)
+    local at = B.find(text, by, with_case, from_end, -1)
+    if at < 0 then return { ReturnValue = false, LeftS = "", RightS = "" } end
+    return { ReturnValue = true, LeftS = B.left(text, at), RightS = B.right_chop(text, at + B.len(by)) }
+end
+
+function B.parts(text, by, cull)
+    local list, first = {}, 1
+    if by == "" then return list end
+    local small = text:lower()
+    by = by:lower()
+    while true do
+        local at = small:find(by, first, true)
+        if not at then break end
+        if at > first or not cull then list[#list + 1] = text:sub(first, at - 1) end
+        first = at + #by
+    end
+    if first <= #text or not cull then list[#list + 1] = text:sub(first) end
+    return list
+end
+
+function B.is_numeric(text) return text:find("^[+-]?%d+%.?%d*$") ~= nil or text:find("^[+-]?%.%d+$") ~= nil end
+
+-- Lists: tables that count from 1, while Unreal counts from 0. ------------------
+
+function B.copy(list) return table.move(list, 1, #list, 1, {}) end
+
+function B.same(a, b)
+    if type(a) == "table" and type(b) == "table" then
+        return a == b or a.X ~= nil and a.X == b.X and a.Y == b.Y and a.Z == b.Z
+    end
+    if type(a) == "string" and type(b) == "string" then return B.same_text(a, b) end
+    return a == b
+end
+
+function B.at(list, index, default) return B.known(list[index + 1], default) end
+
+function B.add(list, item)
+    list[#list + 1] = item
+    return #list - 1
+end
+
+function B.find_item(list, item)
+    for index, one in ipairs(list) do
+        if B.same(one, item) then return index - 1 end
+    end
+    return -1
+end
+
+function B.add_unique(list, item)
+    return B.find_item(list, item) >= 0 and -1 or B.add(list, item)
+end
+
+function B.append(list, other)
+    for _, item in ipairs(B.copy(other)) do list[#list + 1] = item end
+end
+
+function B.insert(list, item, index)
+    if index >= 0 and index <= #list then table.insert(list, index + 1, item) end
+end
+
+function B.remove(list, index)
+    if index >= 0 and index < #list then table.remove(list, index + 1) end
+end
+
+function B.remove_item(list, item)
+    local found = false
+    for index = #list, 1, -1 do
+        if B.same(list[index], item) then
+            table.remove(list, index)
+            found = true
+        end
+    end
+    return found
+end
+
+function B.resize(list, size, default)
+    if size < 0 then return end
+    for index = #list, size + 1, -1 do list[index] = nil end
+    for index = #list + 1, size do list[index] = default end
+end
+
+function B.set_item(list, index, item, fit, default)
+    if index < 0 then return end
+    if fit and index >= #list then B.resize(list, index + 1, default) end
+    if index < #list then list[index + 1] = item end
+end
+
+function B.swap(list, a, b)
+    if a < 0 or b < 0 or a >= #list or b >= #list then return end
+    list[a + 1], list[b + 1] = list[b + 1], list[a + 1]
+end
+
+function B.reverse(list)
+    for index = 1, #list // 2 do list[index], list[#list + 1 - index] = list[#list + 1 - index], list[index] end
+end
+
+function B.reversed(list)
+    B.reverse(list)
+    return list
+end
+
+function B.shuffle(list)
+    for index = #list, 2, -1 do
+        local other = math.random(index)
+        list[index], list[other] = list[other], list[index]
+    end
+end
+
+function B.random_item(list, default)
+    if #list == 0 then return { OutItem = default, OutIndex = -1 } end
+    local index = math.random(#list)
+    return { OutItem = list[index], OutIndex = index - 1 }
+end
+
+function B.sort(list, down)
+    table.sort(list, function(a, b)
+        if type(a) == "string" then a, b = a:lower(), b:lower() end
+        if down then return a > b end
+        return a < b
+    end)
+end
+
+function B.same_list(a, b)
+    if #a ~= #b then return false end
+    for index = 1, #a do
+        if not B.same(a[index], b[index]) then return false end
+    end
+    return true
+end
