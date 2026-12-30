@@ -30,7 +30,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: luac5.4 -p lua/BDSM/Scripts/*.lua lua/shared/*/*.lua dev/*/Scripts/*.lua mods/{bug_fixes,online_play,zombies_extended}/Scripts/*.lua
-      - run: lua5.4 tests/lua/run.lua && lua5.4 tests/lua/menu.lua && lua5.4 tests/lua/share.lua && lua5.4 tests/lua/window.lua && lua5.4 tests/lua/commands.lua && lua5.4 tests/lua/downloads.lua && lua5.4 tests/lua/zombies.lua && lua5.4 tests/lua/live_start.lua && lua5.4 tests/lua/hot_reload.lua && lua5.4 tests/lua/api.lua && lua5.4 tests/lua/media.lua && lua5.4 tests/lua/maps.lua && lua5.4 tests/lua/map_files.lua && lua5.4 tests/lua/asset_list.lua && lua5.4 tests/lua/map_things.lua
+      - run: lua5.4 tests/lua/run.lua && lua5.4 tests/lua/menu.lua && lua5.4 tests/lua/share.lua && lua5.4 tests/lua/window.lua && lua5.4 tests/lua/commands.lua && lua5.4 tests/lua/downloads.lua && lua5.4 tests/lua/zombies.lua && lua5.4 tests/lua/live_start.lua && lua5.4 tests/lua/hot_reload.lua && lua5.4 tests/lua/api.lua && lua5.4 tests/lua/media.lua && lua5.4 tests/lua/game_assets.lua && lua5.4 tests/lua/maps.lua && lua5.4 tests/lua/map_files.lua && lua5.4 tests/lua/map_things.lua && lua5.4 tests/lua/map_match.lua
 
   windows:
     runs-on: windows-latest
