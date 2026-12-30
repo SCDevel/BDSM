@@ -75,13 +75,14 @@ package.loaded["BDSM.map_loader"] = { place = function(place) return { X = place
         return { low = at(-5000), high = at(5000), walkable = {}, starts = { { place = at(0), yaw = 0 } }, doors = {}, boxes = {},
             zones = { { name = "set", place = at(1), size = BIG, spawns = { at(1) } }, { name = "list", place = at(2), size = BIG, spawns = { at(2) } } },
             markers = { roof = { place = at(3000), yaw = 45 } }, gates = { exit = { new_actor() }, Lamp = { new_actor() }, lift = { { ground = lift } } }, pivots = { lift = {} },
-            triggers = { { event = "crossed", place = at(1000), size = BIG, once = false } },
+            triggers = { { event = "crossed", place = at(1000), size = BIG, once = false, left = "left" }, { event = "first", left = "gone", place = at(2000), size = BIG, once = true } },
             buttons = { { event = "pressed", text = "A", place = at(0), once = false } } }
     end }
 
 local moved = {}
-package.loaded["BDSM.map_moves"] = { start = function(_, _, changed)
+package.loaded["BDSM.map_moves"] = { start = function(_, _, _, changed)
     return { state = function() return { "first", "second" } end, is_moving = function() return true end, stop = function() return true end,
+        stop_playing = function() return true end, play = function(_, name, loop) changed(name .. " " .. tostring(loop)) return true end,
         apply = function(_, text) moved[#moved + 1] = text end,
         move = function(_, name, to, seconds, smooth)
             changed(("%s %g %g %g %s"):format(name, to.Z, to.Yaw, seconds, smooth))
@@ -96,7 +97,7 @@ local match
 local map = custom.add_map("my-mod", { id = "yard", name = "Yard", base = "Asylum", folder = "map", on_start = function(new) match = new end })
 same(map.mod, "my-mod")
 local heard = {}
-for _, name in ipairs({ "crossed", "pressed", "told" }) do
+for _, name in ipairs({ "crossed", "left", "first", "gone", "pressed", "told" }) do
     map:on_event(name, function(event) heard[#heard + 1] = name .. " " .. (event.player and event.player.name or "nobody") end)
 end
 local function begin(role)
@@ -123,6 +124,13 @@ friend.controller.Pawn.at = at(10)
 topics["my-mod/press"]("1", friend.controller)
 match:fire("told")
 same(table.concat(heard, ","), "crossed Friend,pressed Host,pressed Friend,told nobody")
+heard = {}
+for _, x in ipairs({ 10, 2000, 2000, 10, 2000, 10, 1000 }) do
+    friend.controller.Pawn.at = at(x)
+    look()
+end
+same(table.concat(heard, ","), "left Friend,first Friend,gone Friend,crossed Friend")
+friend.controller.Pawn.at = at(10)
 
 same(match:is_gate_open("exit"), false)
 same(match:open_gate("exit"), true)
@@ -146,6 +154,10 @@ same(match:move("nope", {}), false)
 same(table.concat(sent, ","), "my-mod/moves lift 300 0 2 true,my-mod/moves lift 0 90 1 false,my-mod/moves nope 0 0 1 true")
 same(match:is_moving("lift"), true)
 same(match:stop("lift"), true)
+match:play("show")
+match:play("show", { loop = true })
+same(sent[#sent - 1] .. "," .. sent[#sent], "my-mod/moves show false,my-mod/moves show true")
+same(match:stop_playing("show"), true)
 fails("needs a table", match.move, match, "lift")
 fails("by.Z must be a number", match.move, match, "lift", { by = { Z = "up" } })
 fails("`seconds` must be", match.move, match, "lift", { seconds = -1 })

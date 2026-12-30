@@ -2,7 +2,8 @@
 -- version. See docs/modding/map-files.md.
 --
 -- Each computer moves its own things with the engine's own function, which runs in every frame.
--- The host tells everyone where to, and a guest who comes later also how much of it is over.
+-- The host tells everyone where to, and a guest who comes later also how much of it is over. Animations
+-- of the map have many small steps, so these are set for each picture.
 
 local core = require("BDSM.core")
 local map_loader = require("BDSM.map_loader")
@@ -11,6 +12,7 @@ local map_moves = {}
 
 local AXES, TURNS = { "X", "Y", "Z" }, { "Pitch", "Yaw", "Roll" }
 local MOVE, STOP = 0, 1 -- EMoveComponentAction
+local EACH_PICTURE = 1 -- milliseconds; the engine calls it once in each
 
 local Moves = {}
 Moves.__index = Moves
@@ -56,16 +58,33 @@ end
 
 local HOME = { X = 0, Y = 0, Z = 0, Pitch = 0, Yaw = 0, Roll = 0 }
 
+-- Where a track of an animation is after a time.
+local function spot_at(keys, time)
+    local low, high = 1, #keys
+    if time <= keys[1].time then return keys[1] end
+    if time >= keys[high].time then return keys[high] end
+    while high - low > 1 do
+        local middle = (low + high) // 2
+        if keys[middle].time <= time then low = middle else high = middle end
+    end
+    return between(keys[low], keys[high], (time - keys[low].time) / (keys[high].time - keys[low].time))
+end
+
 -- Where something is now, seen from its place in the map.
 local function spot_of(self, name)
     local one = self.list[name]
     if not one then return HOME end
+    if one.keys then
+        local time = now(self) - one.started
+        return spot_at(one.keys, one.loop and time % one.seconds or time)
+    end
     local part = one.seconds > 0 and math.min((now(self) - one.started) / one.seconds, 1) or 1
     return between(one.from, one.to, one.smooth and eased(part) or part)
 end
 
 local function text_of(self, name)
     local one = self.list[name]
+    if one.keys then return ("%s;=%s;%.2f;%d"):format(name, one.sequence, now(self) - one.started, one.loop and 1 or 0) end
     local numbers = {}
     for _, spot in ipairs({ one.from, one.to }) do
         for _, axis in ipairs(AXES) do numbers[#numbers + 1] = ("%.1f"):format(spot[axis]) end
@@ -73,6 +92,57 @@ local function text_of(self, name)
     end
     return ("%s;%s;%.2f;%.2f;%d"):format(name, table.concat(numbers, ","), one.seconds,
         math.min(now(self) - one.started, one.seconds), one.smooth and 1 or 0)
+end
+
+-- Moves what belongs to an animation. The loop ends with the last one.
+local function follow(self)
+    if self.following then return end
+    self.following = true
+    self.match:every(EACH_PICTURE, function()
+        local any = false
+        for name, one in pairs(self.list) do
+            if one.keys and not one.done then
+                any = true
+                one.done = not one.loop and now(self) - one.started >= one.seconds
+                put(self, name, spot_of(self, name))
+            end
+        end
+        self.following = any
+        return not any
+    end)
+end
+
+local function track(self, name, sequence, over, loop)
+    for _, one in ipairs(sequence.tracks) do
+        if one.gate == name then
+            act(self, name, HOME, 0, false, STOP)
+            self.list[name] = { keys = one.keys, sequence = sequence.name, seconds = sequence.seconds, started = now(self) - over, loop = loop }
+            follow(self)
+            return
+        end
+    end
+end
+
+---Only for the host. Returns whether there is such an animation.
+function Moves:play(title, loop)
+    local sequence = self.map.sequences[title]
+    if not sequence then return false end
+    for _, one in ipairs(sequence.tracks) do
+        track(self, one.gate, sequence, 0, loop)
+        self.changed(text_of(self, one.gate))
+    end
+    return true
+end
+
+---Only for the host. What something else moves by now goes on.
+function Moves:stop_playing(title)
+    local sequence = self.map.sequences[title]
+    if not sequence then return false end
+    for _, one in ipairs(sequence.tracks) do
+        local own = self.list[one.gate]
+        if own and own.sequence == title then self:stop(one.gate) end
+    end
+    return true
 end
 
 ---Only for the host. Moves something to `to`, seen from its place in the map.
@@ -98,7 +168,7 @@ end
 
 function Moves:is_moving(name)
     local one = self.list[name]
-    return one ~= nil and now(self) - one.started < one.seconds
+    return one ~= nil and (one.loop == true or now(self) - one.started < one.seconds)
 end
 
 ---For a guest who comes later: a text for each thing that isn't in its first place.
@@ -111,6 +181,12 @@ end
 
 ---For guests: does what the host's text says.
 function Moves:apply(text)
+    local own, title, over_already, loop = text:match("^([%w_.-]+);=([%w_.-]+);([%d.]+);([01])$")
+    if own then
+        local sequence, time = self.map.sequences[title], tonumber(over_already)
+        if sequence and time then track(self, own, sequence, time, loop == "1") end
+        return
+    end
     local name, numbers, seconds, over, smooth = text:match("^([%w_.-]+);([%d.,-]+);([%d.]+);([%d.]+);([01])$")
     seconds, over = tonumber(seconds), tonumber(over)
     if not name or not self.map.pivots[name] or not seconds or not over then return end
@@ -135,10 +211,11 @@ end
 ---Call it once the map is built.
 ---@param world any
 ---@param map table from map_loader.build
----@param changed fun(text: string) tells the guests; only for the host
+---@param match table has `every`
+---@param changed? fun(text: string) tells the guests; only for the host
 ---@return table moves
-function map_moves.start(world, map, changed)
-    return setmetatable({ world = world, map = map, changed = changed, list = {} }, Moves)
+function map_moves.start(world, map, match, changed)
+    return setmetatable({ world = world, map = map, match = match, changed = changed, list = {} }, Moves)
 end
 
 return map_moves

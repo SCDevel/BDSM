@@ -21,7 +21,7 @@ local function read(more) return map_file.read('{"format":1,' .. START .. (more 
 local map = read([=["hide_base":false,
     "zones":[{"name":"main","place":[10,0,0],"size":[100,100,100],"spawns":[[60,0,0],[-40,50,-50]]}],
     "walkable":[{"place":[0,0,0],"size":[5,5,5]}],
-    "lights":[{"type":"spot","place":[1,2,3],"rotation":[-90,0,0],"colour":[1,0.5,0],"intensity":10,"radius":500,"outer":30},
+    "lights":[{"type":"spot","place":[1,2,3],"rotation":[-90,0,0],"colour":[1,0.5,0],"intensity":10,"radius":500,"outer":30,"gate":"lamp"},
         {"type":"sky","intensity":1}],
     "markers":[{"name":"desk","place":[1,2,3],"yaw":90}],
     "assets":[{"asset":"/Game/Some-Folder/SM_Chair","place":[1,2,3],"rotation":[10,20,30],"scale":[1,-1,2],"solid":false,"gate":"cage"},
@@ -31,7 +31,11 @@ local map = read([=["hide_base":false,
     "buttons":[{"event":"power","text":"TURN ON","place":[0,0,0],"opens":"exit"}],
     "doors":[{"place":[1,2,3],"yaw":90}],
     "boxes":[{"place":[1,2,3]},{"place":[1,2,3],"loadout":true}],
-    "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false}]]=])
+    "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false,"left":"power.off"}],
+    "sequences":[{"name":"swing","seconds":2,"tracks":[{"gate":"exit","keys":[[0,0,0,0,0,0,0],[2,0,0,0,0,90,0]]}]}]]=])
+same(map.sequences.swing.tracks[1].keys[2].Yaw, 90.0)
+same(#map.gates.lamp, 0)
+same(map.triggers[1].left, "power.off")
 same(map.assets[1].asset, "/Game/Some-Folder/SM_Chair.SM_Chair")
 same(map.assets[1].rotation.Roll, 30.0)
 same(map.assets[1].scale.Y, -1.0)
@@ -91,6 +95,10 @@ for part, text in pairs({
     ["buttons[1].text must have"] = '"buttons":[{"event":"x","text":" ","place":[0,0,0]}]',
     ["gates[1].pieces must be a list"] = '"gates":[{"name":"a","pieces":5}]',
     ["gates[1].pivot must be a list"] = '"gates":[{"name":"a","pivot":5}]',
+    ["which is no gate with a pivot"] = '"gates":[{"name":"a"}],"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[0,0,0,0,0,0,0]]}]}]',
+    ["keys[2][1] must be a number from 1"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0,0,0,0,0],[0,0,0,0,0,0,0]]}]}]',
+    ["must be a list of seven numbers"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0]]}]}]',
+    ["sequences[1].tracks must be a list"] = '"sequences":[{"name":"s","seconds":1}]',
     ["gates[1].pieces must have names"] = '"gates":[{"name":"a","pieces":[5]}]',
     ["gates has two entries"] = '"gates":[{"name":"a"},{"name":"a"}]',
     ["triggers[1] must be an object"] = '"triggers":[5]',

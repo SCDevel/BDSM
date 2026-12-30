@@ -17,6 +17,7 @@ local FARTHEST = 200000 -- centimetres from the centre of the map
 local LONGEST_LIST = 1000
 local MOST_ASSETS = 5000
 local MOST_THINGS, MOST_GATES, MOST_GATE_PIECES = 100, 50, 100
+local MOST_SEQUENCES, MOST_KEYS, LONGEST_SEQUENCE = 50, 5000, 3600
 local LONGEST_TEXT = 40
 local LARGEST_SCALE = 100
 local LIGHTS = { directional = true, point = true, spot = true, sky = true }
@@ -134,7 +135,7 @@ local function read_light(one, what)
     local rgb = triple(one.colour or { 1, 1, 1 }, what .. ".colour", 0, 1)
     local light = { type = one.type, intensity = number(one.intensity, what .. ".intensity", 0, 1e7),
         place = place(one.place or { 0, 0, 0 }, what), shadows = flag(one.shadows, what .. ".shadows", true),
-        rotation = rotation(one.rotation, what),
+        rotation = rotation(one.rotation, what), gate = one.gate and name(one.gate, what .. ".gate"),
         colour = { R = rgb.X, G = rgb.Y, B = rgb.Z, A = 1.0 } }
     if one.type == "point" or one.type == "spot" then light.radius = number(one.radius, what .. ".radius", 1, 100000) end
     if one.type == "spot" then
@@ -142,6 +143,38 @@ local function read_light(one, what)
         light.inner = number(one.inner or 0, what .. ".inner", 0, 80)
     end
     return light
+end
+
+-- A track moves one gate. Each key has the time, then how far from its place it is, and how far it is turned.
+local function read_track(one, what)
+    local keys = one.keys
+    if type(keys) ~= "table" or #keys == 0 or #keys > MOST_KEYS then
+        fail(("%s.keys must be a list with 1 to %d entries"):format(what, MOST_KEYS))
+    end
+    local track, before = { gate = name(one.gate, what .. ".gate"), keys = {} }, 0
+    for index, key in ipairs(keys) do
+        local here = ("%s.keys[%d]"):format(what, index)
+        if type(key) ~= "table" or #key ~= 7 then fail(here .. " must be a list of seven numbers") end
+        before = number(key[1], here .. "[1]", before, LONGEST_SEQUENCE)
+        local spot = { time = before }
+        for step, axis in ipairs({ "X", "Y", "Z", "Pitch", "Yaw", "Roll" }) do
+            spot[axis] = number(key[step + 1], ("%s[%d]"):format(here, step + 1), -2 * FARTHEST, 2 * FARTHEST)
+        end
+        track.keys[index] = spot
+    end
+    return track
+end
+
+local function read_sequence(one, what)
+    local sequence = { name = name(one.name, what .. ".name"), seconds = number(one.seconds, what .. ".seconds", 0.01, LONGEST_SEQUENCE), tracks = {} }
+    local list = one.tracks
+    if type(list) ~= "table" or #list == 0 or #list > MOST_GATES then fail(what .. ".tracks must be a list with at least one entry") end
+    for index, track in ipairs(list) do
+        local here = ("%s.tracks[%d]"):format(what, index)
+        if type(track) ~= "table" then fail(here .. " must be an object") end
+        sequence.tracks[index] = read_track(track, here)
+    end
+    return sequence
 end
 
 local function unique(list, key)
@@ -193,7 +226,8 @@ function map_file.read(text)
     end)
     map.triggers = each(data, "triggers", function(one, what)
         return { event = name(one.event, what .. ".event"), place = place(one.place, what), size = size(one.size, what),
-            once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens") }
+            once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens"),
+            left = one.left and name(one.left, what .. ".left") }
     end)
     map.buttons = each(data, "buttons", read_button, MOST_THINGS)
     map.doors = each(data, "doors", function(one, what)
@@ -223,8 +257,16 @@ function map_file.read(text)
             map.gate_of[piece:lower()], map.number_of[piece:lower()] = gate.name, numbers
         end
     end
-    for _, one in ipairs(map.assets) do
-        if one.gate then add_gate(one.gate) end
+    for _, list in ipairs({ map.assets, map.lights }) do
+        for _, one in ipairs(list) do
+            if one.gate then add_gate(one.gate) end
+        end
+    end
+    map.sequences = unique(each(data, "sequences", read_sequence, MOST_SEQUENCES), "sequences")
+    for title, sequence in pairs(map.sequences) do
+        for _, track in ipairs(sequence.tracks) do
+            if not map.pivots[track.gate] then fail(("the sequence '%s' moves '%s', which is no gate with a pivot"):format(title, track.gate)) end
+        end
     end
     for _, key in ipairs({ "triggers", "buttons" }) do
         for index, one in ipairs(map[key]) do

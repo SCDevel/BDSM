@@ -71,7 +71,7 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 | `match:open_gate(name)`, `match:close_gate(name)` | opens or closes a [gate](../modding/map-files.md#gates-and-buttons) of the exported map for all players. Only the host or a solo player can do this. Returns `false` for guests or if the gate does not exist |
 | `match:is_gate_open(name)` | whether the gate is open. Guests can ask too |
 | `match:hide(name)`, `match:show(name)` | hides or shows an object of the exported map for all players. Players can walk through a hidden one. In `map.json`, such an object is written [as a gate](../modding/map-files.md#gates-and-buttons). Returns as for gates |
-| `match:move(name, options)`, `match:stop(name)`, `match:is_moving(name)` | see [Moving objects](#moving-objects) |
+| `match:move(name, options)`, `match:stop(name)`, `match:is_moving(name)`, `match:play(name, options?)`, `match:stop_playing(name)` | see [Moving objects](#moving-objects) |
 | `match:teleport(player, marker)` | takes a player to a marker of the exported map. `player` is from [`BDSM.players()`](players.md) or an event. Returns `false` for guests, for a player who is not alive, or if the marker does not exist |
 | `match:zone(name, on)` | switches a zombie zone of the exported map on or off. Zombies that are already there stay. Returns `false` for guests, in modes without zombies, or if the zone does not exist |
 | `match:is_running()` | false once another map is loaded |
@@ -99,6 +99,8 @@ Moves an object of the exported map for all players: doors, lifts, platforms. In
 `by` and `turn` count from the object's place in the map, not from where it is now: `match:move("lift", { seconds = 5 })` brings it back. A new move replaces the one before.
 
 `match:stop(name)` stops it where it is. Both return `false` for guests, or if there is no such object or it has no `pivot`. Guests can use `match:is_moving(name)` too. An object doesn't stop at walls or players.
+
+`match:play(name)` plays an [animation](../modding/map-files.md#animations) of the exported map, `match:play(name, { loop = true })` again and again. The objects stay where it ends. `match:stop_playing(name)` stops them where they are. Both return `false` for guests, or if there is no such animation.
 
 ## Zombies
 

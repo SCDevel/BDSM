@@ -65,9 +65,10 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `doors` | the game's zombie doors, with `place` and `yaw`. Players push them open, and zombies break them |
 | `boxes` | the game's weapon boxes, with `place` and `yaw`. A box gives the player a random weapon by default. Set `"loadout": true` to give the player their own loadout |
 | `markers` | places for your mod: `match:marker("desk")` returns the `place` in the game's world, the `yaw`, and the `size` if there is one |
-| `triggers` | start an [event](../api/maps-and-modes.md#events) when a living player enters the box; use `"once": false` to fire the event every time a living player enters an empty box |
+| `triggers` | start an [event](../api/maps-and-modes.md#events) when a living player enters the box; use `"once": false` to fire the event every time a living player enters an empty box. `left` is the name of an event for when the last player has left it |
 | `assets` | meshes of the game, see below |
 | `materials` | materials of the game, see below |
+| `sequences` | animations of gates with a `pivot`, see below |
 | `hide_base` | `false` keeps the game's own map loaded; it is far away, but its sun and sky can still be seen |
 
 Names and event names can be up to 64 characters long. Use only letters, digits, dots, `-` and `_`.
@@ -89,6 +90,7 @@ Zombies can walk on the map a few seconds after it was built. Unless `hide_base`
 | `place`, `radius` | in centimetres, for `point` and `spot` |
 | `outer`, `inner` | half of the angle of a `spot` in degrees |
 | `shadows` | `false` for a light without shadows |
+| `gate` | the name of a gate that the light belongs to. It is off while the gate is open, and moves with it |
 
 A `sky` also adds a daytime sky. Its light depends on the `directional` light. Once the game's own map is hidden, a map without lights is dark.
 
@@ -109,6 +111,20 @@ An open gate can't be seen, and everyone can walk through. Players who join late
 - With a `pivot`, the gate can also move: `{ "name": "lift", "pieces": ["Platform"], "pivot": [0, 0, 100] }`. It is the place that the pieces turn around, for example the hinge of a door. Your mod moves them with [`match:move`](../api/maps-and-modes.md#moving-objects). Players can stand on them.
 
 A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
+
+### Animations
+
+```json
+"sequences": [
+  { "name": "drawbridge", "seconds": 4, "tracks": [
+    { "gate": "bridge", "keys": [[0, 0, 0, 0, 0, 0, 0], [3, 0, 0, 0, -90, 0, 0], [4, 0, 0, 0, -88, 0, 0]] }
+  ] }
+]
+```
+
+An animation moves gates that have a `pivot`. Your mod starts it with [`match:play`](../api/maps-and-modes.md#moving-objects).
+
+Each entry of `keys` has the time in seconds, then how far the gate is from its place in X, Y and Z, and how far it is turned in pitch, yaw and roll. Between two entries it moves at the same speed and turns the shorter way. A map can have up to 50 animations, and a track up to 5,000 keys.
 
 ### Meshes and materials of the game
 

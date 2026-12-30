@@ -90,7 +90,8 @@ end
 ---@param map table from map_loader.build
 ---@param is_ready fun(controller: any): boolean whether a guest's computer has built the map
 ---@param act fun(trigger: table, player: table) does what a trigger does, for the player who entered
-function map_host.start(match, map, is_ready, act)
+---@param left fun(trigger: table, player: table) the last player left it
+function map_host.start(match, map, is_ready, act, left)
     if match:is_zombies() then
         core.try("the ground of the map", add_ground, match, map)
         core.try("the zombie zones of the map", add_zones, match, map)
@@ -98,7 +99,7 @@ function map_host.start(match, map, is_ready, act)
     local low, high = map_loader.place(map.low), map_loader.place(map.high)
     local next_start, away, hidden = 0, 0, false -- `away`: looks since nobody is on the game's own map
     local waited = {} -- by the name of the controller
-    local fired = {} -- triggers that a player is in, or that are done
+    local last, done = {}, {} -- who is in a trigger, and which don't start any more
     match:every(EVERY, function()
         local list, waiting = characters(), false
         for _, one in ipairs(list) do
@@ -123,13 +124,18 @@ function map_host.start(match, map, is_ready, act)
             core.try("hiding the game's own map", map_loader.hide_base)
         end
         for index, trigger in ipairs(map.triggers) do
-            if fired[index] ~= "done" then
+            if not done[index] then
                 local place, entered = map_loader.place(trigger.place), nil
                 for _, one in ipairs(list) do
                     if not entered and core.valid(one.pawn) and inside(one.pawn:K2_GetActorLocation(), place, trigger.size) then entered = one.player end
                 end
-                if entered and not fired[index] then act(trigger, entered) end
-                fired[index] = entered and (trigger.once and "done" or "in") or nil
+                if entered and not last[index] then
+                    act(trigger, entered)
+                elseif last[index] and not entered then
+                    left(trigger, last[index])
+                    done[index] = trigger.once
+                end
+                last[index] = entered
             end
         end
     end)

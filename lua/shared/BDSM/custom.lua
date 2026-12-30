@@ -202,6 +202,25 @@ function Match:stop(name)
     return rules(self) ~= nil and self.moves ~= nil and self.moves:stop(name)
 end
 
+---Plays an animation of the exported map for all players: how objects move and turn over time. Afterwards
+---they stay where it ends.
+---@param name string
+---@param options { loop: boolean? }? `loop`: again and again, until something else moves them
+---@return boolean found false for guests, and if there is no such animation
+function Match:play(name, options)
+    if type(name) ~= "string" then error("an animation has a name", 2) end
+    if options ~= nil and type(options) ~= "table" then error("the options must be a table", 2) end
+    return rules(self) ~= nil and self.moves ~= nil and self.moves:play(name, options ~= nil and options.loop == true)
+end
+
+---Stops all objects of an animation where they are now.
+---@param name string
+---@return boolean found
+function Match:stop_playing(name)
+    if type(name) ~= "string" then error("an animation has a name", 2) end
+    return rules(self) ~= nil and self.moves ~= nil and self.moves:stop_playing(name)
+end
+
 ---Whether an object of the exported map moves now. Guests can ask too.
 ---@param name string
 ---@return boolean
@@ -255,7 +274,7 @@ local function build(map)
     end
     match.built = built
     local host = match.role ~= "guest"
-    match.moves = map_moves.start(world, built, function(text) channel.tell(owner .. "/moves", text) end)
+    match.moves = map_moves.start(world, built, match, function(text) channel.tell(owner .. "/moves", text) end)
     match.things = map_things.start(world, built, host, {
         fire = act,
         changed = function() channel.tell(owner .. "/things", match.things:state()) end,
@@ -266,7 +285,10 @@ local function build(map)
         end,
     })
     if host then
-        map_host.start(match, built, function(controller) return ready[controller:GetFullName()] == true end, act)
+        map_host.start(match, built, function(controller) return ready[controller:GetFullName()] == true end, act,
+            function(trigger, player)
+                if trigger.left then fire(match, trigger.left, nil, player) end
+            end)
         return true
     end
     channel.tell(owner .. "/ready", "built")

@@ -218,7 +218,7 @@ end
 
 local CLASSES = { directional = "DirectionalLight", point = "PointLight", spot = "SpotLight", sky = "SkyLight" }
 
-local function add_light(world, light)
+local function add_light(world, light, map)
     local actor = spawn(world, "/Script/Engine." .. CLASSES[light.type], map_loader.place(light.place))
     local component = actor.LightComponent
     component:SetMobility(MOVABLE)
@@ -238,6 +238,10 @@ local function add_light(world, light)
     if light.outer then
         component:SetOuterConeAngle(light.outer)
         component:SetInnerConeAngle(math.min(light.inner, light.outer))
+    end
+    if light.gate then
+        table.insert(map.gates[light.gate], actor)
+        if map.pivots[light.gate] then attach(component, map.pivots[light.gate]) end
     end
 end
 
@@ -301,7 +305,7 @@ function map_loader.build(world, folder)
     local solid = build_pieces(world, meshes, materials, map)
     local assets = add_assets(world, map)
     if #meshes + assets == 0 then error("the game has none of the map's assets", 0) end
-    for _, light in ipairs(map.lights) do add_light(world, light) end
+    for _, light in ipairs(map.lights) do add_light(world, light, map) end
     if map.hide_base then drop_exposure() end
     print(("[BDSM] map: %d of %d pieces, %d triangles, %d of them solid, %d of %d assets, %d lights, %.1f s\n"):format(
         #meshes, found.pieces, found.triangles, solid, assets, #map.assets, #map.lights, os.clock() - started))
