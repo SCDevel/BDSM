@@ -10,6 +10,7 @@ public class BDSMDevKit : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "DeveloperSettings", "UnrealEd", "AssetDefinition" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "MaterialEditor", "MeshDescription", "StaticMeshDescription", "GLTFExporter", "Json", "ImageWrapper", "ImageCore",
 			"Landscape", "Slate", "SlateCore", "InputCore", "ToolMenus", "MessageLog", "Projects", "ContentBrowser", "Settings", "PlacementMode",
+			"LevelSequence", "MovieScene", "MovieSceneTracks", "UniversalObjectLocator",
 			"BDSMNodes", "BlueprintGraph", "Kismet", "KismetCompiler" });
 	}
 }

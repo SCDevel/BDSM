@@ -37,7 +37,14 @@
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetTextLibrary.h"
 #include "K2Node_Literal.h"
+#include "Channels/MovieSceneChannelProxy.h"
+#include "Channels/MovieSceneDoubleChannel.h"
 #include "EdGraphNode_Comment.h"
+#include "LevelSequence.h"
+#include "LevelSequenceActor.h"
+#include "MovieScene.h"
+#include "Sections/MovieScene3DTransformSection.h"
+#include "Tracks/MovieScene3DTransformTrack.h"
 #include "K2Node_Timeline.h"
 #include "K2Node_VariableGet.h"
 #include "K2Node_VariableSet.h"
@@ -803,6 +810,39 @@ namespace
 			OnClock(TEXT("K2_UnPauseTimerHandle")), PrintOf(Need(OnClock(TEXT("K2_IsTimerActiveHandle")), UEdGraphSchema_K2::PN_ReturnValue)), WaitFor(TEXT("0.6")),
 			OnClock(TEXT("K2_ClearAndInvalidateTimerHandle")), PrintOf(Need(OnClock(TEXT("K2_IsValidTimerHandle")), UEdGraphSchema_K2::PN_ReturnValue)) });
 
+		// A sequence: the ramp goes up 2 m in two seconds, then turns by 90 degrees in two more.
+		ULevelSequence* Movie = NewObject<ULevelSequence>(Make.World, TEXT("BridgeMovie"));
+		Movie->Initialize();
+		UMovieScene* Scene = Movie->GetMovieScene();
+		const FFrameRate Rate = Scene->GetTickResolution();
+		const auto At = [&](double Seconds) { return Rate.AsFrameNumber(Seconds); };
+		Scene->SetPlaybackRange(At(1), Rate.AsFrameNumber(4).Value);
+		AActor* Ramp = Make.Find(TEXT("Ramp"));
+		const FGuid Guid = Scene->AddPossessable(TEXT("Ramp"), Ramp->GetClass());
+		Movie->BindPossessableObject(Guid, *Ramp, Make.World);
+		UMovieScene3DTransformTrack* Track = Scene->AddTrack<UMovieScene3DTransformTrack>(Guid);
+		UMovieSceneSection* Section = Track->CreateNewSection();
+		Section->SetRange(TRange<FFrameNumber>::All());
+		Track->AddSection(*Section);
+		// The editor also starts with the actor's place.
+		const TPair<const TCHAR*, double> Places[] = { { TEXT("Location.X"), Ramp->GetActorLocation().X }, { TEXT("Location.Y"), Ramp->GetActorLocation().Y }, { TEXT("Rotation.Y"), Ramp->GetActorRotation().Pitch } };
+		for (const auto& Place : Places) Section->GetChannelProxy().GetChannelByName<FMovieSceneDoubleChannel>(Place.Key).Get()->SetDefault(Place.Value);
+		const auto Keys = [&](const TCHAR* Name, double First, double Last, double From, double To)
+		{
+			FMovieSceneDoubleChannel* Channel = Section->GetChannelProxy().GetChannelByName<FMovieSceneDoubleChannel>(Name).Get();
+			check(Channel);
+			Channel->AddLinearKey(At(First), From);
+			Channel->AddLinearKey(At(Last), To);
+		};
+		Keys(TEXT("Location.Z"), 1, 3, 95, 295);
+		Keys(TEXT("Rotation.Z"), 3, 5, 0, 90);
+		ALevelSequenceActor* Bridge = Make.World->SpawnActor<ALevelSequenceActor>();
+		Bridge->SetActorLabel(TEXT("Bridge"));
+		Bridge->SetSequence(Movie);
+		AActor* Lever = Make.World->SpawnActor<ABDSMButton>();
+		Lever->SetActorLabel(TEXT("lever"));
+		Make.Chain({ Make.On(TEXT("lever"), TEXT("OnUsed")), With(TEXT("PlaySequence"), TEXT("Sequence"), TEXT("Bridge")), Print(Make, TEXT("over")), With(TEXT("StopSequence"), TEXT("Sequence"), TEXT("Bridge")) });
+
 		// Movement: a button beside the first one, whose nodes go on when things have arrived.
 		AActor* Button = Make.World->SpawnActor<ABDSMButton>();
 		Button->SetActorLabel(TEXT("move"));
@@ -835,7 +875,7 @@ namespace
 		Make.Link(Make.Actor(TEXT("platform"))->GetValuePin(), Need(Move, FName(TEXT("Object"))));
 		UEdGraphNode* Light = Make.Call(UBDSMNodes::StaticClass(), TEXT("TurnLightOff"));
 		Make.Link(Make.Actor(TEXT("Floor"))->GetValuePin(), Need(Light, FName(TEXT("Light"))));
-		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
+		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
 			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
@@ -880,7 +920,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 13 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 14 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

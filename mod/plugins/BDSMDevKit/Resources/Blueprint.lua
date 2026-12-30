@@ -260,6 +260,22 @@ function B.stop(name)
     match:stop(name)
 end
 
+-- Plays a Level Sequence, and runs `node` when it is over.
+function B.play(name, seconds, loop, node)
+    local token, key = {}, "sequence " .. name -- names of objects have no space
+    moves[key] = token
+    match:play(name, { loop = loop })
+    if loop or not node then return end
+    after(seconds, function()
+        if moves[key] == token then B.run(node) end
+    end)
+end
+
+function B.stop_playing(name)
+    moves["sequence " .. name] = nil
+    match:stop_playing(name)
+end
+
 -- "/" can't be in the name of a file.
 function B.sound_at(sound, marker, distance)
     match:fire("blueprint.sound", ("%s/%s/%d"):format(sound, marker, math.floor(B.clamp(distance, 1, 1e6))))

@@ -5,6 +5,7 @@
 It needs a BDSM that is newer than 9.4.1-beta.3.
 
 - Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.
+- Animate objects with Unreal's Level Sequences, and start them with Play Sequence.
 - Lights can be hidden and shown, and can belong to a gate.
 - New events and nodes: On Left of a trigger, Get Player Location, Is Player Alive, Turn Light On and Off, Is Light On, and Play Sound At Marker.
 - Unreal's timers, Select, Multi Gate, enums and rotators work in Level Blueprints.

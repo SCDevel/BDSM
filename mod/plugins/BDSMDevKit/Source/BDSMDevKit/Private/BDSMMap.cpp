@@ -24,6 +24,7 @@
 #include "Algo/AnyOf.h"
 #include "EngineUtils.h"
 #include "LandscapeComponent.h"
+#include "LevelSequenceActor.h"
 #include "BDSMGameContent.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
@@ -34,7 +35,7 @@ namespace
 {
 	// The same limits as in BDSM: lua/shared/BDSM/map_file.lua and map_loader.lua.
 	constexpr int32 MaxPieces = 5000, MaxAssets = 5000, MaxEntries = 1000, MaxNameLength = 64;
-	constexpr int32 MaxThings = 100, MaxGates = 50, MaxGatePieces = 100, MaxButtonText = 40, MaxTitle = 40;
+	constexpr int32 MaxThings = 100, MaxGates = 50, MaxGatePieces = 100, MaxButtonText = 40, MaxTitle = 40, MaxKeys = 5000;
 	constexpr int64 MaxTriangles = 2000000, MaxSolidTriangles = 240000;
 	constexpr double Farthest = 200000, LargestScale = 100, MaxIntensity = 1e7;
 
@@ -134,17 +135,31 @@ const FString* FBDSMMap::GateOf(const AActor* Actor) const
 
 FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 {
+	TSet<const AActor*> Movers;
 	if (const ULevelScriptBlueprint* Blueprint = World->PersistentLevel->GetLevelScriptBlueprint(true))
 	{
 		const FBDSMBlueprint Own(*Blueprint);
 		Objects = Own.Objects;
-		for (const AActor* Mover : Own.Movers)
+		Movers = Own.Movers;
+	}
+	for (TActorIterator<ALevelSequenceActor> It(World); It; ++It)
+	{
+		FBDSMSequence& Own = Sequences.Emplace_GetRef(*It);
+		for (const FBDSMSequence::FTrack& Track : Own.Tracks)
 		{
-			// A gate turns around the actor that it is named after, if there is one.
-			const FString Group = Objects.Contains(Mover) ? Mover->GetActorLabel() : BDSMGateOf(Mover);
-			const AActor*& Pivot = Pivots.FindOrAdd(Group, Mover);
-			if (Mover->GetActorLabel() == Group) Pivot = Mover;
+			Movers.Add(Track.Actor);
+			if (BDSMGateOf(Track.Actor).IsEmpty()) Objects.Add(Track.Actor);
 		}
+		for (const FString& One : Own.LeftOut) LeftOut.Emplace(*It, One + TEXT(". Only movements of meshes, game assets and lights are exported"));
+		if (Own.Tracks.IsEmpty()) LeftOut.Emplace(*It, TEXT("moves nothing that can be exported"));
+		else if (It->PlaybackSettings.bAutoPlay) LeftOut.Emplace(*It, TEXT("is set to Auto Play, but only starts with the node Play Sequence"));
+	}
+	for (const AActor* Mover : Movers)
+	{
+		// A gate turns around the actor that it is named after, if there is one.
+		const FString Group = Objects.Contains(Mover) ? Mover->GetActorLabel() : BDSMGateOf(Mover);
+		const AActor*& Pivot = Pivots.FindOrAdd(Group, Mover);
+		if (Mover->GetActorLabel() == Group) Pivot = Mover;
 	}
 	TArray<AActor*> Spawns;
 	for (TActorIterator<AActor> It(World); It; ++It)
@@ -180,7 +195,7 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 void FBDSMMap::AddActor(AActor* Actor)
 {
 	// The Level Blueprint is an actor too, and is translated instead.
-	if (Actor->IsEditorOnly() || Actor->HasAnyFlags(RF_Transient) || Actor->IsA<ALevelScriptActor>()) return;
+	if (Actor->IsEditorOnly() || Actor->HasAnyFlags(RF_Transient) || Actor->IsA<ALevelScriptActor>() || Actor->IsA<ALevelSequenceActor>()) return;
 	const ABrush* Brush = Cast<ABrush>(Actor);
 	if (Brush && !Brush->IsVolumeBrush())
 	{
@@ -398,7 +413,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		CheckName(Actor);
 		bool bTaken = Groups.Contains(Object->GetActorLabel());
 		for (TActorIterator<AActor> It(World); It && !bTaken; ++It) bTaken = BDSMGateOf(*It) == Object->GetActorLabel();
-		if (bTaken) Error(TEXT("is hidden, shown or moved by the Level Blueprint, and needs a name that no other such object or gate has"), Actor);
+		if (bTaken) Error(TEXT("is hidden, shown or moved, and needs a name that no other such object or gate has"), Actor);
 		Groups.Add(Object->GetActorLabel(), Object);
 	}
 	for (const TPair<FString, const AActor*>& One : Pivots) CheckPlace(const_cast<AActor*>(One.Value));
@@ -409,7 +424,28 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 		const bool bFixed = It->IsA<ABDSMActor>() && !It->IsA<ABDSMGameAsset>();
 		if (bFixed || GroupOf(*It) != GroupOf(Carrier))
 			Warning(FString::Printf(TEXT("is attached to %s, which moves, but does not move along: %s"), *Carrier->GetActorLabel(),
-				bFixed ? TEXT("only meshes, game assets and lights do") : TEXT("it belongs to a gate, or a node of the Level Blueprint uses it")), *It);
+				bFixed ? TEXT("only meshes, game assets and lights do") : TEXT("it belongs to a gate, or the Level Blueprint or a Level Sequence uses it")), *It);
+	}
+	CheckCount(Sequences.Num(), TEXT("Level Sequences"), MaxGates);
+	TSet<FString> Titles;
+	for (const FBDSMSequence& One : Sequences)
+	{
+		if (One.Tracks.IsEmpty()) continue;
+		bool bKnown;
+		CheckName(One.Actor);
+		Titles.Add(One.Actor->GetActorLabel(), &bKnown);
+		if (bKnown) Error(TEXT("has the same name as another Level Sequence"), One.Actor);
+		if (One.Seconds < 0.01 || One.Seconds > 3600) Error(TEXT("must take up to an hour"), One.Actor);
+		TSet<FString> Moved;
+		for (const FBDSMSequence::FTrack& Track : One.Tracks)
+		{
+			Moved.Add(GroupOf(Track.Actor), &bKnown);
+			if (bKnown) Error(FString::Printf(TEXT("moves %s twice, or two actors of the same gate"), *Track.Actor->GetActorLabel()), One.Actor);
+			if (Track.Keys.Num() > MaxKeys) Error(FString::Printf(TEXT("has too many movements of %s; make it shorter"), *Track.Actor->GetActorLabel()), One.Actor);
+			if (Algo::AnyOf(Track.Keys, [](const FBDSMSequence::FKey& Key) { return Key.Offset.GetAbsMax() > 2 * Farthest; }))
+				Error(FString::Printf(TEXT("moves %s more than 4 km away"), *Track.Actor->GetActorLabel()), One.Actor);
+			if (GetCarrier(Track.Actor)) Warning(FString::Printf(TEXT("moves %s, which is attached to something that moves too; the game adds only the movement of the sequence"), *Track.Actor->GetActorLabel()), One.Actor);
+		}
 	}
 	for (const TPair<FString, TArray<FString>>& Gate : Gates)
 	{
@@ -621,6 +657,29 @@ bool FBDSMMap::WriteJson(const FString& File) const
 		Json->WriteRawJSONValue(TEXT("scale"), List(Asset->GetActorScale3D()));
 		Json->WriteValue(TEXT("solid"), Asset->bSolid);
 		if (const FString* Gate = GateOf(Asset)) Json->WriteValue(TEXT("gate"), *Gate);
+	});
+	Each(TEXT("sequences"), Sequences.FilterByPredicate([](const FBDSMSequence& One) { return !One.Tracks.IsEmpty(); }), [&](const FBDSMSequence& One)
+	{
+		Name(One.Actor);
+		Json->WriteRawJSONValue(TEXT("seconds"), Number(One.Seconds));
+		Json->WriteArrayStart(TEXT("tracks"));
+		for (const FBDSMSequence::FTrack& Track : One.Tracks)
+		{
+			TArray<FString> Keys;
+			const AActor* const* Pivot = Pivots.Find(GroupOf(Track.Actor));
+			// From the actor to what its gate turns around, if that is another one.
+			const FVector Arm = Pivot ? (*Pivot)->GetActorLocation() - Track.Actor->GetActorLocation() : FVector::ZeroVector;
+			for (const FBDSMSequence::FKey& Key : Track.Keys)
+			{
+				const FString Offset = List(Key.Offset + Key.Turn.RotateVector(Arm) - Arm), Turn = List(Key.Turn);
+				Keys.Add(FString::Printf(TEXT("[%s, %s, %s]"), *Number(Key.Time), *Offset.Mid(1, Offset.Len() - 2), *Turn.Mid(1, Turn.Len() - 2)));
+			}
+			Json->WriteObjectStart();
+			if (const FString* Gate = GateOf(Track.Actor)) Json->WriteValue(TEXT("gate"), *Gate);
+			Json->WriteRawJSONValue(TEXT("keys"), TEXT("[") + FString::Join(Keys, TEXT(", ")) + TEXT("]"));
+			Json->WriteObjectEnd();
+		}
+		Json->WriteArrayEnd();
 	});
 	Each(TEXT("materials"), GetGameMaterials(), [&](const TPair<FString, FString>& One)
 	{

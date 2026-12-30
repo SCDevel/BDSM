@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "BDSMSequence.h"
 
 class AActor;
 class ABDSMBox;
@@ -49,7 +50,7 @@ private:
 		TArray<AActor*> Spawns;
 	};
 
-	/** The gate that an actor belongs to; its own name if a node of the Level Blueprint hides, shows or moves it; or what it is attached to, if that moves. */
+	/** The gate that an actor belongs to; its own name if a node of the Level Blueprint or a Level Sequence uses it; or what it is attached to, if that moves. */
 	FString GroupOf(const AActor* Actor) const;
 	/** The nearest actor above this one that moves, or nullptr. */
 	const AActor* GetCarrier(const AActor* Actor) const;
@@ -73,9 +74,10 @@ private:
 	TArray<AActor*> Homeless; // zombie spawns outside of all zones
 	TArray<ABDSMGameAsset*> Assets;
 	TArray<ULightComponentBase*> Lights;
+	TArray<FBDSMSequence> Sequences;
 	TArray<TPair<AActor*, FString>> LeftOut; // what isn't exported, and why
 	TSet<FString> Names;
-	TSet<const AActor*> Objects; // that the Level Blueprint hides, shows or moves
+	TSet<const AActor*> Objects; // that the Level Blueprint hides, shows or moves, or a Level Sequence moves
 	TMap<FString, const AActor*> Pivots; // the groups that can move, and the actor whose centre they turn around
 	TMap<FString, TArray<FString>> Gates; // the pieces of each, and of each object
 };

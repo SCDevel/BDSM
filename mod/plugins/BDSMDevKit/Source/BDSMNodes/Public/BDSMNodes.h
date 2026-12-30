@@ -68,6 +68,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM|Movement", meta = (BDSMLua = "match:is_moving({Object})", BDSMMover = "Object"))
 	static bool IsObjectMoving(AActor* Object) { return false; }
 
+	/**
+	 * Plays a Level Sequence of the level for all players. Only movements of meshes, game assets and lights are exported. They stay where it ends.
+	 * Completed runs when it is over, but not if it loops, or was started again or stopped before.
+	 * @param Sequence   the actor of the Level Sequence: drag the sequence from the Content Browser into the level
+	 */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (Latent, LatentInfo = "Info", BDSMLua = "B.play({Sequence}, {@seconds}, {bLoop}, {@then})", BDSMSequence = "Sequence"))
+	static void PlaySequence(AActor* Sequence, FLatentActionInfo Info, bool bLoop = false) {}
+
+	/** Stops a Level Sequence. What it moved stays where it is now; Move Object Back takes something to its place in the level. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Movement", meta = (BDSMLua = "B.stop_playing({Sequence})", BDSMSequence = "Sequence"))
+	static void StopSequence(AActor* Sequence) {}
+
 	/** Turns a light of the level on for all players. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Lights", meta = (BDSMLua = "match:show({Light})", BDSMLight = "Light"))
 	static void TurnLightOn(AActor* Light) {}

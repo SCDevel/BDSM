@@ -32,6 +32,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 |---|---|
 | Open Gate, Close Gate, Is Gate Open | a [gate](../README.md#gates): an actor with the tag `Gate` |
 | Move Object, Move Object Back, Stop Object, Is Object Moving | see [Moving objects](#moving-objects) |
+| Play Sequence, Stop Sequence | see [Animations](#animations) |
 | Hide Object, Show Object | a mesh, game asset or light of the level. Players can walk through a hidden one. To have it hidden at first, use Hide Object after Event BeginPlay |
 | Show Message, Show Message To Player | a text at the top of the screen of all players, or of one, for three seconds |
 | Get Players, Get Number Of Players, Get Player Name | who is in the game, without bots |
@@ -50,10 +51,21 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 
 - **Offset** and **Turn** count from the object's place in the level, not from where it is now. An Offset of 0 is its place in the level, and **Move Object Back** takes it there.
 - It turns around its own pivot. For a door, set the pivot to the hinge in Unreal's modelling tools, or attach the door to a small mesh at the hinge and move that one.
-- It always turns the shorter way. For more than half a turn, use several nodes.
+- It always turns the shorter way. For more than half a turn, use several nodes or a [Level Sequence](#animations).
 - What is attached to the object in the Outliner moves along: meshes, game assets and lights. Buttons, triggers and markers stay where they are.
 - **Completed** runs when it has arrived. If another node moves or stops it before that, it doesn't run.
 - It doesn't stop at walls or players.
+
+### Animations
+
+For a movement with several steps, build it on Unreal's own timeline:
+
+1. **Cinematics** > **Add Level Sequence** in the toolbar. Its actor is then in the level.
+2. In the Sequencer, add the objects with **Track** > **Actor To Sequencer**, and set keys for their **Transform**.
+3. Close the Sequencer before you export, so that everything is back in its place.
+4. Drag the actor of the sequence from the Outliner into the Level Blueprint, and connect it to **Play Sequence**.
+
+The export writes the movement of meshes, game assets and lights: place and rotation, but not scale. Everything else in a sequence is left out, and the check names it: cameras, sounds, visibility, characters. The objects stay where the sequence ends; **Move Object Back** takes them to their place in the level. A map can have up to 50 sequences.
 
 Players can be kept in variables and lists, and compared. **Is Valid** tells whether a player is still in the game.
 
@@ -70,7 +82,7 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 ## What doesn't work
 
 - Event Tick: for something that is done again and again, use **Set Timer by Event** with **Looping**.
-- Timelines: use [Move Object](#moving-objects).
+- Timelines: use [Move Object](#moving-objects) or a [Level Sequence](#animations).
 - Input, casts, physics, widgets, sets, maps and structures other than Vector and Rotator.
 - Blueprints of your own actors. Only the Level Blueprint is translated, and the folder `Content/Blueprints` is not exported.
 - Events of other actors than those above.

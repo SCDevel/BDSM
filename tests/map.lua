@@ -16,7 +16,19 @@ check("the trigger", map.triggers[1].left, "crossed.left")
 check("the panel only hides", map.pivots.Panel, nil)
 check("the platform", map.gate_of.platform, "Platform")
 check("the lamp on the platform", map.gate_of.nocol_lamp, "Platform")
-check("the ramp", map.gate_of.ramp, nil)
+check("the ramp, which a sequence moves", map.gate_of.ramp, "Ramp")
+check("the floor", map.gate_of.floor, nil)
 for _, light in ipairs(map.lights) do check("the light " .. light.type, light.gate, light.type == "point" and "Platform" or light.type == "directional" and "Sun" or nil) end
+-- The ramp goes up 2 m in two seconds, then turns by 90 degrees in two more.
+local bridge = map.sequences.Bridge
+check("the sequence", bridge and ("%g seconds, %d track, %s"):format(bridge.seconds, #bridge.tracks, bridge.tracks[1].gate), "4 seconds, 1 track, Ramp")
+if bridge then
+    local function spot(key) return ("%g: %.0f %.0f %.0f, %.0f %.0f %.0f"):format(key.time, key.X, key.Y, key.Z, key.Pitch, key.Yaw, key.Roll):gsub("%-0", "0") end
+    local keys = bridge.tracks[1].keys
+    check("the number of its keys", #keys, 3)
+    check("its start", spot(keys[1]), "0: 0 0 0, 0 0 0")
+    check("its middle", spot(keys[2]), "2: 0 0 200, 0 0 0")
+    check("its end", spot(keys[#keys]), "4: 0 0 200, 0 90 0")
+end
 print(wrong == 0 and "The map of Nodes is right" or wrong .. " mistakes in the map of Nodes")
 os.exit(wrong == 0)

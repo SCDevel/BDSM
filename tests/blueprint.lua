@@ -162,6 +162,8 @@ if not arg[2] or arg[2] == "Nodes" then
         local by, turn = to.by or { X = "-" }, to.turn or { Yaw = "-" }
         note("move", name, by.X, by.Z or "-", turn.Yaw, to.seconds, tostring(to.smooth))
     end
+    function match:play(name, options) note("play", name, tostring(options.loop)) end
+    function match:stop_playing(name) note("stop playing", name) end
     function match:stop(name) note("stop", name) end
     function match:is_moving(name) return name == "Platform" end
     function match:fire(name, value) note("fire", name, value) if events[name] then events[name]({ match = self, name = name, value = value }) end end
@@ -191,6 +193,10 @@ if not arg[2] or arg[2] == "Nodes" then
     events["crossed.left"]({ match = match, player = ann() })
     events.watch({ match = match, player = ann() })
     pass(5000)
+    events.lever({ match = match, player = ann() })
+    pass(3900)
+    note("still playing")
+    pass(1000)
     os.clock = real
     local guest = { role = "guest", is_running = function() return true end }
     map.on_start(guest)
@@ -207,6 +213,7 @@ if not arg[2] or arg[2] == "Nodes" then
         "print X=5.000 Y=6.000 Z=7.000", "print true", "hide Sun", "print false", "show Sun", "fire blueprint.sound bell.wav/platform/1000", "volume 0.75",
         "sound my-map/map/sounds/bell.wav",
         "print tick", "print later", "print tick", "print tick", "print true", "print true", "print tick", "print false",
+        "play Bridge false", "still playing", "print over", "stop playing Bridge",
         "sound my-map/map/sounds/bell.wav",
     }
     for index = 1, math.max(#wanted, #done) do

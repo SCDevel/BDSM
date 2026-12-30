@@ -5,6 +5,7 @@
 #include "BDSMBlueprintFunctions.h"
 #include "BDSMMap.h"
 #include "BDSMNodes.h"
+#include "BDSMSequence.h"
 #include "BlueprintCompilationManager.h"
 #include "Components/LightComponentBase.h"
 #include "Components/StaticMeshComponent.h"
@@ -49,6 +50,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "KismetCompiler.h"
+#include "LevelSequenceActor.h"
 #include "Misc/FileHelper.h"
 #include "UObject/TextProperty.h"
 
@@ -63,7 +65,7 @@ namespace
 	{
 		const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
 		if (Event && Event->GetFunctionName() == TEXT("ReceiveTick")) return TEXT("can't be used in Bodycam. For something that is done again and again, use Set Timer by Event after Event BeginPlay");
-		if (Node->IsA<UK2Node_Timeline>()) return TEXT("can't be used in Bodycam. To move something, use Move Object");
+		if (Node->IsA<UK2Node_Timeline>()) return TEXT("can't be used in Bodycam. To move something, use Move Object, or a Level Sequence with Play Sequence");
 		return NotSupported;
 	}
 
@@ -633,6 +635,13 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			const FString Next = Go(Node->FindPin(FSchema::PN_Then, EGPD_Output), Scope);
 			return Next.IsEmpty() ? FString(TEXT("nil")) : FString::Printf(TEXT("function() return %s end"), *Next);
 		}
+		if (Name == TEXT("@seconds"))
+		{
+			const FPlacedPin Source = Follow(Node->FindPin(TEXT("Sequence")), Scope);
+			const UK2Node_Literal* Literal = Source.Pin ? Cast<UK2Node_Literal>(Source.Pin->GetOwningNode()) : nullptr;
+			const ALevelSequenceActor* Actor = Literal ? Cast<ALevelSequenceActor>(Literal->GetObjectRef()) : nullptr;
+			return NumberText(Actor ? FBDSMSequence::GetLength(*Actor) : 0);
+		}
 		const bool bDefault = Name.StartsWith(TEXT("@"));
 		const UEdGraphPin* Pin = Node->FindPin(FName(*Name.RightChop(bDefault ? 1 : 0)));
 		if (!Pin)
@@ -646,7 +655,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 			Type.ContainerType = EPinContainerType::None;
 			return Default(Type);
 		}
-		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
+		for (const TCHAR* Kind : { TEXT("BDSMGate"), TEXT("BDSMObject"), TEXT("BDSMMover"), TEXT("BDSMLight"), TEXT("BDSMSequence"), TEXT("BDSMZone"), TEXT("BDSMMarker"), TEXT("BDSMSound") })
 		{
 			if (bOwn && Function->GetMetaData(Kind) == Name) return Thing(Kind, Pin, Scope);
 		}
@@ -803,6 +812,10 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 		if (!Gate.IsEmpty()) return Wrong(FString::Printf(TEXT("can't have %s, because it belongs to a gate; use Open Gate and Close Gate"), *Label));
 		Objects.Add(Actor);
 		return Quoted(Label);
+	}
+	if (Kind == TEXT("BDSMSequence"))
+	{
+		return Actor && Actor->IsA<ALevelSequenceActor>() ? Quoted(Label) : Wrong(TEXT("needs a Level Sequence: drag it from the Content Browser into the level, then its actor from there into this graph, and connect it"));
 	}
 	const bool bZone = Kind == TEXT("BDSMZone");
 	if (!Actor || !Actor->IsA(bZone ? ABDSMZombieZone::StaticClass() : ABDSMMarker::StaticClass()))
