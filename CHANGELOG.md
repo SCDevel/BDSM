@@ -4,6 +4,7 @@
 
 - For authors: objects of an imported map can move and turn for all players, such as doors, lifts and platforms, with `match:move`. Players can stand on them. See [Moving objects](docs/api/maps-and-modes.md#moving-objects).
 - For authors: imported maps can have animations of such objects, lights that belong to a gate and can be switched off, and an event for when the last player leaves a trigger. They can also show Bodycam's own characters with its animations. See [Map files](docs/modding/map-files.md).
+- Prepared for the next BDSM DevKit: a map can be installed from Unreal, also while the game is closed.
 
 ## 9.4.1-beta.3
 

@@ -29,6 +29,10 @@ const NAME_PLACEHOLDER: &str = "project-name";
 const TEMPLATES: &str = "templates";
 /// In a project: the hash of the mod that was made of it last.
 const INSTALLED: &str = ".installed";
+/// In a project: Unreal asks to install it. If that failed, the file says why.
+const REQUESTED: &str = ".install";
+/// What the file begins with then.
+const FAILED: &str = "failed: ";
 
 /// Changes to a manifest. What is left out stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -278,6 +282,56 @@ fn copy_template(source: &Path, target: &Path, id: &ModId, name: &str) -> Result
 ///
 /// Returns an error if the project can't be used as a mod, or a file can't be written.
 pub fn install(folder: &Path, places: &Places) -> Result<InstalledMod> {
+    let result = install_copy(folder, places);
+    // Unreal waits for this answer. Without one, it only says so.
+    let request = folder.join(REQUESTED);
+    if request.exists() {
+        let _ = match &result {
+            Ok(_) => std::fs::remove_file(request),
+            Err(error) => std::fs::write(request, format!("{FAILED}{error:#}")),
+        };
+    }
+    result
+}
+
+/// Installs the projects for which Unreal asked while the game was closed. `on_new` is called
+/// before a mod is installed that there was none of.
+///
+/// # Errors
+///
+/// Returns an error if the projects can't be listed.
+pub fn install_requested(
+    places: &Places,
+    on_new: impl Fn(&ModId) -> Result<()>,
+) -> Result<Vec<(ModId, Result<InstalledMod>)>> {
+    let mut results = Vec::new();
+    let entries = match std::fs::read_dir(&places.projects) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(results),
+        Err(error) => return Err(error).context("could not list the projects"),
+    };
+    for entry in entries {
+        let folder = entry?.path();
+        let asked = std::fs::read_to_string(folder.join(REQUESTED));
+        if !asked.is_ok_and(|text| !text.starts_with(FAILED)) {
+            continue;
+        }
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let Ok(id) = name.parse::<ModId>() else {
+            continue;
+        };
+        let result = if places.mod_of(&id).is_none() {
+            on_new(&id)
+        } else {
+            Ok(())
+        }
+        .and_then(|()| install(&folder, places));
+        results.push((id, result));
+    }
+    Ok(results)
+}
+
+fn install_copy(folder: &Path, places: &Places) -> Result<InstalledMod> {
     let id = mods::load_one(folder)?.manifest.id;
     let mark = folder.join(INSTALLED);
     let made = std::fs::read_to_string(&mark).unwrap_or_default();
@@ -530,6 +584,39 @@ mod tests {
         install(&folder, &places).unwrap();
         restart(&places);
         assert_eq!(share::list_backups(&places.installed.backups).len(), 1);
+    }
+
+    #[test]
+    fn what_unreal_asks_for_is_installed_once() {
+        let (_root, places) = places();
+        let new = std::cell::RefCell::new(Vec::new());
+        let ask = || {
+            install_requested(&places, |id| {
+                new.borrow_mut().push(id.to_string());
+                Ok(())
+            })
+            .unwrap()
+        };
+        assert!(ask().is_empty(), "there are no projects");
+        let folder = make(&places, "hud").unwrap();
+        make(&places, "other").unwrap();
+        let request = folder.join(REQUESTED);
+        std::fs::write(&request, "").unwrap();
+        let results = ask();
+        assert!(results.len() == 1 && results[0].1.is_ok() && !request.exists());
+        assert!(ask().is_empty());
+        restart(&places);
+        assert!(places.installed.mods.join("hud").exists());
+        assert!(!places.installed.mods.join("hud").join(REQUESTED).exists());
+
+        // The next one is an update. A mistake is told, and not tried again and again.
+        std::fs::write(&request, "").unwrap();
+        std::fs::write(folder.join(MANIFEST), "id = 1").unwrap();
+        assert!(ask()[0].1.is_err());
+        let why = std::fs::read_to_string(&request).unwrap();
+        assert!(why.starts_with(FAILED), "{why}");
+        assert!(ask().is_empty());
+        assert_eq!(*new.borrow(), ["hud"]);
     }
 
     #[test]

@@ -383,6 +383,9 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     let build = game.build.as_deref().unwrap_or("unknown");
     tracing::info!(exe = %game.exe.display(), build, "found Bodycam");
     std::fs::create_dir_all(layout.mods()).context("could not create the mods folder")?;
+    if install_requested(&layout) {
+        config = Config::load(&layout.config())?;
+    }
     put_mods_in_place(&layout)?;
     if bundle.is_some()
         && renames::apply(
@@ -1289,6 +1292,27 @@ fn current_settings(
         name,
         options,
     }
+}
+
+/// Installs the projects for which Unreal asked while the game was closed. Returns whether there
+/// were any.
+fn install_requested(layout: &Layout) -> bool {
+    let results = projects::install_requested(&layout.places(), |id| {
+        // As all new mods; see stay_off_if_new.
+        config::save(&layout.config(), &Change::Enabled(id.clone(), false))?;
+        Ok(())
+    });
+    let results = results.unwrap_or_else(|error| {
+        tracing::warn!("{error:#}");
+        Vec::new()
+    });
+    for (id, result) in &results {
+        match result {
+            Ok(_) => tracing::info!(%id, "installed the project, as Unreal asked"),
+            Err(error) => tracing::warn!(%id, "could not install the project: {error:#}"),
+        }
+    }
+    !results.is_empty()
 }
 
 /// Finishes what the player chose for mods while the game was running, and removes
