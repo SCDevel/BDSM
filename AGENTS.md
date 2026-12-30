@@ -16,7 +16,7 @@
 - after a change of a level: unreal/export.sh <level>, no errors
 - after a change of the plugin: unreal/build.sh, then unreal/check.sh
 - C++ that users need: also for Blueprints (UFUNCTION, UPROPERTY)
-- Blueprints and C++ of a level don't run in the game; logic goes in the mod's Scripts/main.lua
+- a map's Level Blueprint is translated into Scripts/blueprint.lua at export; other Blueprints and C++ don't run in the game
 - text in the editor: clear, concise, professional
 - branch devkit of the BDSM repo, checked out in BDSM/devkit; BDSM itself is the branch main, in BDSM/main; never merge the two
 - release: a new VersionName in the .uplugin with a section in CHANGELOG.md publishes devkit-<version> on push; ask first

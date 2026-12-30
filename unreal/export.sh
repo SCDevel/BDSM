@@ -15,8 +15,9 @@ case $1 in
         if [ -n "$2" ]; then args=("${export[@]}" "-Mod=$(realpath -m "$2")"); else args=(-nullrhi); fi ;;
     *) project=$(realpath "$1"/*.uproject) level=/Game/Levels/Map args=("${export[@]}" -Export) ;;
 esac
+# Without -notracethreading, about 1 of 10 starts crashes in the thread of Unreal's profiler.
 "$UE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$project" -run=BDSMMap "-Map=$level" "${args[@]}" \
-    -unattended -nosplash -nosound "-abslog=$log" >/dev/null 2>&1
+    -unattended -notracethreading -nosplash -nosound "-abslog=$log" >/dev/null 2>&1
 grep -o 'LogBDSM: .*' "$log" | sed -E 's/^LogBDSM: (Display: |Error: )?//'
 grep -Eq 'LogBDSM: Display: RESULT: (exported|fine)' "$log" || { echo "Not successful. The full log is $log"; exit 1; }
 rm "$log"

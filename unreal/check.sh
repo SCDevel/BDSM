@@ -6,13 +6,12 @@ fail() { echo "FAILED: $*"; exit 1; }
 ../scripts/check-files.sh || exit 1
 out=$(mktemp -d) || exit 1
 trap 'rm -r "$out"' EXIT
-./export.sh /Game/Example/Example "$out/example-map" &
-example=$!
+# One Unreal at a time: two need more memory than many computers have free.
+./export.sh /Game/Example/Example "$out/example-map" || fail "the example can't be exported"
 # A new project, as the DEVKIT page makes it.
 new=$out/projects/check-map
 ./new.sh "$new" || fail "no project can be made"
 ./export.sh "$new"; project=$?
-wait $example || fail "the example can't be exported"
 for file in mod.toml Scripts/main.lua map/map.glb map/map.json; do [ -s "$out/example-map/$file" ] || fail "no $file"; done
 [ $project = 0 ] || fail "a new project can't be exported"
 for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file in a new project"; done
@@ -20,9 +19,9 @@ for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file i
 if command -v lua >/dev/null; then
     log=$out/blueprints.log
     "${UE:-$HOME/UnrealEngine/5.7.4}/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PWD/Development.uproject" -run=MakeBlueprints \
-        -unattended -nosplash -nosound -nullrhi "-abslog=$log" >/dev/null 2>&1 \
+        -unattended -notracethreading -nosplash -nosound -nullrhi "-abslog=$log" >/dev/null 2>&1 \
         || { grep -o 'LogTests: .*' "$log"; fail "the test Blueprints have mistakes"; }
-    lua ../tests/blueprint.lua Saved/Blueprints || fail "a script does something else than its Blueprint"
+    (cd .. && lua tests/blueprint.lua unreal/Saved/Blueprints) || fail "a script does something else than its Blueprint"
 fi
 # With BDSM's branch main next to this folder, its own reader decides.
 bdsm=${BDSM:-../../main}
