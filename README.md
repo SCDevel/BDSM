@@ -51,7 +51,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 1. Make a project with one of these templates, and select **UNREAL**. The level is `Content/Levels/Map`:
    - **Unreal: map** is a small yard with walls, lights, player and zombie spawns, a button and a gate.
-   - **Unreal: zombies map** has two rooms. A button opens a sliding door to the second one, turns its light on and lets zombies appear there. The Level Blueprint has comments.
+   - **Unreal: zombies map** is a facility with two floors, an elevator and a courtyard, made of Bodycam's own assets. Players start generators to open the next areas. The Level Blueprint has comments. The assets are boxes of the right size, with their pictures once you have made [previews](#bodycams-meshes-and-materials).
 2. Change it as you like. Add meshes, materials and lights. Right-click the place in the level and choose **Add BDSM Item**, or drag an item from the category **BDSM** in **Place Actors** (**Window** > **Place Actors**):
 
 | Actor | |
@@ -61,12 +61,12 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Zombie Zone | zombies appear while a player is in this box |
 | BDSM Zombie Spawn | where zombies spawn. Place it inside a zombie zone and out of players' sight |
 | BDSM Trigger | starts an event in the Level Blueprint or your script when a player enters |
-| BDSM Button | starts an event when a player uses it with the interaction key; it can't be seen, so place it on a mesh |
+| BDSM Button | starts an event when a player uses it with the interaction key; it can't be seen, so place it on a mesh. Attach it to a mesh that moves, and it moves along |
 | BDSM Weapon Box | the game's box with a random weapon, or with the player's loadout |
 | BDSM Zombie Door | the game's door; players push it open, and zombies break it |
 | BDSM Marker | a place for the Level Blueprint or your script, such as the target of a teleport |
 | BDSM Walkable Box | limits where zombies can walk. If you add no walkable boxes, zombies can walk anywhere on the map. |
-| BDSM Game Asset | one of Bodycam's own meshes |
+| BDSM Game Asset | one of Bodycam's own meshes. **Repeat** puts it next to itself along its X, Y and Z, for floors, walls and rows; **Step** is the distance, or 0 for side by side |
 | BDSM Character | one of Bodycam's own [characters](#characters) or other animated meshes |
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.

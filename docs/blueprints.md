@@ -25,6 +25,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | On Left, of a BDSM Trigger | the last player left; gives the player. If the trigger works only once, so does this |
 | On Used, of a BDSM Button | a player used it; gives the player |
 | On Player Joined, On Player Left, of BDSM Map Settings | another player joined or left; gives the player or the name. Those who were there from the start are not announced |
+| On Wave Started, of BDSM Map Settings | a new wave of zombies has started; gives its number |
 
 ## Nodes of BDSM
 
@@ -41,6 +42,9 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Teleport Player | takes a living player to a BDSM Marker, whose centre is at their feet |
 | Play Sound For All | plays a WAV file for all players. Put it into the folder `Sounds` of your project, then choose it in the node |
 | Play Sound At Marker | the same at a BDSM Marker. The farther away a player is, the quieter it is; it doesn't change while it plays |
+| Lock Button, Unlock Button | nobody can use a locked button, and its text disappears. Unlock Button also makes one usable again that works only once |
+| Set Button Text | the text of a button, up to 40 characters |
+| Get Current Wave | the number of the wave, or 0 before the first one and in other modes |
 | Turn Light On, Turn Light Off, Is Light On | a light of the level |
 | Switch Zone On, Switch Zone Off | a BDSM Zombie Zone. Zombies that are already there stay |
 | Get Marker Place | where a marker is in the game's world |
@@ -53,7 +57,7 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 - **Offset** and **Turn** count from the object's place in the level, not from where it is now. An Offset of 0 is its place in the level, and **Move Object Back** takes it there.
 - It turns around its own pivot. For a door, set the pivot to the hinge in Unreal's modelling tools, or attach the door to a small mesh at the hinge and move that one.
 - It always turns the shorter way. For more than half a turn, use several nodes or a [Level Sequence](#animations).
-- What is attached to the object in the Outliner moves along: meshes, game assets, characters and lights. Buttons, triggers and markers stay where they are.
+- What is attached to the object in the Outliner moves along: meshes, game assets, characters, lights and buttons. Triggers and markers stay where they are.
 - **Completed** runs when it has arrived. If another node moves or stops it before that, it doesn't run.
 - It doesn't stop at walls or players.
 
@@ -82,7 +86,7 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 
 ## Recipes
 
-Drag the actors from the Outliner into the graph, and connect them to the nodes that need them. The template **Unreal: zombies map** has the first recipe with all its nodes.
+Drag the actors from the Outliner into the graph, and connect them to the nodes that need them. The template **Unreal: zombies map** has the elevator and the generators with all their nodes.
 
 **Door with a button.** Place a BDSM Button next to the door, and right-click in the graph while it is selected to add its **On Used** event.
 
@@ -96,6 +100,22 @@ Drag the actors from the Outliner into the graph, and connect them to the nodes 
 2. **Move Object**: the platform, Offset `0, 0, 400`, 4 seconds → **Delay**, 3 seconds → **Move Object Back**, 4 seconds.
 
 The trigger stays at the bottom, so players there call the lift.
+
+**Elevator with a button inside.** A cabin, a BDSM Button on its wall, a door on each floor, and a BDSM Button next to each door as a call button. Attach the button in the cabin to the cabin: drag it onto the cabin in the Outliner. Turn off **Once** of all three.
+
+1. The On Used of each button → a **Custom Event**, Ride.
+2. Ride → **Lock Button** for all three, so that nobody can use them on the way. They disappear.
+3. **Branch** with a Boolean variable, Lift Up. If it is false: **Move Object Back**: the lower door → **Move Object**: the cabin, Offset `0, 0, 400`, 5 seconds → **Move Object**: the upper door, Offset `0, 150, 0` → set Lift Up to true. If it is true, the same the other way, with **Move Object Back** for the cabin.
+4. **Set Button Text** of the button in the cabin: GO UP or GO DOWN → **Unlock Button**: that one, and the call button on the floor where the cabin is not.
+
+Each Move Object goes on when the movement is over, so the doors only open when the cabin is there. Leave no gap between the cabin and the floor: zombies don't cross 35 cm.
+
+**Generator from a wave on.** A BDSM Button with the text GENERATOR 2: FROM WAVE 2 and **Once** off, and a light.
+
+1. Event BeginPlay → **Turn Light Off**.
+2. On Used → **Branch** with **Get Current Wave** >= 2. If it is false → **Show Message**. If it is true → **Lock Button** → **Turn Light On** → **Open Gate**.
+3. Select BDSM Map Settings and add its event **On Wave Started** → **Switch on Int** with Wave: at 2 → **Set Button Text**: START GENERATOR 2.
+4. To let it stop later: in On Wave Started → **Branch** with **Random Bool** → **Turn Light Off** → **Set Button Text** → **Unlock Button**.
 
 **Alarm.** A red light, a BDSM Marker and a WAV file in the folder `Sounds`.
 

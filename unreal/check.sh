@@ -19,7 +19,7 @@ for file in map/map.glb map/map.json; do [ -s "$new/$file" ] || fail "no $file i
 [ -f "$new/.install" ] && [ "$(cat "$out/data/devkit/install.txt")" = check-map ] || fail "BDSM is not asked to install a project"
 zombies=$out/projects/check-zombies
 ./new.sh "$zombies" unreal-zombies && ./export.sh "$zombies" || fail "the template for zombies can't be exported"
-grep -q 'match:zone("storage", true)' "$zombies/Scripts/blueprint.lua" || fail "the template for zombies has no Level Blueprint"
+grep -q 'match:open_gate("gate_exit")' "$zombies/Scripts/blueprint.lua" || fail "the template for zombies has no Level Blueprint"
 # Blueprints: Unreal runs them, and Lua runs their scripts.
 if command -v lua >/dev/null; then
     log=$out/blueprints.log
@@ -37,7 +37,9 @@ if [ -f "$bdsm/lua/shared/BDSM/map_file.lua" ] && command -v lua >/dev/null; the
 package.path = arg[1] .. "/lua/shared/?.lua"
 local map_file = require("BDSM.map_file")
 map_file.read(assert(io.open(arg[2] .. "/map.json")):read("a"))
-map_file.check_model(assert(io.open(arg[2] .. "/map.glb", "rb")))
+-- A map of Bodycam's assets alone has no model.
+local model = io.open(arg[2] .. "/map.glb", "rb")
+if model then map_file.check_model(model) end
 LUA
     ./export.sh /Game/Tests/Nodes "$out/nodes" >/dev/null || fail "the test level Nodes can't be exported"
     (cd .. && lua tests/map.lua "$(realpath --relative-to=. "unreal/$bdsm")" "$out/nodes/map") || fail "the map of a test level is wrong"

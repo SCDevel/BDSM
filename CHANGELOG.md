@@ -5,8 +5,11 @@
 It needs a BDSM that is newer than 9.4.1-beta.3.
 
 - **Export And Install** in the **BDSM** menu of Unreal exports the map and updates the mod in one step.
-- New template **Unreal: zombies map**: two rooms, a sliding door with a button, a weapon box, and a Level Blueprint with comments.
-- [Recipes](docs/blueprints.md#recipes) for doors, lifts, alarms and traps.
+- New template **Unreal: zombies map**: a facility with two floors, an elevator with a button inside, six generators and a courtyard, made of Bodycam's own assets. Its Level Blueprint has comments.
+- [Recipes](docs/blueprints.md#recipes) for doors, elevators, generators, alarms and traps.
+- Floors, walls and rows with one item: **Repeat** of BDSM Game Asset puts it next to itself along X, Y and Z.
+- Buttons can be attached to an object that moves, such as the cabin of an elevator.
+- New nodes Lock Button, Unlock Button, Set Button Text and Get Current Wave, and the event On Wave Started.
 - Problems of a Level Blueprint have a link to the node, and the message after a check has a link to the first problem.
 - Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.
 - Animate objects with Unreal's Level Sequences, and start them with Play Sequence.
