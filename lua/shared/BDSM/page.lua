@@ -10,6 +10,7 @@
 
 local core = require("BDSM.core")
 local options = require("BDSM.options")
+local mod_id = require("BDSM.mod_id")
 
 local page = {}
 
@@ -93,6 +94,17 @@ function Page:input(name, label, hint, secret)
     local text = self.inputs[name] or ""
     add(self, { kind = "row", label = plain(label), input = name, hint = plain(hint or ""), secret = secret == true or nil })
     return text
+end
+
+---An editable mod ID. While empty, it displays and returns an ID generated from another input.
+---@param name string
+---@param label string
+---@param source string the name of the input containing the mod name
+---@return string
+function Page:id_input(name, label, source)
+    local text = self:input(name, label, "Generated from name")
+    self.rows[#self.rows].id_from = source
+    return text ~= "" and text or mod_id.suggest(self.inputs[source] or "")
 end
 
 ---A text that the player can select and copy with Ctrl+C.

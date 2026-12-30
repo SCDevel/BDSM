@@ -51,7 +51,6 @@ end)
 pages.commands = USAGE
 pages.mod_commands = menu_side.commands
 pages.actions = {
-    type_text = menu.type_text,
     restart = game.restart,
     is_guest = function() return game.now().role == "guest" end,
     use_menu_key = menu.use_key,

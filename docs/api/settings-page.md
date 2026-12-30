@@ -44,6 +44,7 @@ end)
 | `page:button(label, button, run, value?)` | a button that calls `run()`, with a value before it |
 | `page:buttons(label, buttons, value?)` | several buttons; each is `{ text = "KICK", run = function() end }` |
 | `page:input(name, label, hint?, secret?)` | a text field; returns what the player typed so far |
+| `page:id_input(name, label, source)` | an editable mod ID generated from the named input while the ID field is empty |
 | `page:copy(label, text)` | a text that the player can select and copy with Ctrl+C |
 | `page:progress(label, read)` | a bar; `read()` returns the part that is done, from 0 to 1, and a text. One per page |
 | `page:tiles(items, run, size?)` | a grid of pictures with names; see [Pictures](#pictures) |
@@ -54,7 +55,7 @@ end)
 
 `run` functions are called on the game thread. A text that they return is shown at the bottom of the menu.
 
-What is typed into an `input` reaches your mod with the next press on any button of the page: `draw` runs with the new text first, and then the button's `run`. `name` tells the fields of a page apart. The tablet can't take typed text; it shows a button that opens the page on the screen instead.
+What is typed into an `input` reaches your mod with the next press on any button of the page: `draw` runs with the new text first, and then the button's `run`. `name` tells the fields of a page apart. Select a field and type with your keyboard. Linked ID fields show their updated suggestion as you type.
 
 `toggle`, `number` and `choice` are not saved: your mod keeps their value. Use an option for what should be kept.
 

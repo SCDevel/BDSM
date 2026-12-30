@@ -28,11 +28,14 @@ local function widget(class)
         return widget_methods[name] or name:find("^Set") and function() end or nil
     end })
 end
+function widget_methods:SetKeyboardFocus() self.focus = true end
 function widget_methods:HasKeyboardFocus() return self.focus == true end
-function widget_methods:HasFocusedDescendants() return false end
+function widget_methods:HasFocusedDescendants() return self.focus == true or self.pointer_focus == true end
+function widget_methods:IsHovered() return self.hovered == true end
 function widget_methods:IsValid() return self.valid end
 function widget_methods:GetAddress() return self end
 function widget_methods:SetText(text) self.text = text end
+function widget_methods:SetHintText(hint) self.hint = hint end
 function widget_methods:GetText() return { ToString = function() return self.text or "" end } end
 function widget_methods:ClearChildren() self.children = {} end
 function widget_methods:GetScrollOffset() return self.offset or 0.0 end
@@ -176,7 +179,7 @@ local function shows(text)
     end
 end
 
-pages.actions = { is_guest = function() return false end, type_text = function() end }
+pages.actions = { is_guest = function() return false end }
 press("MODS")
 shows("HUD  1.0")
 press("SETTINGS")
@@ -317,7 +320,7 @@ shows("Speed")
 -- A page that a mod adds to the menu.
 mod_answers, mod.running = true, true
 local typed, done, moved, turned = nil, nil, 0.25, 0
-local inside, seen = false, nil
+local inside, seen, suggested = false, nil, nil
 local redraw
 redraw = BDSM.menu_page("hud", "Radar", function(page)
     if pcall(page.tab, page, "x") then error("no tabs here") end
@@ -334,6 +337,7 @@ redraw = BDSM.menu_page("hud", "Radar", function(page)
     typed = page:input("word", "Word", "a hint")
     seen = seen or typed
     page:input("code", "Code", nil, true)
+    suggested = page:id_input("id", "ID", "word")
     page:button("Slow", "WAIT", function() end)
     page:text("first\nsecond")
     page:option("speed")
@@ -400,14 +404,49 @@ do
     same(table.concat(titles, ","):find("MODS,NETWORK 2,", 1, true) ~= nil, true)
     same(table.concat(titles, ","):find("CONTROLS,NETWORK,ABOUT", 1, true) ~= nil, true)
 end
--- The tablet gets no typed text.
+-- The tablet presents native text fields and updates linked ID suggestions.
 local small = view.create(session, state, "tablet", widget("Text"))
-same(find(small.content, "TYPE"), true)
-same(find(small.content, "NONE"), true)
-state["hud/RADAR/code"] = "1234" -- a secret is not shown
-small:show()
-same(find(small.content, "1234"), false)
-same(find(small.content, "SET"), true)
+same(find(small.content, "TYPE"), false)
+same(small.inputs["hud/RADAR/code"].IsPassword, true)
+local original = menu
+menu = small
+local source, id = small.inputs["hud/RADAR/word"], small.inputs["hud/RADAR/id"]
+source.pointer_focus = true
+same(small:clicked_input(), source)
+same(small:keyboard_input(), nil)
+source:SetKeyboardFocus()
+same(small:clicked_input(), nil)
+same(small:keyboard_input(), source)
+same(small:hovered_input(), nil)
+id.hovered = true
+same(small:hovered_input(), id)
+source.focus, source.pointer_focus = false, false
+-- A redraw would replace the field that is being typed in.
+small.hold_input = true
+small:show("Later")
+same(small.inputs["hud/RADAR/word"], source)
+same(small.pending_message, "Later")
+small.hold_input, small.pending_draw, small.pending_message = nil, nil, nil
+source.text = "  New Mod!  "
+small:tick()
+same(id.hint, "new-mod")
+same(id.text, "")
+press("WAIT")
+steps()
+same(suggested, "new-mod")
+source, id = small.inputs["hud/RADAR/word"], small.inputs["hud/RADAR/id"]
+source.text, id.text = "Another Name", "custom_id"
+small:tick()
+same(id.hint, "another-name")
+same(id.text, "custom_id")
+press("WAIT")
+steps()
+same(suggested, "custom_id")
+small.inputs["hud/RADAR/id"].text = ""
+press("WAIT")
+steps()
+same(suggested, "another-name")
+menu = original
 -- A question of BDSM takes the page's place, only where it was asked, and on MODS.
 state.download = { rows = function() return { { text = "Really?" } } end }
 menu:show()

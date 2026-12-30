@@ -20,6 +20,10 @@ BDSM keeps everything next to itself. To uninstall it, delete the folder.
 - `game_dir`: Bodycam's folder, if BDSM can't find it.
 - `allowed_hosts`: internet hosts that mods may use, besides Steam. Official servers, Epic and analytics are always blocked.
 
+## In-game menu
+
+Select a text field and type with your keyboard, in the tablet as well. Shortcuts of the game and the menu key do nothing while you type. Press Enter or Escape, or click elsewhere, to stop typing. Then select **SEARCH**, **SAVE**, or the action next to the field.
+
 ## Start options
 
 | | |

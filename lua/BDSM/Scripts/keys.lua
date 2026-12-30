@@ -85,6 +85,7 @@ end
 
 local function pressed(name, held)
     if not capture then
+        if keys.typed and keys.typed(name) then return end
         local run = actions[held .. name] or actions[name]
         if run then run() end
         return

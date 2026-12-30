@@ -427,7 +427,7 @@ do
     same(listed(), "HUD  1,Ants  1.0,x")
     look.mod_search = " ANT"
     same(listed(), "Ants  1.0,x")
-    same(row(page("MODS", look, "tablet"), "Search").label, "Search:  ANT")
+    same(row(page("MODS", look, "tablet"), "Search").input, "mod_search")
     row(page("MODS", look, "screen"), "Search").buttons[2].press(function() end)
     same(look.mod_search, nil)
     hud.status = "off"

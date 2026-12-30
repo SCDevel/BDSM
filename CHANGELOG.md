@@ -2,6 +2,9 @@
 
 ## Put new changes below this line (for next release).
 
+- Added spacing and dividers to organize the in-game menu and mod pages. You can type into text fields directly on the tablet, and the text is easier to read.
+- For authors: `page:id_input` shows a mod ID generated from another field and supports manual overrides.
+
 - For authors: mods can add [maps and game modes](docs/api/maps-and-modes.md) with `BDSM.add_map` and `BDSM.add_mode`. They appear on the PLAY page and in `bdsm maps`, and work with `bdsm host`. Mods can place zombie spawns and walkable ground, and start events for all players.
 - For authors: mods can include maps created in other programs. A `.glb` file supplies the geometry, and `map.json` defines lights, player and zombie spawn points, triggers, buttons, gates, and the game's own doors and weapon boxes. See [Map files](docs/modding/map-files.md).
 - For authors: imported maps can also use Bodycam's built-in meshes and materials. Nothing is copied from the game.

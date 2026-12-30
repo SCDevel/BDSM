@@ -116,8 +116,8 @@ local function save(session, key, value, request, done)
 end
 
 -- One line per preset. Those that the player saved can be renamed and deleted there.
-local function preset_row(mod, preset, state, place)
-    if state.renaming == preset and place == "screen" then
+local function preset_row(mod, preset, state)
+    if state.renaming == preset then
         return { label = "Rename " .. preset.name, input = "new_name", hint = "name of the preset", child = true, buttons = {
             { text = "SAVE", press = function(done)
                 mods.rename_preset(mod, preset, state.new_name, function(ok, message)
@@ -140,10 +140,7 @@ local function preset_row(mod, preset, state, place)
     row.buttons = {
         { text = "RENAME", press = function(done)
             state.renaming, state.deleting, state.new_name = preset, nil, preset.name
-            if place == "screen" then return done("") end
-            -- The tablet gets no typed text.
-            if not state.window then state.open_page = "MODS" end
-            pages.actions.type_text()
+            done("")
         end },
         { text = state.deleting == preset and "CONFIRM DELETE" or "DELETE", press = function(done)
             if state.deleting ~= preset then
@@ -161,14 +158,13 @@ end
 local function has_presets(mod) return mod.presets_enabled ~= false end
 
 -- The presets of a mod: its own and saved ones, and saving another.
-local function preset_rows(mod, state, place)
+local function preset_rows(mod, state)
     local rows = {}
     if not has_presets(mod) then return rows end
-    for _, preset in ipairs(mod.presets or {}) do rows[#rows + 1] = preset_row(mod, preset, state, place) end
-    -- The tablet gets no typed text, so presets get a number there.
-    rows[#rows + 1] = { label = "Save the current settings", input = place == "screen" and "preset_name" or nil,
+    for _, preset in ipairs(mod.presets or {}) do rows[#rows + 1] = preset_row(mod, preset, state) end
+    rows[#rows + 1] = { label = "Save the current settings", input = "preset_name",
         hint = "name of the preset", button = "SAVE", child = true, press = function(done)
-            mods.save_preset(mod, place == "screen" and state.preset_name or "", function(ok, message)
+            mods.save_preset(mod, state.preset_name or "", function(ok, message)
                 if ok then state.preset_name = nil end
                 done(message)
             end)
@@ -180,7 +176,7 @@ end
 
 -- Adds a mod's settings: first those without a section, then the sections in
 -- the order in which the mod names them. Sections start closed.
-local function add_options(rows, mod, state, place)
+local function add_options(rows, mod, state)
     if options.follows_host(mod.id) and pages.actions.is_guest() then
         rows[#rows + 1] = { text = "The host's settings apply in this game, except personal ones such as keys.", dim = true, child = true }
     end
@@ -192,7 +188,7 @@ local function add_options(rows, mod, state, place)
             done("")
         end }
     end
-    for _, row in ipairs(open and preset_rows(mod, state, place) or {}) do
+    for _, row in ipairs(open and preset_rows(mod, state) or {}) do
         row.nested = true
         rows[#rows + 1] = row
     end
@@ -227,30 +223,14 @@ local function add_options(rows, mod, state, place)
     end
 end
 
--- A text field for a page of a mod, whose text is kept in `state` under `name`. The tablet
--- gets no typed text, so there it only shows what was typed.
-local function add_input(state, place, name, fields, row)
-    if place == "screen" then
-        row.input, row.hint = name, fields.hint
-        return
-    end
-    local text = state[name] or ""
-    row.value = fields.secret and (text == "" and "NONE" or "SET") or text
-    row.button, row.press = "TYPE", function()
-        if not state.window then state.open_page = state.mod_page.title end
-        pages.actions.type_text()
-    end
-end
-
--- The page of a mod: its settings page while that is open, or else the one in the menu.
-function pages.of_mod(state, place)
+-- The page of a mod: its settings page or a page it adds to the menu.
+function pages.of_mod(state)
     state.unfolded = state.unfolded or {}
     local mod = (state.window or state.mod_page).mod
     return window.rows(state, {
         option = function(option) return option_row(mod, option, state) end,
-        options = function(rows) add_options(rows, mod, state, place) end,
-        presets = function() return preset_rows(mod, state, place) end,
-        input = function(name, fields, row) add_input(state, place, name, fields, row) end,
+        options = function(rows) add_options(rows, mod, state) end,
+        presets = function() return preset_rows(mod, state) end,
     })
 end
 
@@ -275,18 +255,14 @@ local function is_wanted(session, state, mod)
     return filter == "ALL" or mod.status:upper() == filter
 end
 
-local function add_search(rows, state, place)
+local function add_search(rows, state)
     local searched = (state.mod_search or "") ~= ""
     local clear = { text = "CLEAR", press = function(done)
         state.mod_search = nil
         done("")
     end }
-    if place == "screen" then
-        rows[#rows + 1] = { label = "Search", input = "mod_search", hint = "name of a mod", buttons = {
-            { text = "SEARCH", press = function(done) done("") end }, searched and clear or nil } }
-    elseif searched then
-        rows[#rows + 1] = { label = "Search: " .. state.mod_search, buttons = { clear } }
-    end
+    rows[#rows + 1] = { label = "Search", input = "mod_search", hint = "Mod name", buttons = {
+        { text = "SEARCH", press = function(done) done("") end }, searched and clear or nil } }
     local function filter(step)
         return function(done)
             state.mod_filter = neighbour(FILTERS, state.mod_filter or "ALL", step)
@@ -331,7 +307,7 @@ local function restore_original(session, mod, done)
     end)
 end
 
-local function mod_rows(rows, session, state, place, mod)
+local function mod_rows(rows, session, state, mod)
     local open = state.unfolded[mod.id] == true
     rows[#rows + 1] = {
         title = true,
@@ -358,7 +334,7 @@ local function mod_rows(rows, session, state, place, mod)
     }
     add_problems(rows, session, state, mod)
     if open and not (mod.settings_page and mod.running) then
-        add_options(rows, mod, state, place)
+        add_options(rows, mod, state)
         if mod.settings_page then
             rows[#rows + 1] = { text = "This mod's settings page is available while the mod is running.",
                 dim = true, child = true }
@@ -452,7 +428,7 @@ local function pack_rows(rows, session, state, pack, shown)
 end
 
 -- Lists a pack with its mods. With a search or a filter, only if something of it is wanted.
-local function add_pack(rows, session, state, place, pack)
+local function add_pack(rows, session, state, pack)
     local wanted, all = {}, {}
     for _, mod in ipairs((packs.members(session, pack))) do
         if packs.of(session, mod) == pack then
@@ -471,13 +447,13 @@ local function add_pack(rows, session, state, place, pack)
     pack_rows(rows, session, state, pack, shown)
     if shown then
         local first = #rows + 1
-        for _, mod in ipairs(wanted) do mod_rows(rows, session, state, place, mod) end
+        for _, mod in ipairs(wanted) do mod_rows(rows, session, state, mod) end
         for index = first, #rows do rows[index].member = true end
     end
     return true
 end
 
-local function mods_page(session, state, place)
+local function mods_page(session, state)
     local rows = {}
     if session.safe then
         rows[1] = { text = "Mods are disabled for this session, except BDSM's own parts. Ticked mods run from the next start." }
@@ -488,13 +464,13 @@ local function mods_page(session, state, place)
         return rows
     end
     state.unfolded, state.folded = state.unfolded or {}, state.folded or {}
-    if #session.mods + #list > 1 then add_search(rows, state, place) end
+    if #session.mods + #list > 1 then add_search(rows, state) end
     local any = false
-    for _, pack in ipairs(list) do any = add_pack(rows, session, state, place, pack) or any end
+    for _, pack in ipairs(list) do any = add_pack(rows, session, state, pack) or any end
     for _, mod in ipairs(session.mods) do
         if not packs.of(session, mod) and (#session.mods + #list == 1 or is_wanted(session, state, mod)) then
             any = true
-            mod_rows(rows, session, state, place, mod)
+            mod_rows(rows, session, state, mod)
         end
     end
     if not any and #session.mods + #list > 0 then rows[#rows + 1] = { text = "No mods match the search and filter." } end
@@ -614,7 +590,7 @@ local OWN = {
     { title = "ABOUT", order = 80, rows = about_page },
 }
 
--- The pages of the menu, from top to bottom: BDSM's own with `rows(session, state, place)`,
+-- The pages of the menu, from top to bottom: BDSM's own with `rows(session, state)`,
 -- and those of mods with a `key`.
 function pages.list(session)
     local list, taken = {}, {}

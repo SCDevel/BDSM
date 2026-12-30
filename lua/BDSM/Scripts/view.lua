@@ -4,6 +4,7 @@
 local UEHelpers = require("UEHelpers")
 local downloads = require("downloads")
 local keys = require("keys")
+local mod_id = require("BDSM.mod_id")
 local pages = require("pages")
 local window = require("window")
 
@@ -19,7 +20,13 @@ local ACCENT = { R = 0.55, G = 0.02, B = 0.02, A = 1.0 }
 local GREEN = { R = 0.03, G = 0.36, B = 0.06, A = 1.0 }
 local GREY = { R = 0.09, G = 0.09, B = 0.095, A = 1.0 }
 local WHITE = { R = 1.0, G = 1.0, B = 1.0, A = 1.0 }
-local BLACK = { R = 0.0, G = 0.0, B = 0.0, A = 1.0 }
+local FIELD = {
+    Normal = { R = 0.02, G = 0.02, B = 0.02, A = 1.0 },
+    Hovered = { R = 0.035, G = 0.035, B = 0.035, A = 1.0 },
+    Focused = { R = 0.005, G = 0.005, B = 0.005, A = 1.0 },
+    ReadOnly = { R = 0.03, G = 0.03, B = 0.03, A = 1.0 },
+}
+local DIVIDER = { R = 0.16, G = 0.16, B = 0.17, A = 1.0 }
 local DIM = { R = 0.42, G = 0.42, B = 0.45, A = 1.0 }
 
 local FILL = { SizeRule = 1, Value = 1.0 }
@@ -62,7 +69,7 @@ end
 local function row_margin(row, first)
     return {
         Left = (row.nested and NESTED_INDENT or row.child and INDENT or 0) + (row.member and INDENT or 0),
-        Top = first and 4 or row.title and (row.member and 8 or 30) or row.section and 8 or row.child and 2 or 4,
+        Top = first and 4 or row.title and (row.member and 12 or 24) or row.heading and 16 or row.section and 12 or row.child and 2 or 4,
         Right = 0,
         Bottom = row.child and 2 or 4,
     }
@@ -152,6 +159,7 @@ end
 function View:action(run)
     return function()
         if not self:is_valid() then return end
+        if self.stop_typing then self.stop_typing() end
         self:read_inputs()
         local ok, problem = pcall(run, function(message)
             if self:is_valid() then
@@ -168,20 +176,25 @@ function View:action(run)
     end
 end
 
-function View:text_field(text, hint, width)
+function View:text_field(text, hint, width, secret)
     local box = create("SizeBox", self.tree)
     box:SetWidthOverride(width)
     local input = create("EditableTextBox", self.tree)
     input:SetText(FText(text))
     input:SetHintText(FText(hint))
-    -- The game's style writes in light grey on white. It only counts before the field
-    -- is shown.
+    input.IsPassword = secret == true
+    -- The game's style writes in light grey on white. A style only counts before the
+    -- field is shown. The hint gets a dimmed form of the same colour.
     local style = input.WidgetStyle
     if style then
-        for _, name in ipairs({ "ForegroundColor", "FocusedForegroundColor" }) do
-            style[name].SpecifiedColor, style[name].ColorUseRule = BLACK, 0
+        for _, name in ipairs({ "ForegroundColor", "FocusedForegroundColor", "ReadOnlyForegroundColor" }) do
+            style[name].SpecifiedColor, style[name].ColorUseRule = WHITE, 0
         end
-        style.TextStyle.ColorAndOpacity.SpecifiedColor, style.TextStyle.ColorAndOpacity.ColorUseRule = BLACK, 0
+        style.TextStyle.ColorAndOpacity.SpecifiedColor, style.TextStyle.ColorAndOpacity.ColorUseRule = WHITE, 0
+        for name, color in pairs(FIELD) do
+            local brush = style["BackgroundImage" .. name]
+            brush.TintColor.SpecifiedColor, brush.TintColor.ColorUseRule = color, 0
+        end
     end
     box:SetContent(input)
     return box, input
@@ -189,8 +202,12 @@ end
 
 function View:input(row)
     local text = self.state[row.input] or ""
-    local box, input = self:text_field(text, row.hint or "", 420.0)
+    local box, input = self:text_field(text, row.hint or "", 420.0, row.secret)
     self.inputs[row.input], self.typed[row.input] = input, text
+    self.text_fields[row.input] = input
+    if row.id_from then
+        self.suggestions[#self.suggestions + 1] = { input = input, from = row.id_from, hint = row.hint or "" }
+    end
     return box
 end
 
@@ -311,7 +328,41 @@ function View:progress(row)
 end
 
 -- Call regularly while the menu is shown.
+function View:update_suggestions()
+    for _, suggestion in ipairs(self.suggestions) do
+        local source = self.inputs[suggestion.from]
+        if source and source:IsValid() and suggestion.input:IsValid() then
+            local id = mod_id.suggest(source:GetText():ToString())
+            local hint = id ~= "" and id or suggestion.hint
+            if hint ~= suggestion.shown then
+                suggestion.input:SetHintText(FText(hint))
+                suggestion.shown = hint
+            end
+        end
+    end
+end
+
+-- The tablet's pointer selects a field for another user than the one with the keyboard.
+function View:clicked_input()
+    for _, input in pairs(self.text_fields) do
+        if input:IsValid() and not input:HasKeyboardFocus() and input:HasFocusedDescendants() then return input end
+    end
+end
+
+function View:hovered_input()
+    for _, input in pairs(self.text_fields) do
+        if input:IsValid() and input:IsHovered() then return input end
+    end
+end
+
+function View:keyboard_input()
+    for _, input in pairs(self.text_fields) do
+        if input:IsValid() and input:HasKeyboardFocus() then return input end
+    end
+end
+
 function View:tick()
+    self:update_suggestions()
     local moving = self.moving
     if not moving or not moving.filled:IsValid() then return end
     local part, text = moving.read()
@@ -322,14 +373,29 @@ function View:tick()
 end
 
 function View:is_typing()
-    for _, input in pairs(self.inputs) do
+    if self.hold_input then return true end
+    for _, input in pairs(self.text_fields) do
         if input:IsValid() and (input:HasKeyboardFocus() or input:HasFocusedDescendants()) then return true end
     end
     return false
 end
 
-function View:row(row, first)
-    if row.heading then return self:text((first and "" or "\n") .. row.heading, TEXT_SIZE, ACCENT) end
+function View:divider()
+    local line = create("SizeBox", self.tree)
+    line:SetHeightOverride(1.0)
+    local fill = create("Border", self.tree)
+    fill:SetBrushColor(DIVIDER)
+    line:SetContent(fill)
+    return line
+end
+
+function View:row(row)
+    if row.heading then
+        local heading = create("VerticalBox", self.tree)
+        heading:AddChildToVerticalBox(self:text(row.heading, TEXT_SIZE))
+        heading:AddChildToVerticalBox(self:divider()):SetPadding(margin(0, 4))
+        return heading
+    end
     if row.text then
         local text = self:text(row.text, row.child and CHILD_SIZE or TEXT_SIZE, row.dim and DIM or WHITE)
         text:SetAutoWrapText(true)
@@ -374,6 +440,7 @@ function View:row(row, first)
         local box, field = self:text_field(row.copy, "", 900.0)
         field:SetIsReadOnly(true)
         field.SelectAllTextWhenFocused = true
+        self.text_fields[field:GetAddress()] = field
         add(box)
     end
     if row.less then add_button("-", row.less) end
@@ -413,7 +480,10 @@ function View:navigate()
         self.navigation:ClearChildren()
         local function add_tab(title, run)
             local button = self:button(title, BUTTON, function()
-                if self:is_valid() then run() end
+                if self:is_valid() then
+                    if self.stop_typing then self.stop_typing() end
+                    run()
+                end
             end)
             self.tab_buttons[#self.tab_buttons + 1] = button:GetAddress()
             self.navigation:AddChildToVerticalBox(button):SetPadding(margin(0, 4))
@@ -424,13 +494,17 @@ function View:navigate()
                 self.state.window = nil
                 self:show()
             end)
+            self.navigation:AddChildToVerticalBox(self:divider()):SetPadding(margin(0, 8))
         end
         for index, title in ipairs(titles) do
             self.tabs[index] = add_tab(title, function()
                 if open then window.select(self.state, title) else self:select(title) end
             end)
         end
-        if self.close then add_tab("CLOSE", self.close) end
+        if self.close then
+            self.navigation:AddChildToVerticalBox(self:divider()):SetPadding(margin(0, 8))
+            add_tab("CLOSE", self.close)
+        end
     end
     for index, button in ipairs(self.tabs) do
         local current = titles[index] == self.page
@@ -457,13 +531,18 @@ end
 
 -- Redraws the current page, with a message below it.
 function View:show(message)
+    if self.hold_input then
+        self.pending_draw = true
+        self.pending_message = message or self.pending_message
+        return
+    end
     for _, address in ipairs(self.row_buttons) do handlers[address] = nil end
     self.row_buttons = {}
     self:read_inputs()
     local state = self.state
     local page = self:find_page()
     window.show_page(state, page.key and page or nil, page.mod)
-    self.inputs, self.typed, self.moving = {}, {}, nil
+    self.inputs, self.text_fields, self.typed, self.suggestions, self.moving = {}, {}, {}, {}, nil
     self.live, state.live_picture = nil, nil
     self:navigate()
     local open = state.window
@@ -477,15 +556,16 @@ function View:show(message)
     if not open and state.download and (page.title == "MODS" or page.title == state.download_page) then
         rows = downloads.rows(self.session, state)
     elseif open or page.key then
-        rows = pages.of_mod(state, self.place)
+        rows = pages.of_mod(state)
     else
         rows = page.rows(self.session, state, self.place)
     end
     cancel_button = nil
     self.content:ClearChildren()
     for index, row in ipairs(rows) do
-        self.content:AddChild(self:row(row, index == 1)):SetPadding(row_margin(row, index == 1))
+        self.content:AddChild(self:row(row)):SetPadding(row_margin(row, index == 1))
     end
+    self:update_suggestions()
     self.content:SetScrollOffset(offset)
     self.message:SetText(FText(message or ""))
 end
@@ -550,7 +630,9 @@ function view.create(session, state, place, font_source, close)
         state = state,
         place = place,
         inputs = {},
+        text_fields = {},
         typed = {},
+        suggestions = {},
         font_source = font_source,
         page = state.window and state.window.page or nil,
         pages = {},
@@ -578,6 +660,7 @@ function view.create(session, state, place, font_source, close)
     local slot = columns:AddChildToHorizontalBox(right)
     slot:SetSize(FILL)
     slot:SetPadding({ Left = 40, Top = 0, Right = 0, Bottom = 0 })
+    right:AddChildToVerticalBox(self:divider()):SetPadding(margin(0, 5))
     self.content = create("ScrollBox", self.tree)
     right:AddChildToVerticalBox(self.content):SetSize(FILL)
     self.message = self:text("", TEXT_SIZE, WHITE)

@@ -40,10 +40,11 @@ local session
 local state = {} -- of the pages, kept while the game runs
 local tablet     -- the tab: menu, view, visibility of the game's own page
 local screen     -- the view on the screen
+local typing     -- the tablet's field that has the keyboard: view, pointer, device
 local wanted = false -- open the tab as soon as the tablet is up
 local late = false   -- it was not in time, so the menu is on the screen instead
 local tabs_added = 0
-local close_screen -- set below
+local close_screen, stop_typing -- set below
 local UPDATE_CHECK = 60000 -- milliseconds
 -- BDSM.exe can wait up to 8 seconds for each part of a download.
 local UPDATE_ATTEMPTS = 400
@@ -85,7 +86,10 @@ local function show_page(own)
     if not tablet or not tablet.view:is_valid() then return end
     tablet.menu.LazySubmenuWidget:SetVisibility(own and COLLAPSED or tablet.visibility)
     tablet.view.widget:SetVisibility(own and SHOWN or COLLAPSED)
-    if not own then return end
+    if not own then
+        tablet.view:read_inputs()
+        return stop_typing()
+    end
     tablet.view:show()
     window.refresh(state)
 end
@@ -120,10 +124,14 @@ local function attach(game_menu)
     local same = tablet and is_valid(tablet.menu) and tablet.view:is_valid()
         and tablet.menu:GetAddress() == game_menu:GetAddress()
     if not same then
-        if tablet then tablet.view:drop() end
+        if tablet then
+            stop_typing()
+            tablet.view:drop()
+        end
         local page = game_menu.LazySubmenuWidget
         tablet = nil
         local new = view.create(session, state, "tablet", game_menu.Breadcrumbs.BreadcrumbText)
+        new.stop_typing = stop_typing
         insert(new.widget, page)
         tablet = { menu = game_menu, visibility = page:GetVisibility(), view = new }
     end
@@ -237,6 +245,7 @@ local function font_source()
 end
 
 local function open_screen()
+    stop_typing()
     close_screen()
     window.refresh(state)
     local controller = UEHelpers.GetPlayerController()
@@ -256,6 +265,78 @@ local function shown_view()
     if tablet and tablet.view:is_valid() and tablet.view.widget:GetVisibility() == SHOWN and open_game_menu() then
         return tablet.view
     end
+end
+
+function stop_typing()
+    local edit = typing
+    if not edit then return end
+    typing = nil
+    local shown = edit.view
+    shown.hold_input = nil
+    if is_valid(edit.device) then edit.device.bForceViewportFocus = true end
+    if not shown:is_valid() then return widgets():SetFocusToGameViewport() end
+    -- Otherwise the field would count as clicked again.
+    if is_valid(edit.pointer) then edit.pointer:SetFocus(shown.widget) end
+    widgets():SetFocusToGameViewport()
+    shown:read_inputs()
+    local pending, message = shown.pending_draw, shown.pending_message
+    shown.pending_draw, shown.pending_message = nil, nil
+    if pending and shown.widget:GetVisibility() == SHOWN then shown:show(message) end
+end
+
+-- Returns the pointer that the player moves on the tablet, and the tablet.
+local function tablet_pointer()
+    for _, pointer in ipairs(FindAllOf("WidgetInteractionComponent") or {}) do
+        if pointer:IsValid() and pointer:IsActive() then
+            local hit = pointer:GetHoveredWidgetComponent()
+            if is_valid(hit) and hit:GetFullName():find(".BP_Tablet_C_", 1, true) then
+                return pointer, hit:GetOwner()
+            end
+        end
+    end
+end
+
+-- A click with the tablet's pointer selects a field, but not for the keyboard: the
+-- tablet returns the keyboard to the game in every frame unless bForceViewportFocus is
+-- off. While a field has the keyboard, the game gets no keys, so none of its shortcuts run.
+local function follow_typing(shown)
+    if typing and (shown ~= typing.view or not is_valid(typing.device)) then return stop_typing() end
+    if not tablet or shown ~= tablet.view then return end
+    if typing then
+        if shown:keyboard_input() then return end
+        -- Another click on the field takes the keyboard from it, and so does Enter.
+        local input = shown:clicked_input()
+        if not input then return stop_typing() end
+        input:SetKeyboardFocus()
+        return
+    end
+    local input = shown:clicked_input()
+    if not input then return end
+    local pointer, device = tablet_pointer()
+    if not is_valid(device) then return end
+    typing = { view = shown, pointer = pointer, device = device }
+    shown.hold_input = true
+    device.bForceViewportFocus = false
+    input:SetKeyboardFocus()
+end
+
+-- Tells whether a key is meant for a text field, so that BDSM's own keys do nothing.
+local function typed_key(name)
+    if not typing then
+        local shown = screen_is_open() and screen.view
+        return shown and name ~= "ESCAPE" and shown:is_typing() or false
+    end
+    local edit = typing
+    if name == "ESCAPE" or name == "RETURN" or name == "LEFT_MOUSE_BUTTON" then
+        -- Later, when the click has reached the page.
+        ExecuteInGameThreadAfterFrames(2, function()
+            if typing ~= edit then return end
+            local input = name == "LEFT_MOUSE_BUTTON" and edit.view:is_valid() and edit.view:hovered_input()
+            if not input then return stop_typing() end
+            input:SetKeyboardFocus()
+        end)
+    end
+    return true
 end
 
 function menu.open()
@@ -280,15 +361,8 @@ function menu.open()
     end
 end
 
--- Typing doesn't work in the tablet, so this swaps it for the menu on the screen.
-function menu.type_text()
-    press_tablet_key()
-    ExecuteInGameThreadWithDelay(300, function() guarded("opening on the screen", open_screen) end)
-end
-
 local function toggle()
     if screen_is_open() then
-        if screen.view:is_typing() then return end
         return guarded("closing", close_screen)
     end
     if open_game_menu() and tablet and tablet.view:is_valid()
@@ -373,6 +447,7 @@ function menu.start(current_session, on_ready)
         session.menu_key = "F7"
         menu.use_key("F7")
     end
+    keys.typed = typed_key
     keys.start()
     state.redraw = function(message)
         local shown = shown_view()
@@ -381,7 +456,7 @@ function menu.start(current_session, on_ready)
     mods.prepare = function(mod, done) downloads.ensure(state, mod, done) end
     errors.start(session.run_dir and session.run_dir .. "\\..\\ue4ss\\UE4SS.log" or "")
     LoopInGameThreadWithDelay(500, watch)
-    LoopInGameThreadWithDelay(200, repeated("showing the progress", function()
+    LoopInGameThreadWithDelay(200, repeated("updating the menu", function()
         local shown = shown_view()
         if shown then shown:tick() end
     end))
@@ -397,7 +472,9 @@ function menu.start(current_session, on_ready)
     LoopInGameThreadWithDelay(500, repeated("telling mods about the others", function() installed.tell(session) end))
     LoopInGameThreadWithDelay(500, repeated("showing messages", show_messages))
     LoopInGameThreadWithDelay(window.STEP, repeated("settings pages of mods", function()
-        window.step(session, state, shown_view)
+        local shown = shown_view()
+        follow_typing(shown)
+        window.step(session, state, function() return shown end)
     end))
     LoopInGameThreadWithDelay(UPDATE_CHECK, repeated("looking for updates", function()
         look_for_update()
@@ -412,6 +489,7 @@ function menu.start(current_session, on_ready)
         if not game.is_travelling() and not lost then return end
         game.travelling(false)
         if lost then screen = nil end
+        stop_typing()
         play_input(self:get())
     end)
 end

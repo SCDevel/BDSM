@@ -70,8 +70,7 @@ local function find_option(mod, key)
 end
 
 -- Returns the rows of the menu for the open page. `made` has what draws BDSM's own rows:
--- `option(option)`, `options(rows)` which adds all of them, `presets()`, and
--- `input(name, fields)` for text fields.
+-- `option(option)`, `options(rows)` and `presets()`.
 function window.rows(state, made)
     local open = state.window or state.mod_page
     local rows = {}
@@ -135,7 +134,10 @@ function window.rows(state, made)
         else
             row = { label = fields.label or "", value = fields.value, button = fields.button, title = fields.title,
                 copy = fields.copy }
-            if fields.input then made.input(input_name(open, fields.input), fields, row) end
+            if fields.input then
+                row.input, row.hint, row.secret = input_name(open, fields.input), fields.hint, fields.secret
+                if fields.id_from then row.id_from = input_name(open, fields.id_from) end
+            end
             if fields.press then row.press = act("press") end
             if fields.change then row.less, row.more = act("less"), act("more") end
             if fields.ticked ~= nil then row.ticked, row.active = fields.ticked, fields.ticked end
