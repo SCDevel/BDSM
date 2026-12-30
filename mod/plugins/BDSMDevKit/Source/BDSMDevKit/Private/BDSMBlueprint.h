@@ -47,6 +47,22 @@ public:
 	/** Finds mistakes while Unreal compiles the Level Blueprint of a map for BDSM. */
 	static void CheckWhenCompiled();
 
+	/** Whether it is the Level Blueprint of a map for BDSM. */
+	static bool IsForGame(const UBlueprint* Blueprint);
+
+	/** Whether scripts can have a node of this kind. Function: the one that it calls, or its event. Its wires and inputs can still be wrong. */
+	static bool CanHave(const UClass* Kind, const UFunction* Function);
+	/** The same for all nodes of a macro. */
+	static bool CanHave(const UEdGraph* Macro);
+	/** The same for an event of an actor of the level. */
+	static bool CanHaveEvent(FName Name);
+	static bool CanCall(const UFunction* Function);
+	static bool IsKnown(const FEdGraphPinType& Type);
+
+	/** Takes the nodes that can't be used in Bodycam out of the menu of such a Level Blueprint. */
+	static void StartMenu();
+	static void StopMenu();
+
 private:
 	/** Where a node is: in the event graph, in a function, or inside of a macro or collapsed node there. */
 	struct FScope
@@ -116,7 +132,6 @@ private:
 	FString FormatText(const UEdGraphNode* Node, const FScope* Scope, FBody& Body);
 
 	FEdGraphPinType TypeOf(const UEdGraphPin* Pin, const FScope* Scope) const;
-	static bool IsKnown(const FEdGraphPinType& Type);
 	/** Lua for the value that a type has at first. */
 	static FString Default(const FEdGraphPinType& Type);
 	/** Lua for a value as Unreal writes it. */

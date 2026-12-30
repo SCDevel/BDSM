@@ -4,6 +4,13 @@
 #include "BDSMBlueprint.h"
 #include "BDSMBlueprintFunctions.h"
 #include "BDSMNodes.h"
+#include "BlueprintActionDatabase.h"
+#include "BlueprintActionFilter.h"
+#include "BlueprintBoundEventNodeSpawner.h"
+#include "BlueprintFunctionNodeSpawner.h"
+#include "BlueprintGraphModule.h"
+#include "BlueprintNodeSpawner.h"
+#include "BlueprintVariableNodeSpawner.h"
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Engine/Level.h"
@@ -1313,6 +1320,118 @@ namespace
 		UEdGraphNode* Actor = Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("ExecuteConsoleCommand"));
 		Make.Link(Need(Once, FName(TEXT("Completed"))), Need(Actor, UEdGraphSchema_K2::PN_Execute));
 	}
+
+	/** Every node of a Blueprint that works must be allowed in the menu. */
+	int32 CheckNodes(const FMaker& Make, const TCHAR* Level)
+	{
+		int32 Wrong = 0;
+		TArray<UEdGraph*> Graphs;
+		Make.Blueprint->GetAllGraphs(Graphs);
+		for (const UEdGraph* Graph : Graphs) for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			// Unreal puts some events into each new Blueprint, which do nothing without a wire.
+			if (!Node->IsNodeEnabled()) continue;
+			const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
+			const UK2Node_Event* Event = Cast<UK2Node_Event>(Node);
+			const UK2Node_ActorBoundEvent* Bound = Cast<UK2Node_ActorBoundEvent>(Node);
+			const UK2Node_MacroInstance* Macro = Cast<UK2Node_MacroInstance>(Node);
+			if (Call && Call->FunctionReference.IsSelfContext()) continue;
+			const UFunction* Function = Call ? Call->GetTargetFunction() : Event ? Event->EventReference.ResolveMember<UFunction>(Make.Blueprint->SkeletonGeneratedClass) : nullptr;
+			if (Macro ? FBDSMBlueprint::CanHave(Macro->GetMacroGraph()) : Bound ? FBDSMBlueprint::CanHaveEvent(Bound->DelegatePropertyName) : FBDSMBlueprint::CanHave(Node->GetClass(), Function)) continue;
+			++Wrong;
+			UE_LOG(LogTests, Error, TEXT("%s: the menu doesn't have the node %s"), Level, *Node->GetNodeTitle(ENodeTitleType::ListView).ToString());
+		}
+		return Wrong;
+	}
+
+	/** What Unreal's menu shows for this Blueprint. */
+	void ReadMenu(const FMaker& Make, TSet<FString>& Names, int32& Shown)
+	{
+		FBlueprintActionFilter Filter;
+		Filter.Context.Blueprints.Add(Make.Blueprint);
+		Filter.Context.Graphs.Add(Make.Graph);
+		Shown = 0;
+		for (const auto& Entry : FBlueprintActionDatabase::Get().GetAllActions()) for (const UBlueprintNodeSpawner* Spawner : Entry.Value)
+		{
+			FBlueprintActionInfo Action(Entry.Key.ResolveObjectPtr(), Spawner);
+			if (!Entry.Key.ResolveObjectPtr() || !Spawner || Filter.IsFiltered(Action)) continue;
+			++Shown;
+			const UK2Node_MacroInstance* Macro = Action.GetNodeClass() == UK2Node_MacroInstance::StaticClass() ? Cast<UK2Node_MacroInstance>(Spawner->GetTemplateNode()) : nullptr;
+			const UFunction* Function = Action.GetAssociatedFunction();
+			Names.Add(Macro && Macro->GetMacroGraph() ? Macro->GetMacroGraph()->GetName() : Function ? Function->GetName() : Action.GetNodeClass()->GetName());
+		}
+	}
+
+	int32 CheckMenu(const FMaker& Make)
+	{
+		int32 Wrong = 0, All, Shown, Other;
+		TSet<FString> Before, After, Elsewhere;
+		auto& Filters = FModuleManager::GetModuleChecked<FBlueprintGraphModule>(TEXT("BlueprintGraph")).GetExtendedActionMenuFilters();
+		auto Ours = MoveTemp(Filters);
+		Filters.Reset();
+		ReadMenu(Make, Before, All);
+		Filters = MoveTemp(Ours);
+		ReadMenu(Make, After, Shown);
+		UE_LOG(LogTests, Display, TEXT("The menu shows %d of %d nodes"), Shown, All);
+		TArray<FString> Sorted = After.Array();
+		Sorted.Sort();
+		FFileHelper::SaveStringArrayToFile(Sorted, *(FPaths::ProjectSavedDir() / TEXT("Blueprints/Menu.txt")));
+		for (const TCHAR* Name : { TEXT("OpenGate"), TEXT("SetText"), TEXT("Delay"), TEXT("K2_SetTimerDelegate"), TEXT("ReceiveBeginPlay"), TEXT("RandomIntegerInRange"), TEXT("Concat_StrStr"), TEXT("K2Node_IfThenElse"), TEXT("K2Node_CustomEvent") })
+		{
+			if (After.Contains(Name)) continue;
+			++Wrong;
+			UE_LOG(LogTests, Error, TEXT("The menu should show %s, which Unreal has: %d"), Name, Before.Contains(Name));
+		}
+		for (const TCHAR* Name : { TEXT("QuitGame"), TEXT("ExecuteConsoleCommand"), TEXT("ReceiveTick"), TEXT("K2Node_SpawnActorFromClass"), TEXT("K2Node_Timeline") })
+		{
+			if (Before.Contains(Name) && !After.Contains(Name)) continue;
+			++Wrong;
+			UE_LOG(LogTests, Error, TEXT("The menu should hide %s, which Unreal has: %d"), Name, Before.Contains(Name));
+		}
+		// What a commandlet doesn't put into the list: macros, and what belongs to this Blueprint and level.
+		const auto Check = [&](const UObject* Owner, const UBlueprintNodeSpawner* Spawner, const FString& Name, bool bShow)
+		{
+			FBlueprintActionFilter Filter;
+			Filter.Context.Blueprints.Add(Make.Blueprint);
+			Filter.Context.Graphs.Add(Make.Graph);
+			FBlueprintActionInfo Action(Owner, Spawner);
+			if (Filters.ContainsByPredicate([&](const auto& One) { return One.Execute(Filter, Action); }) != bShow) return;
+			++Wrong;
+			UE_LOG(LogTests, Error, TEXT("The menu should %s %s"), bShow ? TEXT("show") : TEXT("hide"), *Name);
+		};
+		const UBlueprint* Macros = LoadObject<UBlueprint>(nullptr, TEXT("/Engine/EditorBlueprintResources/StandardMacros.StandardMacros"));
+		for (UEdGraph* Macro : Macros->MacroGraphs)
+		{
+			const auto SetUp = UBlueprintNodeSpawner::FCustomizeNodeDelegate::CreateLambda([Macro](UEdGraphNode* Node, bool) { CastChecked<UK2Node_MacroInstance>(Node)->SetMacroGraph(Macro); });
+			// These need a map or set, or something that only Unreal itself has.
+			const bool bShow = !TSet<FString>{ TEXT("ForEachLoopMap"), TEXT("ForEachLoopSet"), TEXT("Can Execute Cosmetic Events"), TEXT("Create and Assign MID"), TEXT("CreateTransaction") }.Contains(Macro->GetName());
+			Check(Macros, UBlueprintNodeSpawner::Create(UK2Node_MacroInstance::StaticClass(), nullptr, SetUp), Macro->GetName(), bShow);
+		}
+		for (TFieldIterator<FMulticastDelegateProperty> It(ABDSMTrigger::StaticClass()); It; ++It)
+		{
+			const FName Name = It->GetFName();
+			Check(It->GetOwnerClass(), UBlueprintBoundEventNodeSpawner::Create(UK2Node_ActorBoundEvent::StaticClass(), *It), Name.ToString(), Name == TEXT("OnEntered") || Name == TEXT("OnLeft"));
+		}
+		const UClass* Own = Make.Blueprint->SkeletonGeneratedClass;
+		int32 Fields = 0;
+		for (TFieldIterator<FProperty> It(Own, EFieldIteratorFlags::ExcludeSuper); It; ++It, ++Fields)
+		{
+			if (Make.Blueprint->NewVariables.ContainsByPredicate([&](const FBPVariableDescription& One) { return One.VarName == It->GetFName(); })) Check(Own, UBlueprintVariableNodeSpawner::CreateFromMemberOrParam(UK2Node_VariableGet::StaticClass(), *It), It->GetName(), true);
+		}
+		for (TFieldIterator<UFunction> It(Own, EFieldIteratorFlags::ExcludeSuper); It; ++It, ++Fields) Check(Own, UBlueprintFunctionNodeSpawner::Create(*It), It->GetName(), true);
+		UE_LOG(LogTests, Display, TEXT("%d macros and %d fields of the Blueprint are checked"), Macros->MacroGraphs.Num(), Fields);
+		// Levels that aren't for BDSM keep all nodes.
+		ABDSMMapSettings* Settings = CastChecked<ABDSMMapSettings>(Make.Find(TEXT("Settings")));
+		ULevel* Level = Settings->GetLevel();
+		const int32 At = Level->Actors.IndexOfByKey(Settings);
+		Level->Actors[At] = nullptr;
+		++GFrameCounter; // it is looked up once in a frame
+		ReadMenu(Make, Elsewhere, Other);
+		Level->Actors[At] = Settings;
+		++GFrameCounter;
+		if (Other != All) UE_LOG(LogTests, Error, TEXT("Another level shows %d of %d nodes"), Other, All);
+		return Wrong + (Other != All);
+	}
 }
 
 int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
@@ -1337,6 +1456,8 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection, &Results);
 		for (const auto& Message : Results.Messages) UE_LOG(LogTests, Display, TEXT("%s: %s"), Level.Key, *Message->ToText().ToString());
 		if (Level.Value == &Functions || Level.Value == &Flow) Compare(Make, Level.Key);
+		if (Level.Value != &Mistakes) Failed += CheckNodes(Make, Level.Key);
+		if (Level.Value == &Nodes) Failed += CheckMenu(Make);
 		if (Level.Value == &Nodes && !FFileHelper::SaveStringToFile(FBDSMBlueprint(*Blueprint).MakeScript(), *(FPaths::ProjectSavedDir() / TEXT("Blueprints/Nodes.lua")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 		{
 			UE_LOG(LogTests, Error, TEXT("Nodes can't be saved"));

@@ -11,6 +11,7 @@ It needs a BDSM that is newer than 9.4.1-beta.3.
 - Buttons can be attached to an object that moves, such as the cabin of an elevator.
 - New item BDSM Text for signs and screens, and the node Set Text to change it for all players. In the zombies template, screens show the number of the wave.
 - New nodes Lock Button, Unlock Button, Set Button Text and Get Current Wave, and the event On Wave Started.
+- The node menu of a map's Level Blueprint only shows nodes that work in Bodycam.
 - Problems of a Level Blueprint have a link to the node, and the message after a check has a link to the first problem.
 - Move doors, lifts and platforms from the Level Blueprint: Move Object, Move Object Back, Stop Object and Is Object Moving. What is attached to an object moves along, and players can ride on it.
 - Animate objects with Unreal's Level Sequences, and start them with Play Sequence.

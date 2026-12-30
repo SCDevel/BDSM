@@ -8,6 +8,7 @@
 #include "BDSMNodes.h"
 #include "BDSMSequence.h"
 #include "BlueprintCompilationManager.h"
+#include "BlueprintTypePromotion.h"
 #include "Components/LightComponentBase.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Level.h"
@@ -150,6 +151,77 @@ namespace
 	bool IsLocal(const UK2Node_Variable* Node) { return Node->VariableReference.IsLocalScope(); }
 
 	FString Joined(const TArray<FString>& Parts) { return FString::Join(Parts, TEXT(", ")); }
+
+	/** The Lua of a node of BDSM or of one of Unreal's own functions, or nothing if scripts can't have it. */
+	FString LuaOf(const UFunction* Function)
+	{
+		const UClass* Owner = Function ? Function->GetOwnerClass() : nullptr;
+		if (Owner == UBDSMNodes::StaticClass()) return Function->GetMetaData(TEXT("BDSMLua"));
+		const FString* Known = Owner && Owner->GetOutermost()->GetName() == TEXT("/Script/Engine") ? GetBDSMFunctions().Find(Function->GetFName()) : nullptr;
+		return Known ? *Known : FString();
+	}
+
+	/** Those that are written in another way than by the table: see Statement and Timer. */
+	bool IsTimed(const UFunction* Function)
+	{
+		static const TSet<FName> Names = { TEXT("Delay"), TEXT("RetriggerableDelay"), TEXT("DelayUntilNextTick"), TEXT("K2_SetTimer"), TEXT("K2_SetTimerDelegate"), TEXT("K2_SetTimerForNextTick"),
+			TEXT("K2_SetTimerForNextTickDelegate"), TEXT("K2_ClearTimer"), TEXT("K2_ClearTimerDelegate") };
+		return Function && Function->GetOwnerClass() == UKismetSystemLibrary::StaticClass() && Names.Contains(Function->GetFName());
+	}
+}
+
+// Which nodes can be used -----------------------------------------------------
+
+bool FBDSMBlueprint::CanCall(const UFunction* Function) { return IsTimed(Function) || !LuaOf(Function).IsEmpty(); }
+
+bool FBDSMBlueprint::CanHave(const UClass* Kind, const UFunction* Function)
+{
+	if (Kind->IsChildOf<UK2Node_PromotableOperator>())
+	{
+		// One node for all types: it finds its function when it gets its wires.
+		TArray<UFunction*> All;
+		FTypePromotion::GetAllFuncsForOp(FTypePromotion::GetOpNameFromFunction(Function), All);
+		return All.ContainsByPredicate(&CanCall);
+	}
+	if (Kind->IsChildOf<UK2Node_CallFunction>()) return CanCall(Function);
+	if (Kind->IsChildOf<UK2Node_CustomEvent>()) return true;
+	if (Kind->IsChildOf<UK2Node_Event>()) return Kind == UK2Node_Event::StaticClass() && Function && Function->GetFName() == TEXT("ReceiveBeginPlay");
+	// Statement and Output write these.
+	for (const UClass* One : { UK2Node_IfThenElse::StaticClass(), UK2Node_MultiGate::StaticClass(), UK2Node_SwitchInteger::StaticClass(), UK2Node_SwitchString::StaticClass(), UK2Node_SwitchName::StaticClass(),
+		UK2Node_SwitchEnum::StaticClass(), UK2Node_Variable::StaticClass(), UK2Node_VariableSetRef::StaticClass(), UK2Node_AssignmentStatement::StaticClass(), UK2Node_TemporaryVariable::StaticClass(),
+		UK2Node_FormatText::StaticClass(), UK2Node_GetArrayItem::StaticClass(), UK2Node_MakeArray::StaticClass(), UK2Node_EnumEquality::StaticClass(), UK2Node_Select::StaticClass(), UK2Node_CreateDelegate::StaticClass(),
+		UK2Node_Self::StaticClass(), UK2Node_Literal::StaticClass(), UK2Node_Knot::StaticClass(), UK2Node_Composite::StaticClass(), UK2Node_FunctionEntry::StaticClass(), UK2Node_FunctionResult::StaticClass() })
+	{
+		if (Kind->IsChildOf(One)) return true;
+	}
+	// Comments and other things that aren't Blueprint nodes stay.
+	return Kind == UK2Node_ExecutionSequence::StaticClass() || Kind == UK2Node_Tunnel::StaticClass() || !Kind->IsChildOf<UK2Node>();
+}
+
+bool FBDSMBlueprint::CanHave(const UEdGraph* Macro)
+{
+	if (!Macro) return false;
+	for (const UEdGraphNode* Node : Macro->Nodes)
+	{
+		if (!Node) continue;
+		const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node);
+		const UK2Node_MacroInstance* Inner = Cast<UK2Node_MacroInstance>(Node);
+		if (Inner ? !CanHave(Inner->GetMacroGraph()) : !CanHave(Node->GetClass(), Call ? Call->GetTargetFunction() : nullptr)) return false;
+	}
+	return true;
+}
+
+bool FBDSMBlueprint::CanHaveEvent(FName Name)
+{
+	return Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnEntered) || Name == GET_MEMBER_NAME_CHECKED(ABDSMTrigger, OnLeft) || Name == GET_MEMBER_NAME_CHECKED(ABDSMButton, OnUsed)
+		|| Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerJoined) || Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnPlayerLeft) || Name == GET_MEMBER_NAME_CHECKED(ABDSMMapSettings, OnWaveStarted);
+}
+
+bool FBDSMBlueprint::IsForGame(const UBlueprint* Blueprint)
+{
+	const ULevelScriptBlueprint* Own = Cast<ULevelScriptBlueprint>(Blueprint);
+	const ULevel* Level = Own ? Own->GetLevel() : nullptr;
+	return Level && Level->Actors.ContainsByPredicate([](const AActor* Actor) { return Actor && Actor->IsA<ABDSMMapSettings>(); });
 }
 
 FBDSMBlueprint::FBDSMBlueprint(const UBlueprint& InBlueprint) : Blueprint(InBlueprint)
@@ -624,8 +696,7 @@ FString FBDSMBlueprint::Call(const UK2Node_CallFunction* Node, const FScope* Sco
 	if (Node->FunctionReference.IsSelfContext()) return OwnFunction(Node, Scope, Body, bMany);
 	if (const FString Known = Timer(Node, Scope, Body); !Known.IsEmpty()) return Known;
 	const bool bOwn = Owner == UBDSMNodes::StaticClass();
-	const FString* Known = Owner && Owner->GetOutermost()->GetName() == TEXT("/Script/Engine") ? GetBDSMFunctions().Find(Function->GetFName()) : nullptr;
-	FString Text = bOwn ? Function->GetMetaData(TEXT("BDSMLua")) : Known ? *Known : FString();
+	FString Text = LuaOf(Function);
 	if (Text.IsEmpty())
 	{
 		Fail(Node, Scope, NotSupported);
@@ -1046,9 +1117,7 @@ void FBDSMBlueprint::CheckWhenCompiled()
 
 void UBDSMBlueprintCheck::ProcessBlueprintCompiled(const FKismetCompilerContext& Context, const FBlueprintCompiledData& Data)
 {
-	const ULevelScriptBlueprint* Own = Cast<ULevelScriptBlueprint>(Context.Blueprint);
-	const ULevel* Level = Own ? Own->GetLevel() : nullptr;
 	// Other levels aren't for BDSM.
-	if (!Level || !Level->Actors.ContainsByPredicate([](const AActor* Actor) { return Actor && Actor->IsA<ABDSMMapSettings>(); })) return;
-	for (const FBDSMNodeProblem& One : FBDSMBlueprint(*Own).Problems) Context.MessageLog.Error(*(TEXT("@@ ") + One.Text), One.Node);
+	if (!FBDSMBlueprint::IsForGame(Context.Blueprint)) return;
+	for (const FBDSMNodeProblem& One : FBDSMBlueprint(*Context.Blueprint).Problems) Context.MessageLog.Error(*(TEXT("@@ ") + One.Text), One.Node);
 }

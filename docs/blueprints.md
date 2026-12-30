@@ -139,6 +139,8 @@ A door can have two halves that slide into the wall: build two walls with the do
 
 ## What doesn't work
 
+Nodes that can't work in Bodycam are not in the menu of a Level Blueprint whose level has **BDSM Map Settings**. Other Blueprints keep all of Unreal's nodes. If such a node comes in by copying, compiling marks it with an error. **Switch on** an enum appears once a variable has that enum, or when you drag a wire from it.
+
 - Event Tick: for something that is done again and again, use **Set Timer by Event** with **Looping**.
 - Timelines: use [Move Object](#moving-objects) or a [Level Sequence](#animations).
 - Input, casts, physics, widgets, sets, maps and structures other than Vector and Rotator.
