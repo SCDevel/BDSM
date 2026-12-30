@@ -133,7 +133,9 @@ local function draw_mod(page, project)
     page:text("Raise the version before you share a change: players in one game need the same version.", true)
 end
 
-local function not_exported(project) return project.unreal and not project.exported end
+-- Then BDSM also reports a problem, because the script is still missing. Without a version, the
+-- problem is mod.toml.
+local function not_exported(project) return project.unreal and not project.exported and project.version ~= "" end
 
 local function draw_project(page, project)
     local function ask(request)
@@ -150,12 +152,12 @@ local function draw_project(page, project)
         table.insert(buttons, 3, { text = "CODE", run = function() projects.ask("open-project", { id = project.id, code = true }) end })
     end
     page:buttons("projects/" .. project.id, buttons)
-    if project.problem then
-        page:group("Problem")
-        page:text(project.problem)
-    elseif not_exported(project) then
+    if not_exported(project) then
         page:group("Mod", "Not exported")
         page:text("Open the project in Unreal, and select Export Map in the BDSM menu there. Then you can install it here.")
+    elseif project.problem then
+        page:group("Problem")
+        page:text(project.problem)
     else
         draw_mod(page, project)
     end
@@ -167,7 +169,7 @@ local function draw_list(page, list)
     page:group("Projects", #list.projects)
     page:button("Create a mod", "NEW PROJECT", function() creating, forms = true, forms + 1 end)
     for _, project in ipairs(list.projects) do
-        local state = project.problem and "PROBLEM" or not_exported(project) and "not exported" or not project.installed and "not installed"
+        local state = not_exported(project) and "not exported" or project.problem and "PROBLEM" or not project.installed and "not installed"
             or not project.current and "changed" or project.enabled and "on" or "off"
         page:button(project.name, "MANAGE", function() manage(project.id) end, project.version .. "   " .. state)
     end

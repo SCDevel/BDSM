@@ -187,7 +187,7 @@ projects_now = '[{"id":"my-mod-2","name":"My Mod! 2","version":"0.1.0","required
     .. '{"id":"bad","name":"bad","version":"","required":false,"modes":[],"needs":[],"live_start":false,"installed":null,'
     .. '"current":false,"enabled":false,"problem":"unknown field `sied`"},'
     .. '{"id":"bunker","name":"Bunker","version":"0.1.0","required":true,"modes":[],"needs":[],"live_start":false,'
-    .. '"installed":null,"current":false,"enabled":false,"problem":null,"unreal":true,"exported":false}]'
+    .. '"installed":null,"current":false,"enabled":false,"problem":"no Scripts","unreal":true,"exported":false}]'
 press("", "CREATE")
 same(asked[1].details.request, "create-project")
 same(asked[1].details.id, "my-mod-2")
@@ -258,7 +258,7 @@ press("projects/bunker", "UNREAL")
 same(asked[#asked].details.code, nil)
 press("projects/bunker", "CODE")
 same(asked[#asked].details.code, true)
-projects_now = projects_now:gsub('"exported":false', '"exported":true')
+projects_now = projects_now:gsub('"problem":"no Scripts","unreal":true,"exported":false', '"problem":null,"unreal":true,"exported":true')
 show()
 show()
 same(row("button", "In your own mods folder")[2], "INSTALL")
