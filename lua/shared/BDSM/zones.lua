@@ -160,6 +160,9 @@ local function component(world, name)
     return found
 end
 
+---Which wave it is: 0 before the first one.
+function zones.wave(world) return component(world, "BP_WaveManagerComponent").CurrentWave end
+
 function zones.add(world, options)
     local manager = component(world, "BP_ZoneManagerComponent")
     local waves = component(world, "BP_WaveManagerComponent")

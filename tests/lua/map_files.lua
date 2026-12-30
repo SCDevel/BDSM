@@ -104,6 +104,7 @@ for part, text in pairs({
     ["keys[2][1] must be a number from 1"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0,0,0,0,0],[0,0,0,0,0,0,0]]}]}]',
     ["must be a list of seven numbers"] = '"sequences":[{"name":"s","seconds":1,"tracks":[{"gate":"a","keys":[[1,0,0]]}]}]',
     ["sequences[1].tracks must be a list"] = '"sequences":[{"name":"s","seconds":1}]',
+    ["buttons[1].gate: 'a' is no gate with a pivot"] = '"gates":[{"name":"a"}],"buttons":[{"event":"x","text":"x","place":[0,0,0],"gate":"a"}]',
     ["gates[1].pieces must have names"] = '"gates":[{"name":"a","pieces":[5]}]',
     ["gates has two entries"] = '"gates":[{"name":"a"},{"name":"a"}]',
     ["triggers[1] must be an object"] = '"triggers":[5]',
@@ -120,6 +121,8 @@ end
 fails("more than 100 entries", read, '"doors":[' .. ("1,"):rep(100) .. "1]")
 fails("more than 5000 entries", read, '"assets":[' .. ("1,"):rep(5000) .. "1]")
 fails("more than 1000 entries", read, '"markers":[' .. ("1,"):rep(1000) .. "1]")
+
+same(read('"gates":[{"name":"a","pivot":[0,0,0]}],"buttons":[{"event":"x","text":"x","place":[0,0,0],"gate":"a"}]').buttons[1].gate, "a")
 
 -- map.glb ------------------------------------------------------------------------
 

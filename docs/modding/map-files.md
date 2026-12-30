@@ -106,6 +106,8 @@ An open gate can't be seen, and everyone can walk through. Players who join late
 
 - `pieces` are names from `map.glb`. To add a built-in mesh to the `exit` gate, set `"gate": "exit"` in its `assets` entry. A map can have up to 50 gates with 100 pieces each.
 - `buttons` can't be seen. They have a `text` of up to 40 characters, and start an event when a player uses them. With `"once": false` they can be used again and again.
+- With `"gate": "lift"`, a button moves along with that gate, which needs a `pivot`: for example the button inside an elevator.
+- Your mod can lock a button and change its text with [`match:lock_button` and `match:set_button_text`](../api/maps-and-modes.md#the-match).
 - `opens` is the name of a gate that opens at the same time. Triggers can have it too.
 - Your mod can use [`match:open_gate` and `match:close_gate`](../api/maps-and-modes.md#the-match).
 - Objects that your mod hides and shows with `match:hide` and `match:show` are written in the same way, and count as gates.

@@ -21,13 +21,28 @@ local Things = {}
 Things.__index = Things
 
 -- How gates and buttons are: names of open gates, and numbers of buttons that can't be used again.
+-- Then a line for each button that a mod locked or gave another text: its number, 1 if it is locked, its text.
 function Things:state()
     local open, used = {}, {}
     for name in pairs(self.open) do open[#open + 1] = name end
     for index in pairs(self.used) do used[#used + 1] = index end
     table.sort(open)
     table.sort(used)
-    return table.concat(open, ",") .. ";" .. table.concat(used, ",")
+    local lines = { table.concat(open, ",") .. ";" .. table.concat(used, ",") }
+    for index in ipairs(self.map.buttons) do
+        if self.locked[index] or self.texts[index] then
+            lines[#lines + 1] = ("%d;%d;%s"):format(index, self.locked[index] and 1 or 0, self.texts[index] or "")
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
+-- Shows a button as it is now.
+local function show_button(self, index)
+    local prompt = self.prompts[index]
+    if not prompt then return end
+    prompt:set_text(self.texts[index] or self.map.buttons[index].text)
+    if self.used[index] or self.locked[index] then prompt:close() else prompt:open() end
 end
 
 -- Shows or hides a thing of a gate, with its collision: an actor, or a table with the `ground` of
@@ -49,8 +64,8 @@ end
 
 -- For guests: makes everything as the host says.
 function Things:apply(text)
-    local open, used = text:match("^([%w_.,-]*);([%d,]*)$")
-    if not open then return end
+    local open, used, more = text:match("^([%w_.,-]*);([%d,]*)(.*)$")
+    if not open or more ~= "" and more:sub(1, 1) ~= "\n" then return end
     local now = {}
     for name in open:gmatch("[^,]+") do now[name] = true end
     for name in pairs(self.map.gates) do
@@ -59,11 +74,64 @@ function Things:apply(text)
             show_gate(self, name)
         end
     end
-    for number in used:gmatch("%d+") do
+    local buttons = {} -- how each is now
+    for number in used:gmatch("%d+") do buttons[math.tointeger(tonumber(number))] = { used = true } end
+    for number, locked, own in more:gmatch("\n(%d+);([01]);([^\n]*)") do
         local index = math.tointeger(tonumber(number))
-        self.used[index] = true
-        if self.prompts[index] then self.prompts[index]:close() end
+        buttons[index] = buttons[index] or {}
+        buttons[index].locked, buttons[index].text = locked == "1" or nil, own ~= "" and own or nil
     end
+    for index in ipairs(self.map.buttons) do
+        local one = buttons[index] or {}
+        if self.used[index] ~= one.used or self.locked[index] ~= one.locked or self.texts[index] ~= one.text then
+            self.used[index], self.locked[index], self.texts[index] = one.used, one.locked, one.text
+            show_button(self, index)
+        end
+    end
+end
+
+-- Only for the host. Changes all buttons with this event, and returns whether there is one.
+-- `change` returns whether something is new.
+local function set_buttons(self, event, change)
+    local found, new = false, false
+    for index, button in ipairs(self.map.buttons) do
+        if button.event == event then
+            found = true
+            if change(index, button) then
+                new = true
+                show_button(self, index)
+            end
+        end
+    end
+    if new then self.changed() end
+    return found
+end
+
+---Only for the host. Unlocking also lets a button that works once be used again.
+function Things:lock_button(event, locked)
+    return set_buttons(self, event, function(index)
+        if (self.locked[index] == true) == locked and (locked or not self.used[index]) then return false end
+        self.locked[index] = locked or nil
+        if not locked then self.used[index] = nil end
+        return true
+    end)
+end
+
+---Only for the host.
+function Things:set_button_text(event, text)
+    return set_buttons(self, event, function(index, button)
+        local own = text ~= button.text and text or nil
+        if self.texts[index] == own then return false end
+        self.texts[index] = own
+        return true
+    end)
+end
+
+-- Where a button is now: it can belong to something that moves.
+local function place_of(self, index)
+    local anchor = self.anchors[index]
+    if self.map.buttons[index].gate and core.valid(anchor) then return anchor:K2_GetActorLocation() end
+    return map_loader.place(self.map.buttons[index].place)
 end
 
 -- Only for the host. Returns whether there is such a gate.
@@ -80,12 +148,12 @@ end
 -- Only for the host: a player pressed a button.
 function Things:press(index, pawn, player)
     local button = self.map.buttons[index]
-    if not button or self.used[index] or not core.valid(pawn) then return end
-    local place, at = map_loader.place(button.place), pawn:K2_GetActorLocation()
+    if not button or self.used[index] or self.locked[index] or not core.valid(pawn) then return end
+    local place, at = place_of(self, index), pawn:K2_GetActorLocation()
     if (at.X - place.X) ^ 2 + (at.Y - place.Y) ^ 2 + (at.Z - place.Z) ^ 2 > REACH ^ 2 then return end
     if button.once then
         self.used[index] = true
-        if self.prompts[index] then self.prompts[index]:close() end
+        show_button(self, index)
         self.changed()
     end
     self.fire(button, player)
@@ -110,7 +178,7 @@ end
 ---used a button. The others are only for the host: do what a button does, and tell the guests.
 ---@return table things
 function map_things.start(world, map, host, hooks)
-    local things = setmetatable({ map = map, open = {}, used = {}, prompts = {}, fire = hooks.fire, changed = hooks.changed },
+    local things = setmetatable({ map = map, open = {}, used = {}, locked = {}, texts = {}, prompts = {}, anchors = {}, fire = hooks.fire, changed = hooks.changed },
         Things)
     if host then
         for _, door in ipairs(map.doors) do core.try("a door of the map", spawn, world, "door", door) end
@@ -120,6 +188,8 @@ function map_things.start(world, map, host, hooks)
         core.try("a button of the map", function()
             local anchor = world:SpawnActor(StaticFindObject("/Script/Engine.StaticMeshActor"), map_loader.place(button.place),
                 { Pitch = 0, Yaw = 0, Roll = 0 })
+            if button.gate then map_loader.ride(map, button.gate, anchor) end
+            things.anchors[index] = anchor
             things.prompts[index] = prompts.prompt(anchor, { text = button.text, on_use = function() hooks.pressed(index) end })
         end)
     end

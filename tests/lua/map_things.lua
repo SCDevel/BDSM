@@ -11,19 +11,22 @@ end
 local real_print = print
 function print() end
 package.loaded.UEHelpers = {}
-package.loaded["BDSM.map_loader"] = { place = function(place) return place end }
+package.loaded["BDSM.map_loader"] = { place = function(place) return place end,
+    ride = function(_, gate, anchor) anchor.gate = gate end }
 local prompts = {}
 package.loaded["BDSM.prompts"] = { prompt = function(_, options)
-    local prompt = { options = options, close = function(self) self.closed = true end }
+    local prompt = { options = options, close = function(self) self.closed = true end,
+        open = function(self) self.closed = nil end, set_text = function(self, text) self.text = text end }
     prompts[#prompts + 1] = prompt
     return prompt
 end }
 function LoadAsset() end
 function StaticFindObject(path) return { path = path, IsValid = function() return true end } end
-local spawned = {}
+local spawned, last = {}, nil
 local world = { SpawnActor = function(_, class, _, rotation)
     spawned[#spawned + 1] = class.path:match("[^.]+$") .. " " .. rotation.Yaw
-    return { IsValid = function() return true end }
+    last = { IsValid = function() return true end, K2_GetActorLocation = function(self) return self.at end }
+    return last
 end }
 local function actor()
     return { IsValid = function() return true end, SetActorHiddenInGame = function(self, hidden) self.hidden = hidden end,
@@ -88,4 +91,51 @@ guest:apply("nope;99")
 same(copy.gates.exit[1].hidden, false)
 host:set_gate("exit", false)
 same(host:state(), ";1")
+
+-- Buttons that a mod locks and gives other texts.
+spawned, prompts, changes, fired = {}, {}, 0, {}
+map = new_map()
+host = map_things.start(world, map, true, { fire = function(button) fired[#fired + 1] = button.event end,
+    changed = function() changes = changes + 1 end, pressed = function() end })
+same(host:lock_button("b", true), true)
+same(host:lock_button("b", true), true)
+same(host:lock_button("nope", true), false)
+same(changes, 1)
+same(prompts[2].closed, true)
+host:press(2, pawn(0))
+same(#fired, 0)
+same(host:set_button_text("b", "START; 2"), true)
+same(prompts[2].text, "START; 2")
+host:press(1, pawn(0))
+same(host:state(), ";1\n2;1;START; 2")
+prompts = {}
+guest = map_things.start(world, new_map(), false, { pressed = function() end })
+guest:apply(host:state())
+same(prompts[1].closed, true)
+same(prompts[2].closed, true)
+same(prompts[2].text, "START; 2")
+-- One that works once works again.
+host:lock_button("a", false)
+host:lock_button("b", false)
+host:set_button_text("b", "B")
+same(host:state(), ";")
+guest:apply(host:state())
+same(prompts[1].closed, nil)
+same(prompts[2].closed, nil)
+same(prompts[2].text, "B")
+host:press(1, pawn(0))
+same(table.concat(fired, ","), "a,a")
+
+-- A button that moves: it counts where it is now.
+fired = {}
+map = new_map()
+map.buttons = { { event = "go", text = "GO", place = HERE, once = false, gate = "cage" } }
+host = map_things.start(world, map, true, { fire = function(button) fired[#fired + 1] = button.event end,
+    changed = function() end, pressed = function() end })
+same(last.gate, "cage")
+last.at = { X = 4000, Y = 0, Z = 0 }
+host:press(1, pawn(0))
+same(#fired, 0)
+host:press(1, pawn(4100))
+same(#fired, 1)
 real_print("map things: ok")

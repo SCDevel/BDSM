@@ -130,11 +130,17 @@ local function read_gate(one, what)
     return gate
 end
 
+---Whether a button can have this text.
+function map_file.is_button_text(text)
+    return type(text) == "string" and text:find("%S") ~= nil and #text <= LONGEST_TEXT and not text:find("%c")
+end
+
 local function read_button(one, what)
-    if type(one.text) ~= "string" or not one.text:find("%S") or #one.text > LONGEST_TEXT or one.text:find("%c") then
+    if not map_file.is_button_text(one.text) then
         fail(("%s.text must have 1 to %d characters"):format(what, LONGEST_TEXT))
     end
     return { event = name(one.event, what .. ".event"), text = one.text, place = place(one.place, what),
+        gate = one.gate and name(one.gate, what .. ".gate"),
         once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens") }
 end
 
@@ -276,6 +282,11 @@ function map_file.read(text)
     for title, sequence in pairs(map.sequences) do
         for _, track in ipairs(sequence.tracks) do
             if not map.pivots[track.gate] then fail(("the sequence '%s' moves '%s', which is no gate with a pivot"):format(title, track.gate)) end
+        end
+    end
+    for index, button in ipairs(map.buttons) do
+        if button.gate and not map.pivots[button.gate] then
+            fail(("buttons[%d].gate: '%s' is no gate with a pivot"):format(index, button.gate))
         end
     end
     for _, key in ipairs({ "triggers", "buttons" }) do

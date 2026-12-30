@@ -218,6 +218,12 @@ end
 
 local CLASSES = { directional = "DirectionalLight", point = "PointLight", spot = "SpotLight", sky = "SkyLight" }
 
+---Lets an actor that can't be seen move with a gate.
+function map_loader.ride(map, gate, actor)
+    actor.StaticMeshComponent:SetMobility(MOVABLE)
+    attach(actor.StaticMeshComponent, map.pivots[gate])
+end
+
 ---Lets an actor, with its first component, belong to a gate.
 function map_loader.join_gate(map, gate, actor, component)
     table.insert(map.gates[gate], actor)

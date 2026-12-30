@@ -59,11 +59,11 @@ package.loaded["BDSM.assets"] = { file = function(_, name) return name end }
 local uses = {}
 package.loaded["BDSM.prompts"] = { prompt = function(_, options)
     uses[#uses + 1] = options.on_use
-    return { close = function() end }
+    return { close = function() end, open = function() end, set_text = function() end }
 end }
-local running = {}
+local running, wave = {}, 0
 package.loaded["BDSM.zones"] = { check_zone = function() end, check_box = function() end, walkable = function() return {} end,
-    is_walkable = function() return true end, add = function(_, options)
+    is_walkable = function() return true end, wave = function() return wave end, add = function(_, options)
         running[options.place.X] = true
         return { remove = function() running[options.place.X] = nil end }
     end }
@@ -102,6 +102,7 @@ local match
 local map = custom.add_map("my-mod", { id = "yard", name = "Yard", base = "Asylum", folder = "map", on_start = function(new) match = new end })
 same(map.mod, "my-mod")
 local heard = {}
+map:on_event("bdsm.wave", function(event) heard[#heard + 1] = "wave " .. event.value end)
 for _, name in ipairs({ "crossed", "left", "first", "gone", "pressed", "told" }) do
     map:on_event(name, function(event) heard[#heard + 1] = name .. " " .. (event.player and event.player.name or "nobody") end)
 end
@@ -136,6 +137,29 @@ for _, x in ipairs({ 10, 2000, 2000, 10, 2000, 10, 1000 }) do
 end
 same(table.concat(heard, ","), "left Friend,first Friend,gone Friend,crossed Friend")
 friend.controller.Pawn.at = at(10)
+
+-- Each wave is told once, to guests too.
+look()
+heard = {}
+same(match:wave(), 0)
+for _, number in ipairs({ 0, 1, 1, 2 }) do
+    wave = number
+    look()
+end
+same(table.concat(heard, ","), "wave 1,wave 2")
+same(sent[#sent], "my-mod/event bdsm.wave\n2")
+same(match:wave(), 2)
+
+same(match:lock_button("pressed"), true)
+same(sent[#sent], "my-mod/things ;\n1;1;")
+same(match:set_button_text("pressed", "WAIT"), true)
+same(sent[#sent], "my-mod/things ;\n1;1;WAIT")
+same(match:unlock_button("pressed"), true)
+same(match:lock_button("nope"), false)
+same(match:set_button_text("pressed", "A"), true)
+same(sent[#sent], "my-mod/things ;")
+fails("1 to 40 characters", match.set_button_text, match, "pressed", ("x"):rep(41))
+fails("1 to 40 characters", match.set_button_text, match, "pressed", "a\nb")
 
 same(match:is_gate_open("exit"), false)
 same(match:open_gate("exit"), true)

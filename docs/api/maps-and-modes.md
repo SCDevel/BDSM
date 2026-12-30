@@ -71,6 +71,9 @@ Each match gets a new `match`. If both the map and the mode are from your mod, t
 | `match:open_gate(name)`, `match:close_gate(name)` | opens or closes a [gate](../modding/map-files.md#gates-and-buttons) of the exported map for all players. Only the host or a solo player can do this. Returns `false` for guests or if the gate does not exist |
 | `match:is_gate_open(name)` | whether the gate is open. Guests can ask too |
 | `match:hide(name)`, `match:show(name)` | hides or shows an object of the exported map for all players. Players can walk through a hidden one. In `map.json`, such an object is written [as a gate](../modding/map-files.md#gates-and-buttons). Returns as for gates |
+| `match:lock_button(event)`, `match:unlock_button(event)` | locks or unlocks the buttons that start this event, for all players. Nobody sees or can use a locked button. A button that works once can be used again after it is unlocked. Returns `false` for guests, or if there is no such button |
+| `match:set_button_text(event, text)` | changes what these buttons say, with up to 40 characters. Returns as above |
+| `match:wave()` | the number of the game's wave, 0 before the first one. `nil` for guests and in modes without zombies |
 | `match:move(name, options)`, `match:stop(name)`, `match:is_moving(name)`, `match:play(name, options?)`, `match:stop_playing(name)` | see [Moving objects](#moving-objects) |
 | `match:animate(name, animation, options?)` | lets a [character](../modding/map-files.md#characters) of the exported map play another animation of the game, given by its path. `{ loop = false }` plays it once. Returns `false` for guests, or if the character or the animation does not exist or they have different skeletons |
 | `match:teleport(player, marker)` | takes a player to a marker of the exported map. `player` is from [`BDSM.players()`](players.md) or an event. Returns `false` for guests, for a player who is not alive, or if the marker does not exist |
@@ -126,6 +129,14 @@ end)
 
 -- later, for the host:
 match:fire("power", "on")
+```
+
+In modes with zombies, BDSM starts the event `bdsm.wave` with each new wave. Its `value` is the number as a text:
+
+```lua
+map:on_event("bdsm.wave", function(event)
+    if event.value == "5" then event.match:open_gate("exit") end -- does nothing for guests
+end)
 ```
 
 Names can have up to 64 letters, digits, dots, `-` and `_`. Name and value together can have up to 4095 bytes. Players who join later don't get earlier events.

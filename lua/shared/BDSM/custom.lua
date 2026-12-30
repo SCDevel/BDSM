@@ -22,6 +22,7 @@ local zones = require("BDSM.zones")
 local custom = {}
 
 local ASK_EVERY, ASK_TIMES = 1000, 120 -- milliseconds; a guest is let in after the password
+local WAVE_EVERY = 250
 
 local own = { map = {}, mode = {} } -- of this mod, by ID
 local owner -- the mod's ID
@@ -117,6 +118,13 @@ end
 ---@return boolean
 function Match:is_zombies() return game.now().mode == "zb" end
 
+---Which of the game's waves it is.
+---@return integer? wave 0 before the first one; nil for guests, in modes without zombies, and when the match is over
+function Match:wave()
+    local world = rules(self)
+    return world and self:is_zombies() and zones.wave(world) or nil
+end
+
 ---Where a place of the exported map is in the game's world.
 ---@param place { X: number, Y: number, Z: number } as in Unreal, in centimetres
 ---@return { X: number, Y: number, Z: number }
@@ -151,6 +159,32 @@ function Match:close_gate(name) return set_gate(self, name, false) end
 ---@param name string
 ---@return boolean open false if there is no such gate
 function Match:is_gate_open(name) return world_of(self) ~= nil and self.things ~= nil and self.things.open[name] == true end
+
+---Locks the buttons of the exported map that start an event: nobody sees or can use them.
+---@param event string
+---@return boolean found false for guests, and if there is no such button
+function Match:lock_button(event)
+    if type(event) ~= "string" then error("a button has the name of its event", 2) end
+    return rules(self) ~= nil and self.things ~= nil and self.things:lock_button(event, true)
+end
+
+---Unlocks them again, also those that work only once and were used.
+---@param event string
+---@return boolean found
+function Match:unlock_button(event)
+    if type(event) ~= "string" then error("a button has the name of its event", 2) end
+    return rules(self) ~= nil and self.things ~= nil and self.things:lock_button(event, false)
+end
+
+---Changes what the buttons that start an event say.
+---@param event string
+---@param text string up to 40 characters
+---@return boolean found
+function Match:set_button_text(event, text)
+    if type(event) ~= "string" then error("a button has the name of its event", 2) end
+    if not map_file.is_button_text(text) then error("a button needs a text with 1 to 40 characters, in one line", 2) end
+    return rules(self) ~= nil and self.things ~= nil and self.things:set_button_text(event, text)
+end
 
 ---Hides an object of the exported map for all players, who can then walk through its place. An object
 ---is written in map.json as a gate.
@@ -325,6 +359,17 @@ local function build(map)
     return true
 end
 
+-- Tells everyone when a wave of the game starts.
+local function watch_waves()
+    local last = 0
+    match:every(WAVE_EVERY, function()
+        local wave = match:wave()
+        if not wave or wave == last then return end
+        last = wave
+        if wave > 0 then fire(match, "bdsm.wave", tostring(wave)) end
+    end)
+end
+
 local function begin(map, mode, role)
     local parts = {}
     if map then parts[1] = map end
@@ -335,6 +380,7 @@ local function begin(map, mode, role)
     for _, part in ipairs(parts) do
         if part.on_start then core.try("starting " .. part.name, part.on_start, match) end
     end
+    if role ~= "guest" and match:is_zombies() then watch_waves() end
 end
 
 -- Which map and mode -----------------------------------------------------------
