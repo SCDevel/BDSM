@@ -186,6 +186,16 @@ function Match:set_button_text(event, text)
     return rules(self) ~= nil and self.things ~= nil and self.things:set_button_text(event, text)
 end
 
+---Changes what a text of the exported map says, for all players.
+---@param name string
+---@param text string up to 40 characters
+---@return boolean found false for guests, and if there is no such text
+function Match:set_text(name, text)
+    if type(name) ~= "string" then error("a text of the map has a name", 2) end
+    if not map_file.is_button_text(text) then error("a text of the map needs 1 to 40 characters, in one line", 2) end
+    return rules(self) ~= nil and self.things ~= nil and self.things:set_text(name, text)
+end
+
 ---Hides an object of the exported map for all players, who can then walk through its place. An object
 ---is written in map.json as a gate.
 ---@param name string

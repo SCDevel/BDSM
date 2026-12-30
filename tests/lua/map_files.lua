@@ -29,6 +29,7 @@ local map = read([=["hide_base":false,
     "materials":[{"name":"M_Wall","asset":"/Game/M/MI_Brick"}],
     "gates":[{"name":"exit","pieces":["Gate_1","COL_Gate"],"pivot":[1,2,3]}],
     "buttons":[{"event":"power","text":"TURN ON","place":[0,0,0],"opens":"exit"}],
+    "texts":[{"name":"sign","text":"WAVE 1","place":[1,2,3],"rotation":[0,90,0],"size":20,"colour":[1,0,0.5],"gate":"cage"},{"name":"b","text":"B","place":[0,0,0]}],
     "doors":[{"place":[1,2,3],"yaw":90}],
     "boxes":[{"place":[1,2,3]},{"place":[1,2,3],"loadout":true}],
     "triggers":[{"event":"power.on","place":[0,0,0],"size":[1,1,1],"once":false,"left":"power.off"}],
@@ -53,6 +54,10 @@ same(#map.gates.exit, 0)
 same(#map.gates.cage, 0)
 same(map.buttons[1].opens, "exit")
 same(map.buttons[1].once, true)
+same(map.texts[1].rotation.Yaw, 90.0)
+same(map.texts[1].colour.B, 0.5)
+same(map.texts[1].gate, "cage")
+same(map.texts[2].size, 30.0)
 same(map.doors[1].yaw, 90.0)
 same(map.boxes[1].loadout, false)
 same(map.boxes[2].loadout, true)
@@ -96,6 +101,9 @@ for part, text in pairs({
     ["there is no gate 'a'"] = '"buttons":[{"event":"x","text":"x","place":[0,0,0],"opens":"a"}]',
     ["triggers[1].opens: there is no gate"] = '"triggers":[{"event":"x","place":[0,0,0],"size":[1,1,1],"opens":"a"}]',
     ["buttons[1].text must have"] = '"buttons":[{"event":"x","text":" ","place":[0,0,0]}]',
+    ["texts[1].text must have"] = '"texts":[{"name":"x","text":"a\\nb","place":[0,0,0]}]',
+    ["texts[1].size must be a number"] = '"texts":[{"name":"x","text":"a","place":[0,0,0],"size":0}]',
+    ["texts has two entries"] = '"texts":[{"name":"x","text":"a","place":[0,0,0]},{"name":"x","text":"b","place":[0,0,0]}]',
     ["gates[1].pieces must be a list"] = '"gates":[{"name":"a","pieces":5}]',
     ["gates[1].pivot must be a list"] = '"gates":[{"name":"a","pivot":5}]',
     ["characters[1].mesh must be a path"] = '"characters":[{"name":"a","mesh":"Joe","place":[0,0,0]}]',

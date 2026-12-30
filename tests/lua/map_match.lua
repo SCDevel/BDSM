@@ -76,6 +76,7 @@ package.loaded["BDSM.map_loader"] = { place = function(place) return { X = place
             zones = { { name = "set", place = at(1), size = BIG, spawns = { at(1) } }, { name = "list", place = at(2), size = BIG, spawns = { at(2) } } },
             markers = { roof = { place = at(3000), yaw = 45 } }, gates = { exit = { new_actor() }, Lamp = { new_actor() }, lift = { { ground = lift } } }, pivots = { lift = {} },
             triggers = { { event = "crossed", place = at(1000), size = BIG, once = false, left = "left" }, { event = "first", left = "gone", place = at(2000), size = BIG, once = true } },
+            texts = { { name = "sign", text = "WAVE 0", place = at(0), rotation = { Pitch = 0, Yaw = 0, Roll = 0 }, size = 30, colour = { R = 1, G = 1, B = 1 } } },
             buttons = { { event = "pressed", text = "A", place = at(0), once = false } } }
     end }
 
@@ -160,6 +161,13 @@ same(match:set_button_text("pressed", "A"), true)
 same(sent[#sent], "my-mod/things ;")
 fails("1 to 40 characters", match.set_button_text, match, "pressed", ("x"):rep(41))
 fails("1 to 40 characters", match.set_button_text, match, "pressed", "a\nb")
+
+same(match:set_text("sign", "WAVE 2"), true)
+same(sent[#sent], "my-mod/things ;\nt1;WAVE 2")
+same(match:set_text("nope", "WAVE 2"), false)
+same(match:set_text("sign", "WAVE 0"), true)
+same(sent[#sent], "my-mod/things ;")
+fails("1 to 40 characters", match.set_text, match, "sign", " ")
 
 same(match:is_gate_open("exit"), false)
 same(match:open_gate("exit"), true)

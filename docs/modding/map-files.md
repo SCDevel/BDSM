@@ -62,6 +62,7 @@ All places and sizes are in centimetres and in Unreal's order: X, Y, Z, with Z u
 | `lights` | see below |
 | `buttons` | locations where players can press the interaction key. See Gates and buttons below |
 | `gates` | pieces that can open. See Gates and buttons below |
+| `texts` | words that everyone can read in the world. See Texts below |
 | `doors` | the game's zombie doors, with `place` and `yaw`. Players push them open, and zombies break them |
 | `boxes` | the game's weapon boxes, with `place` and `yaw`. A box gives the player a random weapon by default. Set `"loadout": true` to give the player their own loadout |
 | `markers` | places for your mod: `match:marker("desk")` returns the `place` in the game's world, the `yaw`, and the `size` if there is one |
@@ -114,6 +115,16 @@ An open gate can't be seen, and everyone can walk through. Players who join late
 - With a `pivot`, the gate can also move: `{ "name": "lift", "pieces": ["Platform"], "pivot": [0, 0, 100] }`. It is the place that the pieces turn around, for example the hinge of a door. Your mod moves them with [`match:move`](../api/maps-and-modes.md#moving-objects). Players can stand on them.
 
 A map can have up to 100 buttons, 100 doors and 100 weapon boxes.
+
+### Texts
+
+```json
+"texts": [ { "name": "wave", "text": "GET READY", "place": [0, 990, 200], "rotation": [0, -90, 0], "size": 30, "colour": [1, 0.6, 0.2] } ]
+```
+
+A sign, a clock or the picture of a screen. It needs a `name` and up to 40 characters of `text`, in one line. `place` is its middle, and it can be read from the side that its X points to: with a `rotation` of `[0, 0, 0]`, from the east. `size` is the height of the letters in centimetres, 30 if left out. It is lit like everything else, so it needs a light to be readable in the dark.
+
+With `gate`, it belongs to a gate and moves with it. Your mod can change it with [`match:set_text`](../api/maps-and-modes.md#the-match). A map can have up to 100 texts.
 
 ### Animations
 

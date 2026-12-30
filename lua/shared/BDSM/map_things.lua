@@ -1,7 +1,7 @@
--- What players can use on an exported map: doors and weapon boxes of the game, gates and buttons.
+-- What players can use on an exported map: doors and weapon boxes of the game, gates and buttons. Also its texts.
 -- Not for mods: this can change in any version. See docs/modding/map-files.md.
 --
--- The game shares doors and weapon boxes with all players. Gates and buttons are only known to
+-- The game shares doors and weapon boxes with all players. Gates, buttons and texts are only known to
 -- BDSM: each computer has its own, and the host tells everyone how they are.
 
 local core = require("BDSM.core")
@@ -16,12 +16,15 @@ local CLASSES = { door = ZOMBIES .. "Door/BP_Door", box = ZOMBIES .. "WeaponsBox
 -- The game offers a button from about 2 metres. The player can have moved on since then.
 local REACH = 500 -- centimetres
 local QUERY_AND_PHYSICS = 3 -- ECollisionEnabled
+local MOVABLE = 2 -- EComponentMobility
+local CENTER = 1 -- EHorizTextAligment and EVerticalTextAligment
 
 local Things = {}
 Things.__index = Things
 
 -- How gates and buttons are: names of open gates, and numbers of buttons that can't be used again.
 -- Then a line for each button that a mod locked or gave another text: its number, 1 if it is locked, its text.
+-- And one for each text that a mod changed: t and its number, what it says.
 function Things:state()
     local open, used = {}, {}
     for name in pairs(self.open) do open[#open + 1] = name end
@@ -34,7 +37,16 @@ function Things:state()
             lines[#lines + 1] = ("%d;%d;%s"):format(index, self.locked[index] and 1 or 0, self.texts[index] or "")
         end
     end
+    for index in ipairs(self.map.texts) do
+        if self.words[index] then lines[#lines + 1] = ("t%d;%s"):format(index, self.words[index]) end
+    end
     return table.concat(lines, "\n")
+end
+
+-- Shows a text as it is now.
+local function show_text(self, index)
+    local component = self.signs[index]
+    if core.valid(component) then component:K2_SetText(FText(core.plain(self.words[index] or self.map.texts[index].text))) end
 end
 
 -- Shows a button as it is now.
@@ -88,6 +100,14 @@ function Things:apply(text)
             show_button(self, index)
         end
     end
+    local words = {}
+    for number, own in more:gmatch("\nt(%d+);([^\n]+)") do words[math.tointeger(tonumber(number))] = own end
+    for index in ipairs(self.map.texts) do
+        if self.words[index] ~= words[index] then
+            self.words[index] = words[index]
+            show_text(self, index)
+        end
+    end
 end
 
 -- Only for the host. Changes all buttons with this event, and returns whether there is one.
@@ -125,6 +145,22 @@ function Things:set_button_text(event, text)
         self.texts[index] = own
         return true
     end)
+end
+
+---Only for the host. Returns whether there is such a text.
+function Things:set_text(name, text)
+    for index, one in ipairs(self.map.texts) do
+        if one.name == name then
+            local own = text ~= one.text and text or nil
+            if self.words[index] ~= own then
+                self.words[index] = own
+                show_text(self, index)
+                self.changed()
+            end
+            return true
+        end
+    end
+    return false
 end
 
 -- Where a button is now: it can belong to something that moves.
@@ -170,6 +206,24 @@ local function spawn(world, kind, one)
     if not core.valid(actor) then error("the game could not place a " .. name, 0) end
 end
 
+-- Puts a text into the world, and returns its component. It is readable from the side that its X points to.
+local function write(world, map, one)
+    local actor = world:SpawnActor(StaticFindObject("/Script/Engine.TextRenderActor"), map_loader.place(one.place),
+        { Pitch = 0, Yaw = 0, Roll = 0 })
+    if not core.valid(actor) then error("the game could not place a text", 0) end
+    local component = actor.TextRender
+    component:SetMobility(MOVABLE)
+    actor:K2_SetActorRotation(one.rotation, false) -- SpawnActor mixes up pitch and roll
+    component:SetHorizontalAlignment(CENTER)
+    component:SetVerticalAlignment(CENTER)
+    component:SetWorldSize(one.size)
+    local bytes = { A = 255 }
+    for _, part in ipairs({ "R", "G", "B" }) do bytes[part] = math.floor(one.colour[part] * 255 + 0.5) end
+    component:SetTextRenderColor(bytes)
+    if one.gate then map_loader.join_gate(map, one.gate, actor, component) end
+    return component
+end
+
 ---Call it once the map is built.
 ---@param world any
 ---@param map table from map_loader.build
@@ -178,7 +232,7 @@ end
 ---used a button. The others are only for the host: do what a button does, and tell the guests.
 ---@return table things
 function map_things.start(world, map, host, hooks)
-    local things = setmetatable({ map = map, open = {}, used = {}, locked = {}, texts = {}, prompts = {}, anchors = {}, fire = hooks.fire, changed = hooks.changed },
+    local things = setmetatable({ map = map, open = {}, used = {}, locked = {}, texts = {}, words = {}, signs = {}, prompts = {}, anchors = {}, fire = hooks.fire, changed = hooks.changed },
         Things)
     if host then
         for _, door in ipairs(map.doors) do core.try("a door of the map", spawn, world, "door", door) end
@@ -191,6 +245,12 @@ function map_things.start(world, map, host, hooks)
             if button.gate then map_loader.ride(map, button.gate, anchor) end
             things.anchors[index] = anchor
             things.prompts[index] = prompts.prompt(anchor, { text = button.text, on_use = function() hooks.pressed(index) end })
+        end)
+    end
+    for index, one in ipairs(map.texts) do
+        core.try("a text of the map", function()
+            things.signs[index] = write(world, map, one)
+            show_text(things, index)
         end)
     end
     return things

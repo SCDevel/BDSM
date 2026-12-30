@@ -12,7 +12,9 @@ local real_print = print
 function print() end
 package.loaded.UEHelpers = {}
 package.loaded["BDSM.map_loader"] = { place = function(place) return place end,
-    ride = function(_, gate, anchor) anchor.gate = gate end }
+    ride = function(_, gate, anchor) anchor.gate = gate end,
+    join_gate = function(map, gate, sign) table.insert(map.gates[gate], sign) end }
+function FText(text) return text end
 local prompts = {}
 package.loaded["BDSM.prompts"] = { prompt = function(_, options)
     local prompt = { options = options, close = function(self) self.closed = true end,
@@ -26,6 +28,13 @@ local spawned, last = {}, nil
 local world = { SpawnActor = function(_, class, _, rotation)
     spawned[#spawned + 1] = class.path:match("[^.]+$") .. " " .. rotation.Yaw
     last = { IsValid = function() return true end, K2_GetActorLocation = function(self) return self.at end }
+    if class.path:find("TextRenderActor") then
+        local function nothing() end
+        last.K2_SetActorRotation = function(self, turn) self.turn = turn end
+        last.TextRender = { IsValid = function() return true end, SetMobility = nothing, SetHorizontalAlignment = nothing,
+            SetVerticalAlignment = nothing, SetWorldSize = function(self, size) self.size = size end,
+            SetTextRenderColor = function(self, colour) self.colour = colour end, K2_SetText = function(self, text) self.text = text end }
+    end
     return last
 end }
 local function actor()
@@ -39,7 +48,7 @@ end
 local map_things = require("BDSM.map_things")
 local HERE = { X = 0, Y = 0, Z = 0 }
 local function new_map()
-    return { gates = { exit = { actor(), actor() }, cage = { actor() } }, doors = { { place = HERE, yaw = 90 } },
+    return { texts = {}, gates = { exit = { actor(), actor() }, cage = { actor() } }, doors = { { place = HERE, yaw = 90 } },
         boxes = { { place = HERE, yaw = 0, loadout = false }, { place = HERE, yaw = 5, loadout = true } },
         buttons = { { event = "a", text = "A", place = HERE, once = true }, { event = "b", text = "B", place = HERE, once = false } } }
 end
@@ -139,3 +148,33 @@ same(#fired, 0)
 host:press(1, pawn(4100))
 same(#fired, 1)
 real_print("map things: ok")
+
+-- Texts, for all players and for those who come later.
+local function sign_map()
+    map = new_map()
+    map.texts = { { name = "wave", text = "GET READY", place = HERE, rotation = { Yaw = 90 }, size = 20, gate = "cage",
+        colour = { R = 1.0, G = 0.5, B = 0.0 } } }
+    return map
+end
+changes = 0
+host = map_things.start(world, sign_map(), true, { fire = function() end, changed = function() changes = changes + 1 end,
+    pressed = function() end })
+local sign = last.TextRender
+same(sign.text, "GET READY")
+same(sign.size, 20)
+same(sign.colour.G, 128)
+same(last.turn.Yaw, 90)
+same(map.gates.cage[2], last)
+same(host:set_text("wave", "WAVE 3; 1"), true)
+same(host:set_text("wave", "WAVE 3; 1"), true)
+same(host:set_text("nope", "WAVE 3"), false)
+same(changes, 1)
+same(sign.text, "WAVE 3; 1")
+host:lock_button("b", true)
+same(host:state(), ";\n2;1;\nt1;WAVE 3; 1")
+guest = map_things.start(world, sign_map(), false, { pressed = function() end })
+sign = last.TextRender
+guest:apply(host:state())
+same(sign.text, "WAVE 3; 1")
+guest:apply(";")
+same(sign.text, "GET READY")

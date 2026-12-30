@@ -130,7 +130,7 @@ local function read_gate(one, what)
     return gate
 end
 
----Whether a button can have this text.
+---Whether a button or a sign can have this text.
 function map_file.is_button_text(text)
     return type(text) == "string" and text:find("%S") ~= nil and #text <= LONGEST_TEXT and not text:find("%c")
 end
@@ -144,13 +144,26 @@ local function read_button(one, what)
         once = flag(one.once, what .. ".once", true), opens = one.opens and name(one.opens, what .. ".opens") }
 end
 
+local function colour(value, what)
+    local rgb = triple(value or { 1, 1, 1 }, what .. ".colour", 0, 1)
+    return { R = rgb.X, G = rgb.Y, B = rgb.Z, A = 1.0 }
+end
+
+local function read_text(one, what)
+    if not map_file.is_button_text(one.text) then
+        fail(("%s.text must have 1 to %d characters"):format(what, LONGEST_TEXT))
+    end
+    return { name = name(one.name, what .. ".name"), text = one.text, place = place(one.place, what),
+        rotation = rotation(one.rotation, what), size = number(one.size or 30, what .. ".size", 1, 1000),
+        colour = colour(one.colour, what), gate = one.gate and name(one.gate, what .. ".gate") }
+end
+
 local function read_light(one, what)
     if not LIGHTS[one.type] then fail(what .. ".type must be directional, point, spot or sky") end
-    local rgb = triple(one.colour or { 1, 1, 1 }, what .. ".colour", 0, 1)
     local light = { type = one.type, intensity = number(one.intensity, what .. ".intensity", 0, 1e7),
         place = place(one.place or { 0, 0, 0 }, what), shadows = flag(one.shadows, what .. ".shadows", true),
         rotation = rotation(one.rotation, what), gate = one.gate and name(one.gate, what .. ".gate"),
-        colour = { R = rgb.X, G = rgb.Y, B = rgb.Z, A = 1.0 } }
+        colour = colour(one.colour, what) }
     if one.type == "point" or one.type == "spot" then light.radius = number(one.radius, what .. ".radius", 1, 100000) end
     if one.type == "spot" then
         light.outer = number(one.outer or 44, what .. ".outer", 1, 80)
@@ -244,6 +257,8 @@ function map_file.read(text)
             left = one.left and name(one.left, what .. ".left") }
     end)
     map.buttons = each(data, "buttons", read_button, MOST_THINGS)
+    map.texts = each(data, "texts", read_text, MOST_THINGS)
+    unique(map.texts, "texts")
     map.doors = each(data, "doors", function(one, what)
         return { place = place(one.place, what), yaw = yaw(one.yaw, what) }
     end, MOST_THINGS)
@@ -273,7 +288,7 @@ function map_file.read(text)
     end
     local characters = each(data, "characters", read_character, MOST_THINGS)
     map.characters = unique(characters, "characters")
-    for _, list in ipairs({ map.assets, map.lights, characters }) do
+    for _, list in ipairs({ map.assets, map.lights, map.texts, characters }) do
         for _, one in ipairs(list) do
             if one.gate then add_gate(one.gate) end
         end
