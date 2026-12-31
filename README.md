@@ -58,6 +58,8 @@ More about them, presets and getting mods from friends: [Using mods](docs/help/m
 
 To make one, start with [Your first mod](docs/modding/first-mod.md). BDSM gives mods options in the menu, their own pages, presets, keys, commands, messages between players, and settings that follow the host.
 
+Use [BDSM DevKit](https://github.com/SCDevel/BDSM/tree/devkit) to build maps in Unreal Engine and export them as mods.
+
 ## Documentation
 
 - [Playing with others](docs/help/playing.md), [using mods](docs/help/mods.md), [settings and files](docs/help/settings.md)

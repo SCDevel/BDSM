@@ -2,8 +2,12 @@
 
 ## Put new changes below this line (for next release).
 
-- For authors: `--play <id>` starts Bodycam with a mod turned on, and hosts its map. See [Start options](docs/help/settings.md#start-options).
-- For authors: `BDSM.sound` can play Bodycam's own sounds, also at a place, with direction and distance. See [Sounds](docs/api/sounds.md#sounds-of-the-game).
+## 9.4.1-beta.5
+
+For Bodycam 0.9.4 (build 27627648).
+
+- For authors: `--play <id>` enables a map mod for one launch and hosts its first map when the lobby opens. Hosting requires Online Play. This also supports **Launch Map** in BDSM DevKit. See [Start options](docs/help/settings.md#start-options).
+- For authors: `BDSM.sound` can play Bodycam's own sounds and supports direction and distance when played at a location. See [Sounds](docs/api/sounds.md#sounds-of-the-game).
 
 ## 9.4.1-beta.4
 
