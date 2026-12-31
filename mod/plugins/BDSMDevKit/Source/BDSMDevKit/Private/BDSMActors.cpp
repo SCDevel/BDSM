@@ -3,6 +3,7 @@
 #include "BDSMProject.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
+#include "BDSMGameModels.h"
 #include "Components/ArrowComponent.h"
 #include "Components/BillboardComponent.h"
 #include "Components/BoxComponent.h"
@@ -214,19 +215,24 @@ void ABDSMGameAsset::PostRegisterAllComponents()
 
 void ABDSMGameAsset::UpdatePreview()
 {
-	UTexture2D* Picture = IsTemplate() || IsRunningCommandlet() || !FBDSMGameContent::HasPreviewBox(Asset) ? nullptr : FBDSMGameContent::GetPreview(Asset);
-	if (Picture && !Preview)
+	const bool bPlain = IsTemplate() || IsRunningCommandlet();
+	UStaticMesh* Model = bPlain ? nullptr : BDSMGameModels::Get(Asset);
+	UTexture2D* Picture = bPlain || Model || !FBDSMGameContent::HasPreviewBox(Asset) ? nullptr : FBDSMGameContent::GetPreview(Asset);
+	const bool bShown = Model || Picture;
+	if (bShown && !Preview)
 	{
 		Preview = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 		Preview->SetupAttachment(RootComponent);
 		Preview->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
-		Preview->SetStaticMesh(FBDSMGameContent::GetPreviewBox());
 		Preview->RegisterComponent();
 	}
+	const FTransform Box(FQuat::Identity, Middle, Size.ComponentMax(FVector(1)) / 100);
 	if (Preview)
 	{
-		Preview->SetRelativeTransform(FTransform(FQuat::Identity, Middle, Size.ComponentMax(FVector(1)) / 100));
-		Preview->SetVisibility(bShowBox && Picture);
+		Preview->SetRelativeTransform(Model ? FTransform::Identity : Box);
+		Preview->SetVisibility(bShowBox && bShown);
+		Preview->EmptyOverrideMaterials();
+		if (bShown) Preview->SetStaticMesh(Model ? Model : FBDSMGameContent::GetPreviewBox());
 		if (Picture)
 		{
 			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(FBDSMGameContent::GetPreviewMaterial(), Preview);
@@ -234,12 +240,12 @@ void ABDSMGameAsset::UpdatePreview()
 			Preview->SetMaterial(0, Material);
 		}
 	}
-	Shape->SetVisibility(bShowBox && !Picture);
-	Caption->SetVisibility(!Picture);
-	UpdateCopies(Picture ? FBDSMGameContent::GetPreviewBox() : Shape->GetStaticMesh().Get(), Picture ? Preview->GetMaterial(0) : nullptr);
+	Shape->SetVisibility(bShowBox && !bShown);
+	Caption->SetVisibility(!bShown);
+	UpdateCopies(bShown ? Preview->GetStaticMesh().Get() : Shape->GetStaticMesh().Get(), Picture ? Preview->GetMaterial(0) : nullptr, Model ? FTransform::Identity : Box);
 }
 
-void ABDSMGameAsset::UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material)
+void ABDSMGameAsset::UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material, const FTransform& First)
 {
 	if (GetCount() == 1 && !Copies) return;
 	if (!Copies)
@@ -250,11 +256,12 @@ void ABDSMGameAsset::UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Materia
 	}
 	Copies->ClearInstances();
 	Copies->SetStaticMesh(Mesh);
-	Copies->SetMaterial(0, Material);
+	Copies->EmptyOverrideMaterials();
+	if (Material) Copies->SetMaterial(0, Material);
 	Copies->SetCollisionProfileName(bSolid ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
 	Copies->SetVisibility(bShowBox);
 	TArray<FTransform> All;
-	for (const FVector& Place : GetPlaces()) All.Emplace(FQuat::Identity, Middle + Place, Size.ComponentMax(FVector(1)) / 100);
+	for (const FVector& Place : GetPlaces()) All.Emplace(First.GetRotation(), First.GetTranslation() + Place, First.GetScale3D());
 	All.RemoveAt(0);
 	Copies->AddInstances(All, false);
 }

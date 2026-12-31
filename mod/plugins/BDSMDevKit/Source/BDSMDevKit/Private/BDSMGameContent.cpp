@@ -4,6 +4,7 @@
 #include "BDSMActors.h"
 #include "BDSMAssetDefinitions.h"
 #include "BDSMAssetList.h"
+#include "BDSMGameModels.h"
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
 #include "Editor.h"
@@ -15,11 +16,14 @@
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
 #include "MaterialEditingLibrary.h"
+#include "MaterialShared.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "MeshDescription.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -50,8 +54,17 @@ namespace
 	TMap<FString, FPicture> Pictures;
 	TMap<FString, UObject*> Known; // by the path in the game; they stay until the editor closes
 	TStrongObjectPtr<UStaticMesh> PreviewBox;
-	TStrongObjectPtr<UMaterial> PreviewMaterial, SurfaceMaterial, PlainMaterial;
+	TStrongObjectPtr<UMaterial> PreviewMaterial, SurfaceMaterial, PlainMaterial, LookMaterials[FBDSMLook::Count];
 	TSet<UBDSMGameMaterial*> InUse; // by the open level, and shown with their pictures
+	TArray<UBDSMGameMaterial*> ToShow; // those of them that wait for it
+	struct FLook
+	{
+		UBDSMGameMaterial* Material = nullptr;
+		bool bFound = false;
+		FBDSMLook Look;
+		TArray<TStrongObjectPtr<UTexture2D>> Textures; // so that they still exist when they are needed
+	};
+	TArray<FLook> Looks; // read, but not shown yet
 	FTSTicker::FDelegateHandle Ticker;
 	int64 LogRead = -1; // how much of the list of finished pictures is known
 	FString LogOf;
@@ -201,6 +214,8 @@ static UMaterial* GetSurfaceMaterial()
 	if (!SurfaceMaterial)
 	{
 		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMSurface"), RF_Transient);
+		Material->bUsedWithInstancedStaticMeshes = true;
+		Material->bUsedWithNanite = true;
 		// The right half of the picture, again and again.
 		UMaterialEditingLibrary::ConnectMaterialProperty(AddColours(Material, TEXT("return float2(0.502 + frac(UV.x) * 0.496, frac(UV.y));")), FString(), MP_BaseColor);
 		Material->PreEditChange(nullptr);
@@ -208,6 +223,71 @@ static UMaterial* GetSurfaceMaterial()
 		SurfaceMaterial.Reset(Material);
 	}
 	return SurfaceMaterial.Get();
+}
+
+static UMaterial* GetLookMaterial(FBDSMLook::EKind Kind)
+{
+	TStrongObjectPtr<UMaterial>& Kept = LookMaterials[Kind];
+	if (Kept) return Kept.Get();
+	UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), *FString::Printf(TEXT("BDSMLook%d"), int32(Kind)), RF_Transient);
+	Material->BlendMode = Kind == FBDSMLook::Glass ? BLEND_Translucent : Kind == FBDSMLook::CutOut ? BLEND_Masked : BLEND_Opaque;
+	Material->TwoSided = Kind != FBDSMLook::Solid;
+	Material->bUsedWithInstancedStaticMeshes = true;
+	Material->bUsedWithNanite = Kind != FBDSMLook::Glass;
+	const auto AddVector = [Material](const TCHAR* Name, const FLinearColor& Value)
+	{
+		UMaterialExpressionVectorParameter* New = CastChecked<UMaterialExpressionVectorParameter>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionVectorParameter::StaticClass()));
+		New->ParameterName = Name;
+		New->DefaultValue = Value;
+		return New;
+	};
+	const auto Multiply = [Material](UMaterialExpression* A, UMaterialExpression* B, ECustomMaterialOutputType Type, const TCHAR* Code)
+	{
+		UMaterialExpressionCustom* New = AddCode(Material, Code, Type, TEXT("A"));
+		New->Inputs.AddDefaulted();
+		New->Inputs[1].InputName = TEXT("B");
+		New->Inputs[0].Input.Connect(0, A);
+		New->Inputs[1].Input.Connect(0, B);
+		return New;
+	};
+	UMaterialExpression* Where = Multiply(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureCoordinate::StaticClass()),
+		AddVector(TEXT("Tiling"), FLinearColor(1, 1, 0)), CMOT_Float2, TEXT("return A * B.xy;"));
+	const auto AddTexture = [Material, Where](const TCHAR* Name, const TCHAR* Default, EMaterialSamplerType Type)
+	{
+		UMaterialExpressionTextureSampleParameter2D* New = CastChecked<UMaterialExpressionTextureSampleParameter2D>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionTextureSampleParameter2D::StaticClass()));
+		New->ParameterName = Name;
+		New->Texture = LoadObject<UTexture2D>(nullptr, Default);
+		New->SamplerType = Type;
+		New->Coordinates.Connect(0, Where);
+		return New;
+	};
+	const TCHAR* White = TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture");
+	UMaterialExpressionTextureSampleParameter2D* Colour = AddTexture(TEXT("Colour"), White, SAMPLERTYPE_Color);
+	UMaterialEditingLibrary::ConnectMaterialProperty(Multiply(Colour, AddVector(TEXT("Tint"), FLinearColor::White), CMOT_Float3, TEXT("return A.rgb * B.rgb;")), FString(), MP_BaseColor);
+	UMaterialEditingLibrary::ConnectMaterialProperty(AddTexture(TEXT("Normal"), TEXT("/Engine/EngineMaterials/DefaultNormal.DefaultNormal"), SAMPLERTYPE_Normal), FString(), MP_Normal);
+	const auto AddNumber = [Material](const TCHAR* Name, float Value, EMaterialProperty Property)
+	{
+		UMaterialExpressionScalarParameter* New = CastChecked<UMaterialExpressionScalarParameter>(UMaterialEditingLibrary::CreateMaterialExpression(Material, UMaterialExpressionScalarParameter::StaticClass()));
+		New->ParameterName = Name;
+		New->DefaultValue = Value;
+		UMaterialEditingLibrary::ConnectMaterialProperty(New, FString(), Property);
+	};
+	AddNumber(TEXT("Roughness"), Kind == FBDSMLook::Glass ? 0.1f : 0.7f, MP_Roughness);
+	if (Kind == FBDSMLook::Glass) AddNumber(TEXT("Opacity"), 0.25f, MP_Opacity);
+	if (Kind == FBDSMLook::CutOut)
+	{
+		// Only one of the two counts; the other is white.
+		UMaterialExpressionCustom* Shape = AddCode(Material, TEXT("return A * B.r;"), CMOT_Float1, TEXT("A"));
+		Shape->Inputs.AddDefaulted();
+		Shape->Inputs[1].InputName = TEXT("B");
+		Shape->Inputs[0].Input.Connect(4, Colour); // its alpha
+		Shape->Inputs[1].Input.Connect(0, AddTexture(TEXT("Mask"), White, SAMPLERTYPE_Color));
+		UMaterialEditingLibrary::ConnectMaterialProperty(Shape, FString(), MP_OpacityMask);
+	}
+	Material->PreEditChange(nullptr);
+	Material->PostEditChange();
+	Kept.Reset(Material);
+	return Material;
 }
 
 static UMaterial* GetPlainMaterial()
@@ -233,8 +313,11 @@ const UBDSMGameMaterial* FBDSMGameContent::FindGameMaterial(const UMaterialInter
 	return nullptr;
 }
 
-static void SetParent(UBDSMGameMaterial* Material, UMaterial* Parent)
+// Unreal has prepared how to draw what uses a material. With another parent, that must be made again, or Unreal
+// crashes; the context does it when it ends.
+static void SetParent(UBDSMGameMaterial* Material, UMaterialInterface* Parent, FMaterialUpdateContext& Context)
 {
+	Context.AddMaterialInstance(Material);
 	Material->SetParentEditorOnly(Parent);
 	Material->PostEditChange();
 	Material->GetOutermost()->SetDirtyFlag(false);
@@ -242,19 +325,34 @@ static void SetParent(UBDSMGameMaterial* Material, UMaterial* Parent)
 
 FBDSMGameContent::FPlain::FPlain(const TArray<UBDSMGameMaterial*>& Materials) : Changed(Materials)
 {
-	for (UBDSMGameMaterial* One : Changed) SetParent(One, GetPlainMaterial());
+	FMaterialUpdateContext Context;
+	for (UBDSMGameMaterial* One : Changed)
+	{
+		Before.Add(One->Parent);
+		SetParent(One, GetPlainMaterial(), Context);
+	}
 }
 
 FBDSMGameContent::FPlain::~FPlain()
 {
-	for (UBDSMGameMaterial* One : Changed) SetParent(One, GetSurfaceMaterial());
+	FMaterialUpdateContext Context;
+	for (int32 Index = 0; Index < Changed.Num(); ++Index) SetParent(Changed[Index], Before[Index], Context);
 }
 
-static void ShowPicture(UBDSMGameMaterial* Material)
+static void Show(const FLook& One, FMaterialUpdateContext& Context)
 {
-	Material->SetTextureParameterValueEditorOnly(PreviewName, FBDSMGameContent::GetPreview(Material->Path));
-	Material->PostEditChange();
-	Material->GetOutermost()->SetDirtyFlag(false);
+	UBDSMGameMaterial* Material = One.Material;
+	Material->ClearParameterValuesEditorOnly();
+	if (One.bFound)
+	{
+		if (One.Look.Colour) Material->SetTextureParameterValueEditorOnly(FName("Colour"), One.Look.Colour);
+		if (One.Look.Normal) Material->SetTextureParameterValueEditorOnly(FName("Normal"), One.Look.Normal);
+		if (One.Look.Mask) Material->SetTextureParameterValueEditorOnly(FName("Mask"), One.Look.Mask);
+		Material->SetVectorParameterValueEditorOnly(FName("Tint"), One.Look.Tint);
+		Material->SetVectorParameterValueEditorOnly(FName("Tiling"), FLinearColor(One.Look.Tiling.X, One.Look.Tiling.Y, 0));
+	}
+	else Material->SetTextureParameterValueEditorOnly(PreviewName, FBDSMGameContent::GetPreview(Material->Path));
+	SetParent(Material, One.bFound ? GetLookMaterial(One.Look.Kind) : GetSurfaceMaterial(), Context);
 }
 
 // Gives the materials of the open level their pictures. Nothing tells when a level starts to use one.
@@ -273,7 +371,18 @@ static void FindMaterialsInUse()
 			});
 		}
 	}
-	for (UBDSMGameMaterial* One : Now) if (!InUse.Contains(One)) ShowPicture(One);
+	for (UBDSMGameMaterial* One : Now) if (!InUse.Contains(One)) ToShow.AddUnique(One);
+	TUniquePtr<FMaterialUpdateContext> Context;
+	for (UBDSMGameMaterial* One : InUse)
+	{
+		if (Now.Contains(One)) continue;
+		if (!Context) Context = MakeUnique<FMaterialUpdateContext>();
+		// Lets go of its textures.
+		ToShow.Remove(One);
+		Looks.RemoveAll([One](const FLook& Ready) { return Ready.Material == One; });
+		One->ClearParameterValuesEditorOnly();
+		SetParent(One, GetSurfaceMaterial(), *Context);
+	}
 	InUse = MoveTemp(Now);
 }
 
@@ -308,14 +417,55 @@ static void ReadNewPictures()
 		if (!Found) continue;
 		UThumbnailManager::Get().GetOnThumbnailDirtied().Broadcast(FSoftObjectPath(*Found));
 		UBDSMGameMaterial* Material = Cast<UBDSMGameMaterial>(*Found);
-		if (Material && InUse.Contains(Material)) ShowPicture(Material);
+		if (Material && InUse.Contains(Material)) ToShow.AddUnique(Material);
 	}
 	if (UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr)
 		for (TActorIterator<ABDSMGameAsset> It(World); It; ++It) if (Paths.Contains(It->Asset)) It->UpdatePreview();
 }
 
+// Reads what the open level needs, a little in each frame, so that Unreal stays usable.
+static void ShowNext()
+{
+	constexpr double Most = 0.02;
+	const double Started = FPlatformTime::Seconds();
+	static int32 Models = 0, Materials = 0;
+	static double Needed = 0;
+	const TSet<FString> New(BDSMGameModels::ReadNext(Most));
+	Models += New.Num();
+	UWorld* World = GEditor && !New.IsEmpty() ? GEditor->GetEditorWorldContext().World() : nullptr;
+	if (World) for (TActorIterator<ABDSMGameAsset> It(World); It; ++It) if (New.Contains(It->Asset)) It->UpdatePreview();
+	while (!ToShow.IsEmpty() && FPlatformTime::Seconds() - Started < Most)
+	{
+		FLook& Next = Looks.AddDefaulted_GetRef();
+		Next.Material = ToShow.Pop(EAllowShrinking::No);
+		Next.bFound = BDSMGameModels::GetLook(Next.Material->Path, Next.Look);
+		for (UTexture2D* One : { Next.Look.Colour, Next.Look.Normal, Next.Look.Mask }) Next.Textures.Emplace(One);
+	}
+	// The change itself makes Unreal wait for the graphics card, however many materials there are.
+	static double Changed = 0;
+	if (!Looks.IsEmpty() && (ToShow.IsEmpty() || Started - Changed > 1))
+	{
+		FMaterialUpdateContext Context;
+		for (const FLook& One : Looks) Show(One, Context);
+		Materials += Looks.Num();
+		Looks.Reset();
+		Changed = Started;
+	}
+	if (Models + Materials == 0) return;
+	const double Spent = FPlatformTime::Seconds() - Started;
+	Needed += Spent;
+	if (!New.IsEmpty() || !ToShow.IsEmpty() || !Looks.IsEmpty() || Spent > 0.001) return;
+	UE_LOG(LogTemp, Display, TEXT("BDSM: %d models and %d materials of the game shown, %.1f s of work"), Models, Materials, Needed);
+	Models = Materials = 0;
+	Needed = 0;
+}
+
 static bool Tick(float)
 {
+	static double Last = 0;
+	ShowNext();
+	if (FPlatformTime::Seconds() - Last < 1) return true;
+	Last = FPlatformTime::Seconds();
 	FBDSMGameContent::Refresh();
 	ReadNewPictures();
 	FindMaterialsInUse();
@@ -361,6 +511,19 @@ UBDSMGameMesh* FBDSMGameContent::FindMesh(const FString& Path)
 	return Found ? Cast<UBDSMGameMesh>(*Found) : nullptr;
 }
 
+UBDSMGameMaterial* FBDSMGameContent::FindMaterial(const FString& Path)
+{
+	UObject** Found = Known.Find(Path);
+	return Found ? Cast<UBDSMGameMaterial>(*Found) : nullptr;
+}
+
+UBDSMGameMaterial* FBDSMGameContent::AddMaterial(const FString& Path)
+{
+	UBDSMGameMaterial* Material = AddAsset<UBDSMGameMaterial>(Path);
+	Material->SetParentEditorOnly(GetSurfaceMaterial(), false);
+	return Material;
+}
+
 void FBDSMGameContent::Refresh()
 {
 	static FDateTime ReadAt;
@@ -398,7 +561,7 @@ void FBDSMGameContent::Start()
 	{
 		UThumbnailManager::Get().RegisterCustomRenderer(UBDSMGameMesh::StaticClass(), UBDSMThumbnailRenderer::StaticClass());
 		UThumbnailManager::Get().RegisterCustomRenderer(UBDSMGameMaterial::StaticClass(), UBDSMThumbnailRenderer::StaticClass());
-		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&Tick), 1.0f);
+		Ticker = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateStatic(&Tick));
 	}
 	Refresh();
 }
@@ -410,7 +573,11 @@ void FBDSMGameContent::Stop()
 	PreviewMaterial.Reset();
 	SurfaceMaterial.Reset();
 	PlainMaterial.Reset();
+	for (TStrongObjectPtr<UMaterial>& One : LookMaterials) One.Reset();
 	InUse.Reset();
+	ToShow.Reset();
+	Looks.Reset();
+	BDSMGameModels::Close();
 	FTSTicker::RemoveTicker(Ticker);
 }
 

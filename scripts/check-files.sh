@@ -10,6 +10,7 @@ while IFS= read -r file; do
         *.pak|*.ucas|*.utoc|*.ubulk|*.uexp|*.usmap|*assets.txt|*previews/*) fail "$file belongs to the game" ;;
         *.uasset|*.umap) case $file in unreal/Content/*|mod/templates/*/Content/*) ;; *) fail "$file is not in a Content folder" ;; esac ;;
     esac
+    case $file in *.uasset|*.umap) grep -qa '/Temp/Bodycam' "$file" && fail "$file has a model of the game" ;; esac
     [ -f "$file" ] && [ "$(stat -c %s "$file")" -gt 20000000 ] && fail "$file is larger than 20 MB"
 done < <(git ls-files -co --exclude-standard)
 # The templates for Unreal differ only in their levels.

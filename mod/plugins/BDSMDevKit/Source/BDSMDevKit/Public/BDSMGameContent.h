@@ -6,7 +6,7 @@
 #include "ThumbnailRendering/ThumbnailRenderer.h"
 #include "BDSMGameContent.generated.h"
 
-/** One of Bodycam's own meshes in the Content Browser. Only a name and a size: the mesh itself stays in the game. */
+/** One of Bodycam's own meshes in the Content Browser. Only a name and a size: the mesh itself is read from the installed game, and never saved. */
 UCLASS(NotBlueprintable, meta = (DisplayName = "Bodycam Mesh"))
 class BDSMDEVKIT_API UBDSMGameMesh : public UObject
 {
@@ -28,7 +28,7 @@ public:
 	bool bSolid = false;
 };
 
-/** One of Bodycam's own materials. Shows its preview in the editor, and the real material in the game. */
+/** One of Bodycam's own materials. Shows its main textures or its preview in the editor, and the real material in the game. */
 UCLASS(NotBlueprintable, meta = (DisplayName = "Bodycam Material"))
 class BDSMDEVKIT_API UBDSMGameMaterial : public UMaterialInstanceConstant
 {
@@ -80,6 +80,10 @@ public:
 
 	static UBDSMGameMesh* FindMesh(const FString& Path);
 
+	static UBDSMGameMaterial* FindMaterial(const FString& Path);
+	/** Makes the asset for a material that the list doesn't have. The Content Browser doesn't show it. */
+	static UBDSMGameMaterial* AddMaterial(const FString& Path);
+
 	/** The material of the game that this one is or is made from; nullptr if none. */
 	static const UBDSMGameMaterial* FindGameMaterial(const class UMaterialInterface* Material);
 
@@ -89,6 +93,7 @@ public:
 		explicit FPlain(const TArray<UBDSMGameMaterial*>& Materials);
 		~FPlain();
 		TArray<UBDSMGameMaterial*> Changed;
+		TArray<UMaterialInterface*> Before;
 	};
 
 	/** The picture of an asset; nullptr if there is none. */

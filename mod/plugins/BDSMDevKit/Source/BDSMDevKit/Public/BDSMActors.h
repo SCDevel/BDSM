@@ -225,7 +225,7 @@ public:
 	bool bLoadout = false;
 };
 
-/** One of Bodycam's own meshes. The editor shows a box of its size; each player's game shows the real one. */
+/** One of Bodycam's own meshes. The editor reads it from the installed game, or else shows a box of its size. The map only has its path. */
 UCLASS(meta = (DisplayName = "BDSM Game Asset"))
 class BDSMDEVKIT_API ABDSMGameAsset : public ABDSMActor
 {
@@ -245,7 +245,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	bool bSolid = true;
 
-	/** Off: only the outline is shown in the editor. */
+	/** Off: only the outline is shown in the editor, not the mesh or its box. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "BDSM")
 	bool bShowBox = true;
 
@@ -277,7 +277,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	bool SetAsset(const FString& Path);
 
-	/** Shows the picture of the mesh, if there is one. Never saved. */
+	/** Shows the real mesh, or else its picture if there is one. Never saved. */
 	void UpdatePreview();
 
 protected:
@@ -286,8 +286,8 @@ protected:
 private:
 	FVector GetStep() const;
 
-	/** All but the first, with this material or the usual one. Never saved. */
-	void UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material);
+	/** All but the first, with this material or the mesh's own. Never saved. */
+	void UpdateCopies(UStaticMesh* Mesh, UMaterialInterface* Material, const FTransform& First);
 
 	UPROPERTY(Transient, DuplicateTransient)
 	TObjectPtr<UStaticMeshComponent> Preview;

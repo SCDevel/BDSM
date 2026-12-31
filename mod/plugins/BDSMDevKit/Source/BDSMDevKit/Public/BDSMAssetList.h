@@ -17,6 +17,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM")
 	FDirectoryPath BDSMFolder;
 
+	/** Shows the real models and textures of Bodycam's assets in the level. Unreal reads them from the installed game, and saves nothing of them. Applies after a restart of Unreal. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM", meta = (DisplayName = "Show Models of the Game"))
+	bool bShowModels = true;
+
+	/** The folder of Bodycam, with Bodycam.exe. Only needed if it is not found through Steam. */
+	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM")
+	FDirectoryPath BodycamFolder;
+
 	/** The folder that this project is in, or else the chosen one, which can be empty. */
 	static FString GetBDSMFolder();
 };

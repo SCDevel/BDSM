@@ -10,7 +10,8 @@
 - Unreal 5.7.4 only, same as Bodycam
 - facts only: check the engine's source or a log, or say "unknown"
 - no files, assets or lists of assets from Bodycam in the repo (scripts/check-files.sh)
-- game assets: by path and size only, nothing extracted
+- game assets in projects, mods and the repo: by path and size only
+- the plugin may read models, textures and sounds from the installed game for Unreal's views (BDSMGameFiles.cpp): read only, kept in memory or at most in data/devkit, never saved in a level, project, mod or ZIP
 - map format and limits belong to BDSM: docs/modding/map-files.md there; change both together
 - maps: levels in unreal/Content/, made in the editor or with a script like unreal/Tools/make_levels.py; the template's level: unreal/make_template.sh
 - after a change of a level: unreal/export.sh <level>, no errors

@@ -211,6 +211,13 @@ FBDSMMap::FBDSMMap(UWorld* InWorld) : World(InWorld)
 	}
 }
 
+// Many of the game's meshes only have simple shapes, others only their exact one.
+static bool IsBlocked(const UWorld* World, const FVector& From, const FVector& To)
+{
+	return World->LineTraceTestByChannel(From, To, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(BDSMCheck), true))
+		|| World->LineTraceTestByChannel(From, To, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(BDSMCheck), false));
+}
+
 void FBDSMMap::AddActor(AActor* Actor)
 {
 	// The Level Blueprint is an actor too, and is translated instead.
@@ -370,11 +377,7 @@ void FBDSMMap::Check(TArray<FBDSMProblem>& Problems) const
 	CheckCount(GetGameMaterials(&Problems).Num(), TEXT("materials of the game"));
 	// Unreal prepares meshes in the background. Until then, nothing can hit them.
 	FStaticMeshCompilingManager::Get().FinishAllCompilation();
-	const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMCheck), true);
-	auto HasFloor = [&](const FVector& Feet)
-	{
-		return World->LineTraceTestByChannel(Feet + FVector(0, 0, 50), Feet - FVector(0, 0, 200), ECC_Visibility, Solid);
-	};
+	auto HasFloor = [&](const FVector& Feet) { return IsBlocked(World, Feet + FVector(0, 0, 50), Feet - FVector(0, 0, 200)); };
 	for (AActor* Start : Starts)
 	{
 		CheckPlace(Start);
@@ -586,12 +589,7 @@ void FBDSMMap::CheckSight(TArray<FBDSMProblem>& Problems) const
 		for (AActor* Spawn : Zone.Spawns)
 		{
 			bool bSeen = false;
-			for (const AActor* Start : Starts)
-			{
-				const FCollisionQueryParams Solid(SCENE_QUERY_STAT(BDSMSight), true);
-				bSeen |= !World->LineTraceTestByChannel(Start->GetActorLocation() + FVector(0, 0, EyeHeight), FloorOf(Spawn) + FVector(0, 0, SpawnHeight),
-					ECC_Visibility, Solid);
-			}
+			for (const AActor* Start : Starts) bSeen |= !IsBlocked(World, Start->GetActorLocation() + FVector(0, 0, EyeHeight), FloorOf(Spawn) + FVector(0, 0, SpawnHeight));
 			Seen += bSeen;
 		}
 		if (Seen > 0 && Seen == Zone.Spawns.Num())

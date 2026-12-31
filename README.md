@@ -5,7 +5,7 @@ Tools for making mods and maps for [BDSM](https://github.com/SCDevel/BDSM), the 
 - **`mod/`** is a mod for BDSM. It adds the page DEVKIT to the BDSM menu, where you create and maintain your own mods, look at the game's own meshes and materials, and make preview pictures of them.
 - A map gets its own Unreal Engine 5.7.4 project, with a plugin from the DevKit. You build a level, place spawn points for players and zombies, use Bodycam's meshes and materials, and export the level as a BDSM mod.
 
-The DevKit has no files from Bodycam, and doesn't take models or textures out of the game. Unreal shows a box with preview pictures, which each author makes on their own computer. In the game, each player's copy of Bodycam shows the real mesh.
+The DevKit has no files from Bodycam. To show the game's models and textures in a level, Unreal reads them from the Bodycam that is installed on your computer. They stay in memory: levels, projects, mods and ZIP files only have the asset's path, and each player's copy of Bodycam shows the real mesh. Bodycam's licence forbids copying its content and taking it apart. If you don't want Unreal to read it, turn off **Show Models of the Game** in **Project Settings > Plugins > BDSM DevKit**.
 
 ## Set up
 
@@ -42,8 +42,10 @@ In the main lobby, open DEVKIT in the BDSM menu and select **ASSETS**:
 
 In Unreal, select **Bodycam Assets** in the **BDSM** menu to show them in the Content Browser. New previews appear there while the game makes them.
 
-- Drag a mesh into the level. It appears as a box of the right size, with its preview pictures on the sides.
-- Drag a material onto one of your own meshes. The game shows the real material.
+- Drag a mesh into the level. It appears with its real shape and main textures.
+- Drag a material onto one of your own meshes. The game shows the real material; Unreal shows its main textures, without effects such as dirt, wetness and layers.
+- Unreal finds Bodycam through Steam. If it doesn't, set the folder in **Project Settings > Plugins > BDSM DevKit**. Without Bodycam, a mesh appears as a box of the right size, with its preview pictures on the sides.
+- Should Unreal close while it reads an asset, it leaves that one out from the next start on. To try again, for example after an update, delete `data/devkit/unreadable.txt`.
 
 Lists and pictures are in `data/devkit` in the BDSM folder. They come from the game: don't share them or add them to a mod.
 
@@ -51,7 +53,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 1. Make a project with one of these templates, and select **UNREAL**. The level is `Content/Levels/Map`:
    - **Unreal: map** is a small yard with walls, lights, player and zombie spawns, a button and a gate.
-   - **Unreal: zombies map** is a facility with two floors, an elevator and a courtyard, made of Bodycam's own assets. Players start generators to open the next areas. The Level Blueprint has comments. The assets are boxes of the right size, with their pictures once you have made [previews](#bodycams-meshes-and-materials).
+   - **Unreal: zombies map** is a facility with two floors, an elevator and a courtyard, made of Bodycam's own assets. Players start generators to open the next areas. The Level Blueprint has comments. Unreal shows [the game's real models](#bodycams-meshes-and-materials) if Bodycam is installed.
 2. Change it as you like. Add meshes, materials and lights. Right-click the place in the level and choose **Add BDSM Item**, or drag an item from the category **BDSM** in **Place Actors** (**Window** > **Place Actors**):
 
 | Actor | |
