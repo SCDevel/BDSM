@@ -281,9 +281,9 @@ function B.stop_playing(name)
     match:stop_playing(name)
 end
 
--- "/" can't be in the name of a file.
+-- The sound comes last: a path of the game has "/" in it.
 function B.sound_at(sound, marker, distance)
-    match:fire("blueprint.sound", ("%s/%s/%d"):format(sound, marker, math.floor(B.clamp(distance, 1, 1e6))))
+    match:fire("blueprint.sound", ("%s/%d/%s"):format(marker, math.floor(B.clamp(distance, 1, 1e6)), sound))
 end
 
 -- How loud something at a marker is for this player, from 0 to 1.
@@ -297,26 +297,39 @@ local function loudness(now, name, distance)
     return 0
 end
 
--- All players have the files, and prepare them when the first match on the map starts.
+-- Whether it is one of the game's sounds.
+local function is_own(sound) return sound:find("^/Game/") ~= nil end
+
+-- All players have the files and the game's own sounds, and prepare them when the first match on the map starts.
 function B.sounds(map, names)
     local own, ready = map.on_start, nil
     map.on_start = function(now)
         if not ready then
             ready = {}
             for _, name in ipairs(names) do
-                local ok, sound = pcall(function() return BDSM.sound(BDSM.file(map.mod, "map/sounds/" .. name)) end)
+                local ok, sound = pcall(function() return BDSM.sound(is_own(name) and name or BDSM.file(map.mod, "map/sounds/" .. name)) end)
                 if ok then ready[name] = sound else B.log("ERROR: " .. name .. ": " .. tostring(sound)) end
             end
         end
         if own then own(now) end
     end
     map:on_event("blueprint.sound", function(event)
-        local name, marker, distance = event.value:match("^([^/]+)/([^/]+)/(%d+)$")
-        local sound = ready and ready[name or event.value]
-        local volume = name and loudness(event.match, marker, tonumber(distance)) or 1
-        if not sound or volume == 0 then return end
+        local marker, distance, name = event.value:match("^([^/]+)/(%d+)/(.+)$")
+        name = name or event.value
+        local sound = ready and ready[name]
+        if not sound then return end
+        if is_own(name) then
+            local place = marker and event.match:marker(marker)
+            if marker and not place then return end
+            return sound:play(place and { at = place.place, distance = tonumber(distance) })
+        end
+        local volume = marker and loudness(event.match, marker, tonumber(distance)) or 1
+        if volume == 0 then return end
         sound:set_volume(volume)
         sound:play()
+    end)
+    map:on_event("blueprint.quiet", function(event)
+        if ready and ready[event.value] then ready[event.value]:stop() end
     end)
 end
 

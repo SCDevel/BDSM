@@ -38,3 +38,15 @@ public:
 	virtual FText GetAssetDisplayName() const override { return NSLOCTEXT("BDSMDevKit", "MaterialType", "Bodycam Material"); }
 	virtual TSoftClassPtr<UObject> GetAssetClass() const override { return UBDSMGameMaterial::StaticClass(); }
 };
+
+UCLASS()
+class UBDSMGameSoundDefinition : public UBDSMGameAssetDefinition
+{
+	GENERATED_BODY()
+
+public:
+	virtual FText GetAssetDisplayName() const override { return NSLOCTEXT("BDSMDevKit", "SoundType", "Bodycam Sound"); }
+	virtual TSoftClassPtr<UObject> GetAssetClass() const override { return UBDSMGameSound::StaticClass(); }
+	virtual EAssetCommandResult OpenAssets(const FAssetOpenArgs& Arguments) const override;
+	virtual bool GetThumbnailActionOverlay(const FAssetData& Asset, FAssetActionThumbnailOverlayInfo& Overlay) const override;
+};

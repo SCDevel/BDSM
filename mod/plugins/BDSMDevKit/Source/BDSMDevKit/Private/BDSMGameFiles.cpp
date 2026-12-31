@@ -358,19 +358,37 @@ UObject* BDSMGameFiles::Read(const FString& Path, const UClass* Class, FResolve 
 	return Reader.IsError() ? nullptr : Main;
 }
 
-const UClass* BDSMGameFiles::GetClass(const FString& Path)
+// Only what is known without its objects. Returns false if there is no such package.
+static bool ReadHeader(const FString& Path, TFunctionRef<void(const FZenPackageHeader&)> Use)
 {
-	if (!CanRead()) return nullptr;
+	if (!BDSMGameFiles::CanRead()) return false;
 	const FIoBuffer Data = ReadChunk(CreateIoChunkId(FPackageId::FromName(FName(Path)).Value(), 0, EIoChunkType::ExportBundleData));
-	if (Data.DataSize() < sizeof(FZenPackageSummary)) return nullptr;
+	if (Data.DataSize() < sizeof(FZenPackageSummary)) return false;
 	FString Problem;
 	const FZenPackageHeader Header = FZenPackageHeader::MakeView(Data.GetView(), Problem);
-	if (!Problem.IsEmpty()) return nullptr;
+	if (!Problem.IsEmpty()) return false;
+	Use(Header);
+	return true;
+}
+
+const UClass* BDSMGameFiles::GetClass(const FString& Path)
+{
+	const UClass* Class = nullptr;
 	// Its name is that of the package.
 	const FName Name(*FPaths::GetCleanFilename(Path));
-	for (const FExportMapEntry& Export : Header.ExportMap)
-		if (Header.NameMap.GetName(Export.ObjectName) == Name) return Game->Classes.FindRef(Export.ClassIndex);
-	return nullptr;
+	ReadHeader(Path, [&](const FZenPackageHeader& Header)
+	{
+		for (const FExportMapEntry& Export : Header.ExportMap)
+			if (!Class && Header.NameMap.GetName(Export.ObjectName) == Name) Class = Game->Classes.FindRef(Export.ClassIndex);
+	});
+	return Class;
+}
+
+TArray<FString> BDSMGameFiles::GetUsed(const FString& Path)
+{
+	TArray<FString> Used;
+	ReadHeader(Path, [&](const FZenPackageHeader& Header) { for (const FName& Name : Header.ImportedPackageNames) Used.Add(Name.ToString()); });
+	return Used;
 }
 
 FIoBuffer BDSMGameFiles::ReadPiece(const FPart& Part, int64 Offset, int64 Size)

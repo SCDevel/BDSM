@@ -48,6 +48,33 @@ local function add_animated(lines, kind, class)
     table.move(own, 1, #own, #lines + 1, lines)
 end
 
+-- The same for sounds: how long they are, and whether they end by themselves.
+local ENDLESS = 10000 -- the seconds that Unreal gives a cue without an end
+local function add_sounds(lines)
+    local helpers = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+    local own = {}
+    for _, class in ipairs({ "SoundWave", "SoundCue" }) do
+        local found = {}
+        helpers:GetAssetRegistry():GetAssetsByClass({ PackageName = FName("/Script/Engine"), AssetName = FName(class) }, found, false)
+        for index = 1, #found do
+            local data = found[index]:get()
+            local function tag(name)
+                local value = {}
+                return helpers:GetTagValue(data, FName(name), value) and value.OutTagValue:ToString() or ""
+            end
+            local path = data.PackageName:ToString()
+            local seconds = tonumber(tag("Duration")) or 0
+            local loops = seconds >= ENDLESS or tag("bLooping") == "True"
+            -- A sound can only be loaded by its path if it has the same name.
+            if path:find("^/Game/[%w_/-]+$") and data.AssetName:ToString() == path:match("[^/]+$") then
+                own[#own + 1] = ("sound\t%s\t%.2f\t%s"):format(path, seconds, loops and "loop" or "once")
+            end
+        end
+    end
+    table.sort(own)
+    table.move(own, 1, #own, #lines + 1, lines)
+end
+
 local all
 ---Every asset: `path`, `mesh` which is false for materials, `name`, and `search` in small letters.
 function assets.all()
@@ -96,16 +123,16 @@ local known
 function assets.listed()
     if known then return known end
     known = { meshes = 0, materials = 0, current = false }
-    local same, animated = false, false
+    local same, complete = false, false
     local build = "build\t" .. tostring(core.session().build)
     for _, line in ipairs(files.read_lines(LIST)) do
         if line:find("^mesh\t") then known.meshes = known.meshes + 1
         elseif line:find("^material\t") then known.materials = known.materials + 1
-        elseif line:find("^skeletal\t") then animated = true
+        elseif line:find("^sound\t") then complete = true
         elseif line == build then same = true end
     end
-    -- Lists of an older DevKit have no characters.
-    known.current, known.incomplete = same and animated, same and not animated
+    -- Lists of an older DevKit have no sounds, and even older ones no characters.
+    known.current, known.incomplete = same and complete, same and not complete
     return known
 end
 
@@ -149,6 +176,7 @@ function assets.write_list(world, finished)
             ok, problem = pcall(function()
                 add_animated(lines, "skeletal", "SkeletalMesh")
                 add_animated(lines, "animation", "AnimSequence")
+                add_sounds(lines)
             end)
         end
         if ok then

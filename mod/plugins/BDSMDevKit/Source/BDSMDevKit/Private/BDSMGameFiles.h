@@ -50,6 +50,9 @@ namespace BDSMGameFiles
 	/** The class of a package's main object, the first that this project knows; nullptr if there is none. */
 	const UClass* GetClass(const FString& Path);
 
+	/** The packages that a package refers to. */
+	TArray<FString> GetUsed(const FString& Path);
+
 	template <class T> T* Read(const FString& Path, FResolve Resolve, const FOptions& Options = FOptions()) { return Cast<T>(Read(Path, T::StaticClass(), Resolve, Options)); }
 
 	/** Reads a piece of a part that was left out. Empty if it can't be read. */

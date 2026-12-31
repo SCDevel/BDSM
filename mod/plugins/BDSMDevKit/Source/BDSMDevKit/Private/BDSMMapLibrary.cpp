@@ -2,8 +2,10 @@
 
 #include "BDSMActors.h"
 #include "BDSMBlueprint.h"
+#include "BDSMGameSounds.h"
 #include "BDSMLaunch.h"
 #include "BDSMMap.h"
+#include "BDSMNodes.h"
 #include "BDSMProject.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
@@ -70,6 +72,7 @@ static bool CopySounds(const FString& Folder, const TSet<FString>& Sounds)
 	for (const FString& Name : Old) if (!Sounds.Contains(Name) && !Files.Delete(*(Folder / Name))) return false;
 	for (const FString& Name : Sounds)
 	{
+		if (BDSMIsGamePath(Name)) continue; // every player has it
 		if (Files.Copy(*(Folder / Name), *(FPaths::ProjectDir() / TEXT("Sounds") / Name)) != COPY_OK) return false;
 	}
 	return true;
@@ -168,6 +171,20 @@ TArray<FBDSMMeshInfo> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int3
 }
 
 TArray<FString> UBDSMMapLibrary::GetGameAnimations() { return FBDSMAssetList::Get().Animations; }
+
+TArray<FString> UBDSMMapLibrary::GetSounds()
+{
+	TArray<FString> Sounds = UBDSMNodes::GetSoundNames();
+	for (const FBDSMSoundInfo& One : FBDSMAssetList::Get().Sounds) Sounds.Add(One.Path);
+	return Sounds;
+}
+
+bool UBDSMMapLibrary::ListenToGameSound(const FString& Path)
+{
+	if (!Path.IsEmpty()) return BDSMGameSounds::Play(Path);
+	BDSMGameSounds::Stop();
+	return true;
+}
 
 ABDSMGameAsset* UBDSMMapLibrary::PlaceGameAsset(const FString& Path, const FTransform& Transform)
 {

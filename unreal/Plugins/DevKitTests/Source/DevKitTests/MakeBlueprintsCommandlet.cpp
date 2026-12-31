@@ -1162,8 +1162,11 @@ namespace
 		UEdGraphNode* Bell = With(TEXT("PlaySoundAtMarker"), TEXT("Marker"), TEXT("platform"));
 		Need(Bell, FName(TEXT("Sound")))->DefaultValue = TEXT("bell.wav");
 		Need(Bell, FName(TEXT("Distance")))->DefaultValue = TEXT("1000.0");
+		UEdGraphNode* Horn = With(TEXT("PlaySoundAtMarker"), TEXT("Marker"), TEXT("platform"));
+		Need(Horn, FName(TEXT("Sound")))->DefaultValue = TEXT("/Game/S/Horn");
 		Make.Chain({ Gone, PrintOf(Of(TEXT("GetPlayerLocation"))), PrintOf(Of(TEXT("IsPlayerAlive"))), With(TEXT("TurnLightOff"), TEXT("Light"), TEXT("Sun")),
-			PrintOf(Need(With(TEXT("IsLightOn"), TEXT("Light"), TEXT("Sun")), UEdGraphSchema_K2::PN_ReturnValue)), With(TEXT("TurnLightOn"), TEXT("Light"), TEXT("Sun")), Bell });
+			PrintOf(Need(With(TEXT("IsLightOn"), TEXT("Light"), TEXT("Sun")), UEdGraphSchema_K2::PN_ReturnValue)), With(TEXT("TurnLightOn"), TEXT("Light"), TEXT("Sun")), Bell, Horn,
+			Make.Call(Own, TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("/Game/S/Horn") } }), Make.Call(Own, TEXT("StopSoundForAll"), { { TEXT("Sound"), TEXT("/Game/S/Horn") } }) });
 
 		// Timers: one again and again by its event, stopped for a second, and one by its name.
 		UClass* const System = UKismetSystemLibrary::StaticClass();
@@ -1307,7 +1310,7 @@ namespace
 		UEdGraphNode* Bark = Make.Call(UBDSMNodes::StaticClass(), TEXT("PlayAnimation"), { { TEXT("Animation"), TEXT("/Game/C/A_Bark") } });
 		Make.Link(Make.Actor(TEXT("Guard"))->GetValuePin(), Need(Bark, FName(TEXT("Character"))));
 		Make.Chain({ Make.On(TEXT("open_east"), TEXT("OnUsed")), Hide, Show, Zone, Move, Lock, Light, Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySequence")), Bark, Make.Call(UKismetSystemLibrary::StaticClass(), TEXT("K2_SetTimer"), { { TEXT("Time"), TEXT("1.0") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("TeleportPlayer")),
-			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }) });
+			Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("gone.wav") } }), Make.Call(UBDSMNodes::StaticClass(), TEXT("PlaySoundForAll"), { { TEXT("Sound"), TEXT("/Game/S/Gone") } }) });
 		// Every frame, and a function that isn't known behind a macro.
 		UK2Node_Event* Tick = Make.Add<UK2Node_Event>([](UK2Node_Event& One)
 		{
@@ -1465,7 +1468,7 @@ int32 UMakeBlueprintsCommandlet::Main(const FString& Params)
 		}
 		const FString Path = bTemplate ? From : FString(TEXT("/Game/Tests/")) + Level.Key;
 		UE_LOG(LogTests, Display, TEXT("%s: %d errors, %d warnings, saved: %d"), Level.Key, Results.NumErrors, Results.NumWarnings, UEditorLoadingAndSavingUtils::SaveMap(World, Path));
-		const int32 Wanted = Level.Value == &Mistakes ? 16 : 0;
+		const int32 Wanted = Level.Value == &Mistakes ? 17 : 0;
 		if (Results.NumErrors != Wanted) UE_LOG(LogTests, Error, TEXT("%s should have %d errors"), Level.Key, Wanted);
 		Failed += Results.NumErrors != Wanted;
 	}

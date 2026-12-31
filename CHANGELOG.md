@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Real models in Unreal:** BDSM Game Asset shows the mesh itself with its main textures instead of a box, also with Repeat and on gates, doors and elevators. Bodycam's materials show their textures on your own meshes too. Unreal reads them from the installed game and never saves them: levels, projects and mods still only have the asset's path. Materials are simplified, without effects such as dirt, wetness and layers. Without Bodycam on the computer, Unreal shows the boxes as before. Turn it off in Project Settings > Plugins > BDSM DevKit.
+- **Sounds of the game:** the Content Browser lists Bodycam's own sounds, and a double-click plays them. The nodes Play Sound For All and Play Sound At Marker can play them in a map, with direction, without a file in your mod. New node Stop Sound For All. They need an updated asset list and a newer BDSM than 9.4.1-beta.4. See [Sounds](docs/blueprints.md#sounds).
 - **Show Collision** in the **BDSM** menu of Unreal shows where players are blocked. Assets have the same collision shapes in Unreal as in Bodycam.
 - **Launch Map** in the **BDSM** menu of Unreal starts Bodycam and hosts the map of the project, after it was installed once. It needs a newer BDSM than 9.4.1-beta.4.
 

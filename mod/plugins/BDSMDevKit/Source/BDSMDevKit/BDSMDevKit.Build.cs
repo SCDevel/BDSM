@@ -12,7 +12,7 @@ public class BDSMDevKit : ModuleRules
 		PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory, "Source/Runtime/CoreUObject/Internal"));
 		// For the layout of virtual textures; see BDSMGameModels.cpp.
 		PrivateIncludePaths.Add(System.IO.Path.Combine(EngineDirectory, "Source/Runtime/Engine/Private"));
-		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "MaterialEditor", "MeshDescription", "StaticMeshDescription", "GLTFExporter", "Json", "ImageWrapper", "ImageCore", "RHI", "PhysicsCore",
+		PrivateDependencyModuleNames.AddRange(new string[] { "AssetRegistry", "MaterialEditor", "MeshDescription", "StaticMeshDescription", "GLTFExporter", "Json", "ImageWrapper", "ImageCore", "RHI", "PhysicsCore", "TargetPlatform", "AudioExtensions",
 			"Landscape", "Slate", "SlateCore", "InputCore", "ToolMenus", "MessageLog", "Projects", "ContentBrowser", "Settings", "PlacementMode",
 			"LevelSequence", "MovieScene", "MovieSceneTracks", "UniversalObjectLocator",
 			"BDSMNodes", "BlueprintGraph", "Kismet", "KismetCompiler" });

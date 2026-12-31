@@ -137,7 +137,9 @@ if not arg[2] or arg[2] == "Nodes" then
         message = function(text, controller) note("message", controller:GetFullName(), text) end,
         file = function(mod, name) return mod .. "/" .. name end,
         sound = function(path)
-            return { play = function() note("sound", path) end, set_volume = function(_, volume) if volume ~= 1 then note("volume", volume) end end }
+            return { stop = function() note("quiet", path) end, play = function(_, options)
+                note("sound", path, options and ("%.0f %s"):format(options.at.Z, options.distance))
+            end, set_volume = function(_, volume) if volume ~= 1 then note("volume", volume) end end }
         end,
     }
     package.loaded.BDSM = game
@@ -218,8 +220,10 @@ if not arg[2] or arg[2] == "Nodes" then
         "print Cat", "print 3", "print true", "print Bob", "print false",
         "move Platform 0.0 300.0 90.0 2.0 true", "move Platform 0.0 300.0 90.0 2.0 true", "still moving", "print arrived",
         "move east 0.0 0.0 -45.0 1.0 false", "stop east", "print true", "move Platform - - - 1.0 true",
-        "print X=5.000 Y=6.000 Z=7.000", "print true", "hide Sun", "print false", "show Sun", "fire blueprint.sound bell.wav/platform/1000", "volume 0.75",
+        "print X=5.000 Y=6.000 Z=7.000", "print true", "hide Sun", "print false", "show Sun", "fire blueprint.sound platform/1000/bell.wav", "volume 0.75",
         "sound my-map/map/sounds/bell.wav",
+        "fire blueprint.sound platform/3000//Game/S/Horn", "sound /Game/S/Horn 3 3000", "fire blueprint.sound /Game/S/Horn", "sound /Game/S/Horn",
+        "fire blueprint.quiet /Game/S/Horn", "quiet /Game/S/Horn",
         "print tick", "print later", "print tick", "print tick", "print true", "print true", "print tick", "print false",
         "play Bridge false", "still playing", "print over", "stop playing Bridge",
         "animate Guard /Game/C/A_Idle false",

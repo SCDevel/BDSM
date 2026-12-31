@@ -5,6 +5,7 @@
 #include "BDSMAssetDefinitions.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameModels.h"
+#include "BDSMGameSounds.h"
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
 #include "Editor.h"
@@ -12,6 +13,7 @@
 #include "Components/MeshComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/Texture2D.h"
+#include "Framework/Notifications/NotificationManager.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
@@ -29,9 +31,12 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "StaticMeshAttributes.h"
+#include "Styling/AppStyle.h"
 #include "ThumbnailRendering/ThumbnailManager.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
 namespace
 {
@@ -549,6 +554,15 @@ void FBDSMGameContent::Refresh()
 		Material->SetParentEditorOnly(GetSurfaceMaterial(), false);
 		Added.Add(Material);
 	}
+	for (const FBDSMSoundInfo& One : List.Sounds)
+	{
+		UObject** Old = Known.Find(One.Path);
+		UBDSMGameSound* Sound = Old ? Cast<UBDSMGameSound>(*Old) : AddAsset<UBDSMGameSound>(One.Path);
+		if (!Sound) continue;
+		Sound->Seconds = One.Seconds;
+		Sound->bLoops = One.bLoops;
+		if (!Old) Added.Add(Sound);
+	}
 	for (UObject* One : Added) Announce(One);
 	if (!Added.IsEmpty()) UE_LOG(LogTemp, Display, TEXT("BDSM: %d assets of the game added in %.1f s"), Added.Num(), FPlatformTime::Seconds() - Started);
 }
@@ -577,6 +591,7 @@ void FBDSMGameContent::Stop()
 	InUse.Reset();
 	ToShow.Reset();
 	Looks.Reset();
+	BDSMGameSounds::Stop();
 	BDSMGameModels::Close();
 	FTSTicker::RemoveTicker(Ticker);
 }
@@ -592,6 +607,38 @@ TConstArrayView<FAssetCategoryPath> UBDSMGameAssetDefinition::GetAssetCategories
 {
 	static const TArray<FAssetCategoryPath> Categories = { FAssetCategoryPath(NSLOCTEXT("BDSMDevKit", "Category", "Bodycam")) };
 	return Categories;
+}
+
+static void PlayOrStop(const FAssetData& Asset)
+{
+	const UBDSMGameSound* Sound = Cast<UBDSMGameSound>(Asset.GetAsset());
+	if (!Sound) return;
+	if (BDSMGameSounds::IsPlaying(Sound->Path)) return BDSMGameSounds::Stop();
+	if (BDSMGameSounds::Play(Sound->Path)) return;
+	FNotificationInfo Message(NSLOCTEXT("BDSMDevKit", "NoSound", "This sound can't be played in Unreal. Maps can still use it."));
+	Message.ExpireDuration = 5;
+	FSlateNotificationManager::Get().AddNotification(Message);
+}
+
+EAssetCommandResult UBDSMGameSoundDefinition::OpenAssets(const FAssetOpenArgs& Arguments) const
+{
+	if (!Arguments.Assets.IsEmpty()) PlayOrStop(Arguments.Assets[0]);
+	return EAssetCommandResult::Handled;
+}
+
+// The button on its picture.
+bool UBDSMGameSoundDefinition::GetThumbnailActionOverlay(const FAssetData& Asset, FAssetActionThumbnailOverlayInfo& Overlay) const
+{
+	const auto IsPlaying = [Asset]
+	{
+		const UBDSMGameSound* Sound = Cast<UBDSMGameSound>(Asset.FastGetAsset());
+		return Sound && BDSMGameSounds::IsPlaying(Sound->Path);
+	};
+	Overlay.ActionImageWidget = SNew(SImage).Image_Lambda([IsPlaying] { return FAppStyle::GetBrush(IsPlaying() ? "ContentBrowser.AssetAction.StopIcon" : "ContentBrowser.AssetAction.PlayIcon"); });
+	Overlay.ActionButtonArgs = SButton::FArguments()
+		.ToolTipText_Lambda([IsPlaying] { return IsPlaying() ? NSLOCTEXT("BDSMDevKit", "StopSound", "Stop this sound") : NSLOCTEXT("BDSMDevKit", "PlaySound", "Play this sound"); })
+		.OnClicked_Lambda([Asset] { PlayOrStop(Asset); return FReply::Handled(); });
+	return true;
 }
 
 bool UBDSMThumbnailRenderer::CanVisualizeAsset(UObject*) { return true; }

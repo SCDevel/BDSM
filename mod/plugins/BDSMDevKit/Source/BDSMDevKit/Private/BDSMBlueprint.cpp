@@ -854,8 +854,13 @@ FString FBDSMBlueprint::Thing(const FString& Kind, const UEdGraphPin* Pin, const
 	{
 		// The export brings the file along, so it must be known now.
 		const FString Name = Source.Pin && Source.Pin->Direction == EGPD_Input ? Source.Pin->DefaultValue : FString();
-		if (Name.IsEmpty()) return Wrong(TEXT("needs a sound: put WAV files into the project's folder Sounds, and choose one here"));
-		if (!UBDSMNodes::GetSoundNames().Contains(Name)) return Wrong(FString::Printf(TEXT("needs the file %s in the project's folder Sounds"), *Name));
+		if (Name.IsEmpty()) return Wrong(TEXT("needs a sound: choose one of the game's, or put WAV files into the project's folder Sounds and choose one"));
+		if (BDSMIsGamePath(Name))
+		{
+			const FBDSMAssetList& List = FBDSMAssetList::Get();
+			if (!List.Sounds.IsEmpty() && !List.HasSound(Name)) return Wrong(FString::Printf(TEXT("has the sound %s, which this version of Bodycam doesn't have"), *Name));
+		}
+		else if (!UBDSMNodes::GetSoundNames().Contains(Name)) return Wrong(FString::Printf(TEXT("needs the file %s in the project's folder Sounds"), *Name));
 		Sounds.Add(Name);
 		return Quoted(Name);
 	}

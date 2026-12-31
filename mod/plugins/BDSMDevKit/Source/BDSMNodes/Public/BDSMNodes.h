@@ -144,16 +144,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Players", meta = (BDSMLua = "B.teleport({Player}, {Marker})", BDSMMarker = "Marker"))
 	static void TeleportPlayer(UBDSMPlayer* Player, AActor* Marker) {}
 
-	/** Plays a WAV file from the project's folder Sounds for all players. It has no direction. */
+	/** Plays a sound for all players: one of the game's own, or a WAV file from the project's folder Sounds. It has no direction. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "match:fire(\"blueprint.sound\", {Sound})", BDSMSound = "Sound"))
-	static void PlaySoundForAll(UPARAM(meta = (GetOptions = "GetSoundNames")) const FString& Sound) {}
+	static void PlaySoundForAll(UPARAM(meta = (GetOptions = "/Script/BDSMDevKit.BDSMMapLibrary.GetSounds")) const FString& Sound) {}
 
 	/**
-	 * Plays a WAV file from the project's folder Sounds at a marker. Each player hears it as loud as their distance is at the start.
+	 * Plays a sound at a marker: one of the game's own, or a WAV file from the project's folder Sounds. Players hear from where the game's
+	 * sounds come. A WAV file has no direction, and each player hears it as loud as their distance is at the start.
 	 * @param Distance   how far away nobody hears it any more, in centimetres
 	 */
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "B.sound_at({Sound}, {Marker}, {Distance})", BDSMSound = "Sound", BDSMMarker = "Marker"))
-	static void PlaySoundAtMarker(UPARAM(meta = (GetOptions = "GetSoundNames")) const FString& Sound, AActor* Marker, double Distance = 3000) {}
+	static void PlaySoundAtMarker(UPARAM(meta = (GetOptions = "/Script/BDSMDevKit.BDSMMapLibrary.GetSounds")) const FString& Sound, AActor* Marker, double Distance = 3000) {}
+
+	/** Stops a sound for all players, wherever it plays. Some of the game's sounds don't end by themselves. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM|Sounds", meta = (BDSMLua = "match:fire(\"blueprint.quiet\", {Sound})", BDSMSound = "Sound"))
+	static void StopSoundForAll(UPARAM(meta = (GetOptions = "/Script/BDSMDevKit.BDSMMapLibrary.GetSounds")) const FString& Sound) {}
 
 	/** Which of the game's waves it is. 0 before the first one, and in modes without zombies. The BDSM Map Settings have the event On Wave Started. */
 	UFUNCTION(BlueprintPure, Category = "BDSM|Zombies", meta = (BDSMLua = "(match:wave() or 0)"))
@@ -175,7 +180,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM|Script", meta = (BDSMLua = "match:fire({Name}, {Value})"))
 	static void StartScriptEvent(const FString& Name, const FString& Value) {}
 
-	/** The files that Play Sound For All can play. */
+	/** The files in the project's folder Sounds. */
 	UFUNCTION()
 	static TArray<FString> GetSoundNames();
 };

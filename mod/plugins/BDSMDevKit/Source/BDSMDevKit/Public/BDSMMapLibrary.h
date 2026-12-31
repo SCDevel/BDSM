@@ -72,6 +72,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM")
 	static TArray<FString> GetGameAnimations();
 
+	/** What the nodes for sounds can play: the WAV files in the project's folder Sounds, then the game's own sounds. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM")
+	static TArray<FString> GetSounds();
+
+	/** Plays one of the game's sounds in Unreal, once, or stops it if the path is empty. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM")
+	static bool ListenToGameSound(const FString& Path);
+
 	/** Adds one of the game's meshes to the level. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static ABDSMGameAsset* PlaceGameAsset(const FString& Path, const FTransform& Transform);

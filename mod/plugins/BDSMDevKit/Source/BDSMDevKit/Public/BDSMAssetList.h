@@ -17,7 +17,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM")
 	FDirectoryPath BDSMFolder;
 
-	/** Shows the real models and textures of Bodycam's assets in the level. Unreal reads them from the installed game, and saves nothing of them. Applies after a restart of Unreal. */
+	/** Shows the real models and textures of Bodycam's assets in the level, and plays its sounds in the Content Browser. Unreal reads them from the installed game, and saves nothing of them. Applies after a restart of Unreal. */
 	UPROPERTY(Config, EditAnywhere, BlueprintReadOnly, Category = "BDSM", meta = (DisplayName = "Show Models of the Game"))
 	bool bShowModels = true;
 
@@ -53,6 +53,14 @@ struct FBDSMMeshInfo
 	bool bSolid = false;
 };
 
+/** One of the game's own sounds. */
+struct FBDSMSoundInfo
+{
+	FString Path;
+	float Seconds = 0;
+	bool bLoops = false; // never ends by itself
+};
+
 /** What the DEVKIT page in the game wrote: names and sizes. */
 class BDSMDEVKIT_API FBDSMAssetList
 {
@@ -65,6 +73,7 @@ public:
 	static FString GetFile();
 
 	const FBDSMMeshInfo* FindMesh(const FString& Path) const;
+	bool HasSound(const FString& Path) const { return Sounds.ContainsByPredicate([&Path](const FBDSMSoundInfo& One) { return One.Path == Path; }); }
 	bool HasMaterial(const FString& Path) const { return MaterialSet.Contains(Path); }
 	/** The skeleton of a character or animation, or empty if the list doesn't have it. */
 	FString GetSkeleton(const FString& Path) const { return Skeletons.FindRef(Path); }
@@ -75,6 +84,8 @@ public:
 	TArray<FString> Materials;
 	/** Characters and other animated meshes, and the animations. Lists from an older DevKit don't have them. */
 	TArray<FString> Characters, Animations;
+	/** Lists from an older DevKit don't have them either. */
+	TArray<FBDSMSoundInfo> Sounds;
 
 private:
 	void Read(const FString& File);

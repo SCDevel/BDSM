@@ -16,7 +16,10 @@ local ASSETS = {
     MaterialInstanceConstant = { "/Game/A/MI_Wall" },
     SkeletalMesh = { "/Game/C/SK_Guard", "/Game/C/SK_Lost" },
     AnimSequence = { "/Game/C/A_Idle", "/Engine/A_Other" },
+    SoundWave = { "/Game/S/Wind", "/Game/S/Horn", "/Game/S/OtherName" }, SoundCue = { "/Game/S/Rain" },
 }
+local SOUNDS = { ["/Game/S/Wind"] = { Duration = "3.500000", bLooping = "True" }, ["/Game/S/Horn"] = { Duration = "2.25", bLooping = "False" },
+    ["/Game/S/OtherName"] = { Duration = "1" }, ["/Game/S/Rain"] = { Duration = "10000.000000" } }
 -- An object that accepts everything.
 local function thing(fields)
     return setmetatable(fields or {}, { __index = function(self, key)
@@ -64,7 +67,7 @@ local world = thing({ SpawnActor = function()
 end })
 local registry = { GetAssetsByClass = function(_, class, found)
     for _, path in ipairs(ASSETS[class.AssetName]) do
-        found[#found + 1] = { get = function() return { PackageName = text(path), path = path } end }
+        found[#found + 1] = { get = function() return { PackageName = text(path), AssetName = text((path:match("[^/]+$"):gsub("^Other", ""))), path = path } end }
     end
 end }
 local exported = {}
@@ -91,7 +94,12 @@ local rendering = thing({
 })
 function StaticFindObject(name)
     if name:find("AssetRegistryHelpers") then
-        return { GetAssetRegistry = function() return registry end, GetTagValue = function(_, data, _, out)
+        return { GetAssetRegistry = function() return registry end, GetTagValue = function(_, data, tag, out)
+            local sound = SOUNDS[data.path]
+            if sound then
+                out.OutTagValue = text(tostring(sound[tostring(tag)]))
+                return sound[tostring(tag)] ~= nil
+            end
             out.OutTagValue = text("/Script/Engine.Skeleton'/Game/C/S_Human.S_Human'")
             return not data.path:find("Lost")
         end }
@@ -405,7 +413,8 @@ same(read("assets.txt"), "BDSM assets 1\nbuild\t7\n"
     .. "mesh\t/Game/A/SM_Air\t0.0 0.0 5.0\t2.0 4.0 10.0\t1234\topen\n"
     .. "mesh\t/Game/B/SM_Box\t0.0 0.0 5.0\t2.0 4.0 10.0\t1234\tsolid\n"
     .. "material\t/Game/A/MI_Wall\nmaterial\t/Game/A/M_Wall\n"
-    .. "skeletal\t/Game/C/SK_Guard\t/Game/C/S_Human\nanimation\t/Game/C/A_Idle\t/Game/C/S_Human\n")
+    .. "skeletal\t/Game/C/SK_Guard\t/Game/C/S_Human\nanimation\t/Game/C/A_Idle\t/Game/C/S_Human\n"
+    .. "sound\t/Game/S/Horn\t2.25\tonce\nsound\t/Game/S/Rain\t10000.00\tloop\nsound\t/Game/S/Wind\t3.50\tloop\n")
 show()
 same(row("group", "Asset list for Unreal")[2], "Up to date")
 

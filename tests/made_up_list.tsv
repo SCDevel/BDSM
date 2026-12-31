@@ -4,3 +4,4 @@ skeletal	/Game/C/SK_Guard	/Game/C/S_Human
 skeletal	/Game/C/SK_Dog	/Game/C/S_Dog
 animation	/Game/C/A_Idle	/Game/C/S_Human
 animation	/Game/C/A_Bark	/Game/C/S_Dog
+sound	/Game/S/Horn	2.50	once

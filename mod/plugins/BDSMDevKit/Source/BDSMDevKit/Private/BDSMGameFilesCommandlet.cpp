@@ -3,6 +3,7 @@
 #include "BDSMAssetList.h"
 #include "BDSMGameFiles.h"
 #include "BDSMGameModels.h"
+#include "BDSMGameSounds.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformMemory.h"
@@ -15,7 +16,7 @@
 DEFINE_LOG_CATEGORY_STATIC(LogBDSMFiles, Log, All);
 
 // -Every=<n> reads only each nth mesh and texture, -Write=<file> lists what the materials have,
-// -OnlyMeshes leaves out materials and textures.
+// -OnlyMeshes leaves out materials and textures, -OnlySounds reads nothing else.
 int32 UBDSMGameFilesCommandlet::Main(const FString& Params)
 {
 	int32 Every = 1;
@@ -32,6 +33,40 @@ int32 UBDSMGameFilesCommandlet::Main(const FString& Params)
 	const auto Tidy = [](int32 Count) { if (Count % 200 == 199) CollectGarbage(RF_NoFlags); };
 	TMap<FString, int32> Shapes;
 	double Started = FPlatformTime::Seconds();
+	if (FParse::Param(*Params, TEXT("OnlySounds")))
+	{
+		int32 Silent = 0;
+		double Length = 0;
+		for (int32 Index = 0; Index < List.Sounds.Num(); Index += Every)
+		{
+			const FBDSMSoundInfo& Info = List.Sounds[Index];
+			const UClass* Class = BDSMGameFiles::GetClass(Info.Path);
+			FBDSMSound Sound;
+			if (!Class || !BDSMGameSounds::Read(Info.Path, Sound))
+			{
+				++Failed;
+				UE_LOG(LogBDSMFiles, Display, TEXT("SOUND not read: %s, %s"), *Info.Path, *GetNameSafe(Class));
+				continue;
+			}
+			++Read;
+			Length += Sound.GetLength();
+			// A cue has another length than the sound that it chose.
+			if (Class->GetFName() == TEXT("SoundWave") && FMath::Abs(Sound.GetLength() - Info.Seconds) > 0.05)
+			{
+				++Different;
+				UE_LOG(LogBDSMFiles, Display, TEXT("SOUND of another length: %s has %.2f s, in the list %.2f s"), *Info.Path, Sound.GetLength(), Info.Seconds);
+			}
+			const TArrayView<const int16> Samples(reinterpret_cast<const int16*>(Sound.Samples.GetData()), Sound.Samples.Num() / 2);
+			if (!Samples.ContainsByPredicate([](int16 One) { return FMath::Abs(One) > 30; }))
+			{
+				++Silent;
+				UE_LOG(LogBDSMFiles, Display, TEXT("SOUND is silent: %s"), *Info.Path);
+			}
+			Tidy(Read);
+		}
+		UE_LOG(LogBDSMFiles, Display, TEXT("RESULT sounds: %d read, %d not, %d of another length, %d silent, %.0f minutes of sound in %.1f s"), Read, Failed, Different, Silent, Length / 60, FPlatformTime::Seconds() - Started);
+		return Failed || Different ? 1 : 0;
+	}
 	for (int32 Index = 0; Index < List.Meshes.Num(); Index += Every)
 	{
 		const FBDSMMeshInfo& Info = *List.Meshes[Index];

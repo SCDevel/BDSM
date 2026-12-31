@@ -40,8 +40,9 @@ What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log
 | Get Players, Get Number Of Players, Get Player Name | who is in the game, without bots |
 | Get Player Location, Is Player Alive | where a player is in the game's world. For the distance to something, use Unreal's Distance (Vector) with Get Marker Place |
 | Teleport Player | takes a living player to a BDSM Marker, whose centre is at their feet |
-| Play Sound For All | plays a WAV file for all players. Put it into the folder `Sounds` of your project, then choose it in the node |
-| Play Sound At Marker | the same at a BDSM Marker. The farther away a player is, the quieter it is; it doesn't change while it plays |
+| Play Sound For All | plays a sound for all players: one of [Bodycam's own](#sounds), or a WAV file from the folder `Sounds` of your project |
+| Play Sound At Marker | the same at a BDSM Marker. The farther away a player is, the quieter it is |
+| Stop Sound For All | stops a sound, wherever it plays |
 | Lock Button, Unlock Button | nobody can use a locked button, and its text disappears. Unlock Button also makes one usable again that works only once |
 | Set Button Text | the text of a button, up to 40 characters |
 | Set Text | what a BDSM Text says, up to 40 characters |
@@ -85,6 +86,20 @@ Players can be kept in variables and lists, and compared. **Is Valid** tells whe
 | Calculation | maths, comparisons, logic, random numbers, texts, Format Text, conversions |
 | Your own | functions, custom events and collapsed graphs |
 
+## Sounds
+
+The nodes for sounds list the WAV files of your project first, then Bodycam's own sounds. Type a part of the name to search. To listen to the game's sounds, open **Bodycam Assets** in the **BDSM** menu, set the filter **Bodycam Sound**, and double-click one. Unreal reads it from the installed game. Of a sound cue, which mixes others in the game, you hear one of those.
+
+| | Bodycam's own sounds | WAV files |
+|---|---|---|
+| At a marker | players hear where it comes from, and it changes while they move | no direction, and as loud as the distance is at the start |
+| In the map | only the path; every player has the sound | the export copies those that are used to `map/sounds`, and removes other WAV files there |
+| Needs | BDSM newer than 9.4.1-beta.4 | tested with 16 bits under Proton |
+
+Some of the game's sounds have no end, such as wind: **Loops** in their details says so. Use **Stop Sound For All** for them. A player who joins later doesn't hear a sound that is already playing.
+
+The list of sounds comes with the asset list: **UPDATE** on the DEVKIT page if yours is older.
+
 ## Recipes
 
 Drag the actors from the Outliner into the graph, and connect them to the nodes that need them. The template **Unreal: zombies map** has the elevator and the generators with all their nodes.
@@ -122,7 +137,7 @@ A door can have two halves that slide into the wall: build two walls with the do
 3. Select BDSM Map Settings and add its event **On Wave Started** → **Switch on Int** with Wave: at 2 → **Set Button Text**: START GENERATOR 2.
 4. To let it stop later: in On Wave Started → **Branch** with **Random Bool** → **Turn Light Off** → **Set Button Text** → **Unlock Button**.
 
-**Alarm.** A red light, a BDSM Marker and a WAV file in the folder `Sounds`.
+**Alarm.** A red light, a BDSM Marker and a [sound](#sounds).
 
 1. Event BeginPlay → **Turn Light Off**: the red light.
 2. On Entered of a trigger → **Play Sound At Marker** → **Set Timer by Event**, 0.5 seconds, Looping. Keep its Return Value in a variable.
@@ -154,5 +169,4 @@ Nodes that can't work in Bodycam are not in the menu of a Level Blueprint whose 
 - Gates and objects that are hidden, shown or moved count together: up to 50 on a map. Each such object needs a name of its own.
 - An object that is hidden or shown can't belong to a gate at the same time. Open Gate and Close Gate do the same with a gate.
 - Two players at the same marker get in each other's way. Use a marker for each.
-- Sounds have no direction, also those at a marker. They are tested with 16-bit WAV files under Proton. The export copies those that are used to `map/sounds`, and removes other WAV files there.
 - Your own code can run next to the Blueprint, in `Scripts/main.lua`. If yours is from an older project, the export tells you which line it needs.

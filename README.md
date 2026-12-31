@@ -5,7 +5,7 @@ Tools for making mods and maps for [BDSM](https://github.com/SCDevel/BDSM), the 
 - **`mod/`** is a mod for BDSM. It adds the page DEVKIT to the BDSM menu, where you create and maintain your own mods, look at the game's own meshes and materials, and make preview pictures of them.
 - A map gets its own Unreal Engine 5.7.4 project, with a plugin from the DevKit. You build a level, place spawn points for players and zombies, use Bodycam's meshes and materials, and export the level as a BDSM mod.
 
-The DevKit has no files from Bodycam. To show the game's models and textures in a level, Unreal reads them from the Bodycam that is installed on your computer. They stay in memory: levels, projects, mods and ZIP files only have the asset's path, and each player's copy of Bodycam shows the real mesh. Bodycam's licence forbids copying its content and taking it apart. If you don't want Unreal to read it, turn off **Show Models of the Game** in **Project Settings > Plugins > BDSM DevKit**.
+The DevKit has no files from Bodycam. To show the game's models and textures in a level, and to play its sounds, Unreal reads them from the Bodycam that is installed on your computer. They stay in memory: levels, projects, mods and ZIP files only have the asset's path, and each player's copy of Bodycam shows the real mesh. Bodycam's licence forbids copying its content and taking it apart. If you don't want Unreal to read it, turn off **Show Models of the Game** in **Project Settings > Plugins > BDSM DevKit**.
 
 ## Set up
 

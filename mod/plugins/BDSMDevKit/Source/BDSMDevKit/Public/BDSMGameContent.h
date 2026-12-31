@@ -40,6 +40,26 @@ public:
 	FString Path;
 };
 
+/** One of Bodycam's own sounds. Double-click it to listen to it, and choose it in the nodes Play Sound For All and Play Sound At Marker. */
+UCLASS(NotBlueprintable, meta = (DisplayName = "Bodycam Sound"))
+class BDSMDEVKIT_API UBDSMGameSound : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	/** Its path in the game */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, AssetRegistrySearchable, Category = "BDSM")
+	FString Path;
+
+	/** How long it is */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, AssetRegistrySearchable, Category = "BDSM")
+	float Seconds = 0;
+
+	/** Whether it plays until it is stopped */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, AssetRegistrySearchable, Category = "BDSM")
+	bool bLoops = false;
+};
+
 /** Draws the pictures that the DEVKIT page in the game made. */
 UCLASS()
 class UBDSMThumbnailRenderer : public UThumbnailRenderer
