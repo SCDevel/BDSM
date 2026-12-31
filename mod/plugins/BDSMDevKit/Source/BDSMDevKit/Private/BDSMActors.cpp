@@ -202,7 +202,6 @@ void ABDSMGameAsset::OnConstruction(const FTransform& Transform)
 	Outline->SetBoxExtent((Shown + Last.GetAbs()) / 2, false);
 	Shape->SetRelativeLocation(Middle);
 	Shape->SetRelativeScale3D(Shown / 100);
-	Shape->SetCollisionProfileName(bSolid ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName);
 	Caption->SetRelativeLocation(Middle + FVector(0, 0, Shown.Z / 2 + 10));
 	UpdatePreview();
 }
@@ -223,12 +222,18 @@ void ABDSMGameAsset::UpdatePreview()
 	{
 		Preview = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
 		Preview->SetupAttachment(RootComponent);
-		Preview->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
 		Preview->RegisterComponent();
 	}
 	const FTransform Box(FQuat::Identity, Middle, Size.ComponentMax(FVector(1)) / 100);
+	// The real mesh has the same shapes for collisions as in the game.
+	const auto GetProfile = [](bool bBlocks) { return bBlocks ? UCollisionProfile::BlockAll_ProfileName : UCollisionProfile::NoCollision_ProfileName; };
+	Shape->SetCollisionProfileName(GetProfile(bSolid && !Model));
 	if (Preview)
 	{
+		Preview->SetCollisionProfileName(GetProfile(bSolid && Model));
+		// Show Collision draws the shapes in this colour: the same asset, the same colour.
+		Preview->bOverrideWireframeColor = true;
+		Preview->WireframeColorOverride = FLinearColor::MakeFromHSV8(uint8(GetTypeHash(Asset) % 256), 130, 255).ToFColor(true);
 		Preview->SetRelativeTransform(Model ? FTransform::Identity : Box);
 		Preview->SetVisibility(bShowBox && bShown);
 		Preview->EmptyOverrideMaterials();

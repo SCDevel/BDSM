@@ -7,6 +7,7 @@
 #include "BDSMProject.h"
 #include "EdGraph/EdGraphNode.h"
 #include "Editor.h"
+#include "LevelEditorViewport.h"
 #include "Engine/Level.h"
 #include "Engine/LevelScriptBlueprint.h"
 #include "HAL/FileManager.h"
@@ -136,6 +137,21 @@ bool UBDSMMapLibrary::ExportMap(const FString& ModFolder, TArray<FBDSMProblem>& 
 		Problems.Add({ false, TEXT("Scripts/main.lua doesn't load the Level Blueprint. Write \"local map = \" before BDSM.add_map, and add this line below it: require(\"blueprint\")(map)"), nullptr });
 	}
 	return !HasErrors(Problems);
+}
+
+void UBDSMMapLibrary::ShowCollision(bool bShow)
+{
+	for (FLevelEditorViewportClient* View : GEditor->GetLevelViewportClients())
+	{
+		if (!View->IsPerspective() || (View->GetViewMode() == VMI_CollisionPawn) == bShow) continue;
+		View->SetViewMode(bShow ? VMI_CollisionPawn : VMI_Lit);
+		View->Invalidate();
+	}
+}
+
+bool UBDSMMapLibrary::IsCollisionShown()
+{
+	return GEditor && GEditor->GetLevelViewportClients().ContainsByPredicate([](const FLevelEditorViewportClient* View) { return View->IsPerspective() && View->GetViewMode() == VMI_CollisionPawn; });
 }
 
 TArray<FBDSMMeshInfo> UBDSMMapLibrary::FindGameMeshes(const FString& Words, int32 Limit)

@@ -72,7 +72,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 | BDSM Game Asset | one of Bodycam's own meshes. **Repeat** puts it next to itself along its X, Y and Z, for floors, walls and rows; **Step** is the distance, or 0 for side by side |
 | BDSM Character | one of Bodycam's own [characters](#characters) or other animated meshes |
 
-3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
+3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor. **Show Collision** in the same menu shows where players are blocked; pieces made with **Repeat** keep their look there.
 4. Select **Export And Install**. It writes the map to the folder `map` of your project, and puts the mod into your `mods` folder: at once if the game runs, or else when BDSM starts the next time. **Export Map** only does the first part.
 5. Select **Launch Map**. Bodycam starts with the mod turned on for this time, and hosts the map. The views of Unreal pause until you close the game; Unreal itself can be closed. This needs a newer BDSM than 9.4.1-beta.4.
 

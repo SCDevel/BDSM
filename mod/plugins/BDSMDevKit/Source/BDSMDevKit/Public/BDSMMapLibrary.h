@@ -57,6 +57,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static FText LaunchMap();
 
+	/** Shows in the editor's 3D views where players are blocked, or the level as usual again. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM")
+	static void ShowCollision(bool bShow);
+
+	UFUNCTION(BlueprintPure, Category = "BDSM")
+	static bool IsCollisionShown();
+
 	/** The game's meshes whose path has all of these words. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static TArray<FBDSMMeshInfo> FindGameMeshes(const FString& Words, int32 Limit = 100);

@@ -160,6 +160,8 @@ static void Fill(UToolMenu* Menu)
 		const FText Problem = BDSMLaunch::GetProblem();
 		return Problem.IsEmpty() ? LOCTEXT("LaunchHelp", "Starts Bodycam and hosts the installed version of this map") : Problem;
 	}), FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Toolbar.Play"), FUIAction(FExecuteAction::CreateStatic(&Launch), FCanExecuteAction::CreateLambda([] { return BDSMLaunch::GetProblem().IsEmpty(); })));
+	Section->AddMenuEntry(TEXT("Collision"), LOCTEXT("Collision", "Show Collision"), LOCTEXT("CollisionHelp", "Shows where players are blocked, instead of the level's look"), FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Visible"),
+		FUIAction(FExecuteAction::CreateLambda([] { UBDSMMapLibrary::ShowCollision(!UBDSMMapLibrary::IsCollisionShown()); }), FCanExecuteAction(), FIsActionChecked::CreateStatic(&UBDSMMapLibrary::IsCollisionShown)), EUserInterfaceActionType::ToggleButton);
 	Add(TEXT("Assets"), LOCTEXT("Assets", "Bodycam Assets"), LOCTEXT("AssetsHelp", "Shows the game's meshes and materials in the Content Browser"), TEXT("Icons.FolderOpen"), &ShowAssets);
 	Add(TEXT("Settings"), LOCTEXT("Settings", "Settings"), LOCTEXT("SettingsHelp", "Opens the settings of BDSM DevKit"), TEXT("Icons.Settings"), &ShowSettings);
 }

@@ -327,18 +327,25 @@ UObject* BDSMGameFiles::Read(const FString& Path, const UClass* Class, FResolve 
 	Package->bIsCookedForEditor = true;
 
 	FPackageReader Reader(Header, Data, Id, Resolve, Options);
-	UObject* Main = nullptr;
-	for (const FExportMapEntry& Export : Header.ExportMap)
+	const auto Add = [&](const FExportMapEntry& Export, UObject* Outer)
 	{
-		UClass* Own = Game->Classes.FindRef(Export.ClassIndex);
-		const bool bMain = Own && !Main && Own->IsChildOf(Class);
-		// Other objects, such as those of plugins that this project doesn't have, are not needed.
-		const bool bNeeded = bMain || (Own && !Options.bOnlyProperties && Own->IsChildOf<UBodySetup>());
-		UObject* Object = bNeeded ? NewObject<UObject>(Package, Own, Header.NameMap.GetName(Export.ObjectName), RF_Transient) : nullptr;
-		Reader.Exports.Add(Object);
-		if (bMain) Main = Object;
-	}
+		return NewObject<UObject>(Outer, Game->Classes.FindRef(Export.ClassIndex), Header.NameMap.GetName(Export.ObjectName), RF_Transient);
+	};
+	const int32 MainIndex = Header.ExportMap.IndexOfByPredicate([&](const FExportMapEntry& Export)
+	{
+		const UClass* Own = Game->Classes.FindRef(Export.ClassIndex);
+		return Own && Own->IsChildOf(Class) && !Own->HasAnyClassFlags(CLASS_Abstract);
+	});
+	UObject* Main = MainIndex == INDEX_NONE ? nullptr : Add(Header.ExportMap[MainIndex], Package);
 	if (!Main) return nullptr;
+	for (int32 Index = 0; Index < Header.ExportMap.Num(); ++Index)
+	{
+		// Other objects, such as those of plugins that this project doesn't have, are not needed. A shape for
+		// collisions only counts inside of its mesh.
+		const UClass* Own = Game->Classes.FindRef(Header.ExportMap[Index].ClassIndex);
+		const bool bShape = Own && !Options.bOnlyProperties && Own->IsChildOf<UBodySetup>();
+		Reader.Exports.Add(Index == MainIndex ? Main : bShape ? Add(Header.ExportMap[Index], Main) : nullptr);
+	}
 	for (int32 Index = 0; Index < Header.ExportMap.Num(); ++Index)
 	{
 		UObject* Object = Reader.Exports[Index];

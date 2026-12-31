@@ -53,6 +53,7 @@ int32 UBDSMGameFilesCommandlet::Main(const FString& Params)
 		const UBodySetup* Body = Mesh->GetBodySetup();
 		const int32 Simple = Body ? Body->AggGeom.GetElementCount() : 0, Exact = Body ? Body->TriMeshGeometries.Num() : 0;
 		++Shapes.FindOrAdd(FString::Printf(TEXT("%s, trace %d, simple %d, exact %d"), Info.bSolid ? TEXT("solid") : TEXT("open"), Body ? int32(Body->GetCollisionTraceFlag()) : -1, Simple > 0, Exact > 0));
+		if (Info.bSolid && !Simple && !Exact) UE_LOG(LogBDSMFiles, Display, TEXT("MESH without a shape: %s"), *Info.Path);
 		Tidy(Read);
 	}
 	UE_LOG(LogBDSMFiles, Display, TEXT("RESULT meshes: %d read, %d not, %d of another size, %.1f s"), Read, Failed, Different, FPlatformTime::Seconds() - Started);
