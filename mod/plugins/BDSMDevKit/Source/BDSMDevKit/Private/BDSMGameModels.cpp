@@ -1,7 +1,17 @@
 #include "BDSMGameModels.h"
 
+#include "Animation/AnimBoneCompressionSettings.h"
+#include "Animation/AnimCurveCompressionSettings.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/BlendProfile.h"
+#include "Animation/MorphTarget.h"
+#include "Animation/Skeleton.h"
+#include "AnimationUtils.h"
 #include "BDSMGameContent.h"
 #include "BDSMGameFiles.h"
+#include "ClothingAssetBase.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Internationalization/Regex.h"
@@ -10,6 +20,8 @@
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/PackageName.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "SkinnedAssetCompiler.h"
 #include "StaticMeshResources.h"
 #include "TextureResource.h"
 #include "VT/VirtualTextureBuiltData.h"
@@ -19,9 +31,17 @@ namespace
 	// The largest size of a texture in the editor. A level can have hundreds of them.
 	constexpr int32 LargestSide = 1024;
 
-	TMap<FString, TWeakObjectPtr<UStaticMesh>> Meshes;
+	struct FWanted
+	{
+		FString Path;
+		UObject* (*Read)(const FString& Path);
+		bool operator==(const FWanted& Other) const { return Path == Other.Path; }
+	};
+
+	TMap<FString, TWeakObjectPtr<UObject>> Models; // meshes, characters and animations
+	TMap<FString, TWeakObjectPtr<USkeleton>> Skeletons;
 	TMap<FString, TWeakObjectPtr<UTexture2D>> Textures;
-	TArray<FString> Wanted; // the next one is the last
+	TArray<FWanted> Wanted; // the next one is the last
 	TSet<FString> Failed;
 
 	UObject* FindMaterial(const FString& Path, const UClass* Class)
@@ -33,6 +53,49 @@ namespace
 		const UClass* Own = Path.StartsWith(TEXT("/Game/")) ? BDSMGameFiles::GetClass(Path) : nullptr;
 		return Own && Own->IsChildOf<UMaterialInterface>() ? FBDSMGameContent::AddMaterial(Path) : nullptr;
 	}
+
+	UObject* FindNothing(const FString&, const UClass*) { return nullptr; }
+
+	template <class T> void RemoveEmpty(TArray<T>& List) { List.RemoveAll([](const T& One) { return One == nullptr; }); }
+
+	// Characters and animations only fit together if they have the same one.
+	USkeleton* GetSkeleton(const FString& Path)
+	{
+		if (const TWeakObjectPtr<USkeleton>* Found = Skeletons.Find(Path)) if (Found->IsValid()) return Found->Get();
+		USkeleton* Skeleton = Path.StartsWith(TEXT("/Engine/")) ? LoadObject<USkeleton>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path)), nullptr, LOAD_Quiet | LOAD_NoWarn)
+			: BDSMGameFiles::Read<USkeleton>(Path, &FindNothing);
+		if (!Skeleton || !Skeleton->GetGuid().IsValid()) return nullptr;
+		if (!Path.StartsWith(TEXT("/Engine/")))
+		{
+			RemoveEmpty(Skeleton->Sockets);
+			RemoveEmpty(Skeleton->BlendProfiles);
+			Skeleton->PostLoad();
+		}
+		Skeletons.Add(Path, Skeleton);
+		return Skeleton;
+	}
+
+	UObject* FindForCharacter(const FString& Path, const UClass* Class) { return Class->IsChildOf<USkeleton>() ? GetSkeleton(Path) : FindMaterial(Path, Class); }
+
+	UObject* FindForAnimation(const FString& Path, const UClass* Class)
+	{
+		if (Class->IsChildOf<USkeleton>()) return GetSkeleton(Path);
+		// How its data is packed. Unreal needs these at once, and has the ones that the game uses.
+		const bool bBones = Class->IsChildOf<UAnimBoneCompressionSettings>();
+		if (!bBones && !Class->IsChildOf<UAnimCurveCompressionSettings>()) return nullptr;
+		UObject* Own = Path.StartsWith(TEXT("/Game/")) ? nullptr : StaticLoadObject(const_cast<UClass*>(Class), nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path)), nullptr, LOAD_Quiet | LOAD_NoWarn);
+		if (Own) return Own;
+		if (bBones) return FAnimationUtils::GetDefaultAnimationBoneCompressionSettings();
+		return FAnimationUtils::GetDefaultAnimationCurveCompressionSettings();
+	}
+
+	template <class T> T* GetOrAsk(const FString& Path, UObject* (*Read)(const FString&))
+	{
+		if (Path.IsEmpty() || !BDSMGameFiles::CanRead()) return nullptr;
+		if (const TWeakObjectPtr<UObject>* Found = Models.Find(Path)) if (T* Model = Cast<T>(Found->Get())) return Model;
+		if (!Failed.Contains(Path)) Wanted.AddUnique({ Path, Read });
+		return nullptr;
+	}
 }
 
 UStaticMesh* BDSMGameModels::ReadMesh(const FString& Path)
@@ -43,12 +106,33 @@ UStaticMesh* BDSMGameModels::ReadMesh(const FString& Path)
 	return Mesh;
 }
 
-UStaticMesh* BDSMGameModels::Get(const FString& Path)
+USkeletalMesh* BDSMGameModels::ReadCharacter(const FString& Path)
 {
-	if (const TWeakObjectPtr<UStaticMesh>* Found = Meshes.Find(Path)) if (Found->IsValid()) return Found->Get();
-	if (!Path.IsEmpty() && !Failed.Contains(Path) && BDSMGameFiles::CanRead()) Wanted.AddUnique(Path);
-	return nullptr;
+	USkeletalMesh* Mesh = BDSMGameFiles::Read<USkeletalMesh>(Path, &FindForCharacter);
+	const FSkeletalMeshRenderData* Data = Mesh ? Mesh->GetResourceForRendering() : nullptr;
+	if (!Data || Data->LODRenderData.IsEmpty() || !Mesh->GetSkeleton()) return nullptr;
+	// Moving cloth and changing faces are not shown.
+	Mesh->GetMeshClothingAssets().Reset();
+	Mesh->GetMorphTargets().Reset();
+	RemoveEmpty(Mesh->GetMeshOnlySocketList());
+	Mesh->PostLoad();
+	FSkinnedAssetCompilingManager::Get().FinishCompilation({ Mesh });
+	return Mesh;
 }
+
+UAnimSequence* BDSMGameModels::ReadAnimation(const FString& Path)
+{
+	UAnimSequence* Animation = BDSMGameFiles::Read<UAnimSequence>(Path, &FindForAnimation);
+	if (!Animation || !Animation->GetSkeleton() || !Animation->IsCompressedDataValid()) return nullptr;
+	// Sounds and effects of the game, which are not here.
+	Animation->Notifies.Reset();
+	Animation->PostLoad();
+	return Animation;
+}
+
+UStaticMesh* BDSMGameModels::Get(const FString& Path) { return GetOrAsk<UStaticMesh>(Path, [](const FString& One) -> UObject* { return ReadMesh(One); }); }
+USkeletalMesh* BDSMGameModels::GetCharacter(const FString& Path) { return GetOrAsk<USkeletalMesh>(Path, [](const FString& One) -> UObject* { return ReadCharacter(One); }); }
+UAnimSequence* BDSMGameModels::GetAnimation(const FString& Path) { return GetOrAsk<UAnimSequence>(Path, [](const FString& One) -> UObject* { return ReadAnimation(One); }); }
 
 TArray<FString> BDSMGameModels::ReadNext(double Seconds)
 {
@@ -56,13 +140,13 @@ TArray<FString> BDSMGameModels::ReadNext(double Seconds)
 	const double End = FPlatformTime::Seconds() + Seconds;
 	while (!Wanted.IsEmpty() && FPlatformTime::Seconds() < End)
 	{
-		const FString Path = Wanted.Pop(EAllowShrinking::No);
-		if (UStaticMesh* Mesh = ReadMesh(Path))
+		const FWanted Next = Wanted.Pop(EAllowShrinking::No);
+		if (UObject* Model = Next.Read(Next.Path))
 		{
-			Meshes.Add(Path, Mesh);
-			New.Add(Path);
+			Models.Add(Next.Path, Model);
+			New.Add(Next.Path);
 		}
-		else Failed.Add(Path);
+		else Failed.Add(Next.Path);
 	}
 	return New;
 }
@@ -329,7 +413,8 @@ bool BDSMGameModels::GetLook(const FString& Path, FBDSMLook& Look)
 
 void BDSMGameModels::Close()
 {
-	Meshes.Reset();
+	Models.Reset();
+	Skeletons.Reset();
 	Textures.Reset();
 	Wanted.Reset();
 	Failed.Reset();

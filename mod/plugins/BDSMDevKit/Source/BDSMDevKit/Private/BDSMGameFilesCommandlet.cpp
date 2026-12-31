@@ -1,28 +1,37 @@
 #include "BDSMGameFilesCommandlet.h"
 
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameFiles.h"
 #include "BDSMGameModels.h"
 #include "BDSMGameSounds.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "HAL/PlatformMemory.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "StaticMeshResources.h"
 #include "UObject/UObjectGlobals.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogBDSMFiles, Log, All);
 
 // -Every=<n> reads only each nth mesh and texture, -Write=<file> lists what the materials have,
-// -OnlyMeshes leaves out materials and textures, -OnlySounds reads nothing else.
+// -OnlyMeshes leaves out materials and textures, -OnlySounds and -OnlyCharacters read nothing else.
 int32 UBDSMGameFilesCommandlet::Main(const FString& Params)
 {
 	int32 Every = 1;
 	FString File;
 	FParse::Value(*Params, TEXT("Every="), Every);
 	FParse::Value(*Params, TEXT("Write="), File);
+	if (Every < 1)
+	{
+		UE_LOG(LogBDSMFiles, Error, TEXT("Every must be 1 or more"));
+		return 1;
+	}
 	const FBDSMAssetList& List = FBDSMAssetList::Get();
 	if (List.IsEmpty() || !BDSMGameFiles::CanRead())
 	{
@@ -66,6 +75,59 @@ int32 UBDSMGameFilesCommandlet::Main(const FString& Params)
 		}
 		UE_LOG(LogBDSMFiles, Display, TEXT("RESULT sounds: %d read, %d not, %d of another length, %d silent, %.0f minutes of sound in %.1f s"), Read, Failed, Different, Silent, Length / 60, FPlatformTime::Seconds() - Started);
 		return Failed || Different ? 1 : 0;
+	}
+	if (FParse::Param(*Params, TEXT("OnlyCharacters")))
+	{
+		if (List.Characters.IsEmpty() || List.Animations.IsEmpty())
+		{
+			UE_LOG(LogBDSMFiles, Error, TEXT("The asset list needs characters and animations"));
+			return 1;
+		}
+		int32 Moving = 0, Cloth = 0, Bones = 0;
+		for (int32 Index = 0; Index < List.Characters.Num(); Index += Every)
+		{
+			const FString& Path = List.Characters[Index];
+			const USkeletalMesh* Mesh = BDSMGameModels::ReadCharacter(Path);
+			const FBoxSphereBounds Bounds = Mesh ? Mesh->GetBounds() : FBoxSphereBounds(ForceInit);
+			if (!Mesh || Bounds.ContainsNaN() || Bounds.SphereRadius < 0.1 || Mesh->GetResourceForRendering()->LODRenderData[0].GetNumVertices() == 0)
+			{
+				++Failed;
+				UE_LOG(LogBDSMFiles, Display, TEXT("CHARACTER not read: %s"), *Path);
+				continue;
+			}
+			++Read;
+			Bones += Mesh->GetRefSkeleton().GetNum();
+			const FSkeletalMeshLODRenderData& Data = Mesh->GetResourceForRendering()->LODRenderData[0];
+			if (Data.RenderSections.ContainsByPredicate([](const FSkelMeshRenderSection& Section) { return Section.HasClothingData(); })) ++Cloth;
+			Tidy(Read);
+		}
+		UE_LOG(LogBDSMFiles, Display, TEXT("RESULT characters: %d read, %d not, %d bones, %d with cloth, %.1f s"), Read, Failed, Bones, Cloth, FPlatformTime::Seconds() - Started);
+		Started = FPlatformTime::Seconds();
+		int32 Animations = 0, NoAnimation = 0;
+		for (int32 Index = 0; Index < List.Animations.Num(); Index += Every)
+		{
+			const FString& Path = List.Animations[Index];
+			const UAnimSequence* Animation = BDSMGameModels::ReadAnimation(Path);
+			bool bGood = Animation && Animation->GetPlayLength() > 0, bMoves = false;
+			for (int32 Bone = 0; bGood && Bone < Animation->GetSkeleton()->GetReferenceSkeleton().GetNum(); ++Bone)
+			{
+				FTransform First, Later;
+				Animation->GetBoneTransform(First, FSkeletonPoseBoneIndex(Bone), FAnimExtractContext(0.0), false);
+				Animation->GetBoneTransform(Later, FSkeletonPoseBoneIndex(Bone), FAnimExtractContext(Animation->GetPlayLength() / 2.0), false);
+				bGood = First.IsValid() && Later.IsValid();
+				bMoves |= !First.Equals(Later, 0.01);
+			}
+			if (bGood) ++Animations;
+			else
+			{
+				++NoAnimation;
+				UE_LOG(LogBDSMFiles, Display, TEXT("ANIMATION not read: %s"), *Path);
+			}
+			Moving += bMoves;
+			Tidy(Animations);
+		}
+		UE_LOG(LogBDSMFiles, Display, TEXT("RESULT animations: %d read, %d not, %d of them move, %.1f s"), Animations, NoAnimation, Moving, FPlatformTime::Seconds() - Started);
+		return Failed || NoAnimation ? 1 : 0;
 	}
 	for (int32 Index = 0; Index < List.Meshes.Num(); Index += Every)
 	{

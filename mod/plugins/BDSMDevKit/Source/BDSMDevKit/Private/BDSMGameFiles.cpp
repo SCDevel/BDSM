@@ -1,6 +1,8 @@
 #include "BDSMGameFiles.h"
 
+#include "Animation/BlendProfile.h"
 #include "BDSMAssetList.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
@@ -223,20 +225,26 @@ namespace
 	// still names the package, which is left out from the next start on.
 	struct FMark
 	{
-		explicit FMark(const FString& Path) : File(GetFile(TEXT("reading.txt")))
+		explicit FMark(const FString& Path) : File(GetFile(TEXT("reading.txt"))), Before(Now)
 		{
-			if (!File.IsEmpty()) FFileHelper::SaveStringToFile(Path, *File);
+			Set(Path);
 		}
-		~FMark()
+		// One package can need another, such as a character its skeleton.
+		~FMark() { Set(Before); }
+		void Set(const FString& Path)
 		{
-			if (!File.IsEmpty()) IFileManager::Get().Delete(*File, false, false, true);
+			Now = Path;
+			if (File.IsEmpty()) return;
+			if (Path.IsEmpty()) IFileManager::Get().Delete(*File, false, false, true);
+			else FFileHelper::SaveStringToFile(Path, *File);
 		}
 		static FString GetFile(const TCHAR* Name)
 		{
 			const FString Folder = FBDSMAssetList::GetFolder();
 			return Folder.IsEmpty() ? FString() : Folder / Name;
 		}
-		FString File;
+		FString File, Before;
+		static inline FString Now;
 	};
 
 	void FindUnreadable()
@@ -341,10 +349,10 @@ UObject* BDSMGameFiles::Read(const FString& Path, const UClass* Class, FResolve 
 	for (int32 Index = 0; Index < Header.ExportMap.Num(); ++Index)
 	{
 		// Other objects, such as those of plugins that this project doesn't have, are not needed. A shape for
-		// collisions only counts inside of its mesh.
+		// collisions only counts inside of its mesh. A skeleton doesn't work with empty places in its lists.
 		const UClass* Own = Game->Classes.FindRef(Header.ExportMap[Index].ClassIndex);
-		const bool bShape = Own && !Options.bOnlyProperties && Own->IsChildOf<UBodySetup>();
-		Reader.Exports.Add(Index == MainIndex ? Main : bShape ? Add(Header.ExportMap[Index], Main) : nullptr);
+		const bool bPart = Own && !Options.bOnlyProperties && (Own->IsChildOf<UBodySetup>() || Own->IsChildOf<USkeletalMeshSocket>() || Own->IsChildOf<UBlendProfile>());
+		Reader.Exports.Add(Index == MainIndex ? Main : bPart ? Add(Header.ExportMap[Index], Main) : nullptr);
 	}
 	for (int32 Index = 0; Index < Header.ExportMap.Num(); ++Index)
 	{

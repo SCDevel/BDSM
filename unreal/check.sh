@@ -25,8 +25,9 @@ if command -v lua >/dev/null; then
     log=$out/blueprints.log
     # A made-up list of the game's assets, for the character in the test levels.
     mkdir -p "$out/bdsm/data/devkit" && cp ../tests/made_up_list.tsv "$out/bdsm/data/devkit/assets.txt" || fail "no list"
+    # The Lua Blueprint runtime formats numbers with US English separators and defaults.
     "${UE:-$HOME/UnrealEngine/5.7.4}/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PWD/Development.uproject" -run=MakeBlueprints "-BDSMFolder=$out/bdsm" \
-        -unattended -notracethreading -nosplash -nosound -nullrhi "-abslog=$log" >/dev/null 2>&1 \
+        -culture=en-US -unattended -notracethreading -nosplash -nosound -nullrhi "-abslog=$log" >/dev/null 2>&1 \
         || { grep -o 'LogTests: .*' "$log"; fail "the test Blueprints have mistakes"; }
     (cd .. && lua tests/blueprint.lua unreal/Saved/Blueprints) || fail "a script does something else than its Blueprint"
 fi

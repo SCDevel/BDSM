@@ -74,7 +74,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor. **Show Collision** in the same menu shows where players are blocked; pieces made with **Repeat** keep their look there.
 4. Select **Export And Install**. It writes the map to the folder `map` of your project, and puts the mod into your `mods` folder: at once if the game runs, or else when BDSM starts the next time. **Export Map** only does the first part.
-5. Select **Launch Map**. Bodycam starts with the mod turned on for this time, and hosts the map. The views of Unreal pause until you close the game; Unreal itself can be closed. This needs a newer BDSM than 9.4.1-beta.4.
+5. Enable **Online Play** in BDSM, then select **Launch Map** in Unreal. Bodycam starts with the project’s mod enabled for this launch and hosts its first map. Unreal’s views pause until you close the game. This requires a BDSM build newer than the published 9.4.1-beta.4.
 
 A map is only loaded when Bodycam starts, so close the game before you launch the next version. To play the map without Unreal, turn the mod on under MODS, restart the game from that page, and choose the map under PLAY.
 
@@ -113,7 +113,7 @@ A BDSM Character shows one of Bodycam's animated meshes, such as a person, and c
 2. Place a **BDSM Character** in the level, and choose its **Mesh** in the Details panel. Then choose an **Animation**. The list only offers animations for the same skeleton.
 3. Turn off **Loop** to play the animation once. To change it during a match, use **Play Animation** in the Level Blueprint.
 
-Unreal shows a capsule with an arrow instead of the character. A map can have up to 100 characters.
+Unreal shows the character playing its selected animation, with an arrow showing which way it faces. The editor reads the mesh and animation from the installed game and saves only their paths. Cloth simulation and facial morphs are omitted in the preview. If a mesh is unavailable, Unreal shows a capsule. To disable real previews, turn off **Show Models of the Game** in Project Settings > Plugins > BDSM DevKit and restart Unreal. A map can have up to 100 characters.
 
 ## What is exported
 

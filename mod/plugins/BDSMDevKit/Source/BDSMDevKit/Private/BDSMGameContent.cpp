@@ -220,6 +220,7 @@ static UMaterial* GetSurfaceMaterial()
 	{
 		UMaterial* Material = NewObject<UMaterial>(GetTransientPackage(), TEXT("BDSMSurface"), RF_Transient);
 		Material->bUsedWithInstancedStaticMeshes = true;
+		Material->bUsedWithSkeletalMesh = true;
 		Material->bUsedWithNanite = true;
 		// The right half of the picture, again and again.
 		UMaterialEditingLibrary::ConnectMaterialProperty(AddColours(Material, TEXT("return float2(0.502 + frac(UV.x) * 0.496, frac(UV.y));")), FString(), MP_BaseColor);
@@ -238,6 +239,7 @@ static UMaterial* GetLookMaterial(FBDSMLook::EKind Kind)
 	Material->BlendMode = Kind == FBDSMLook::Glass ? BLEND_Translucent : Kind == FBDSMLook::CutOut ? BLEND_Masked : BLEND_Opaque;
 	Material->TwoSided = Kind != FBDSMLook::Solid;
 	Material->bUsedWithInstancedStaticMeshes = true;
+	Material->bUsedWithSkeletalMesh = true;
 	Material->bUsedWithNanite = Kind != FBDSMLook::Glass;
 	const auto AddVector = [Material](const TCHAR* Name, const FLinearColor& Value)
 	{
@@ -439,6 +441,7 @@ static void ShowNext()
 	Models += New.Num();
 	UWorld* World = GEditor && !New.IsEmpty() ? GEditor->GetEditorWorldContext().World() : nullptr;
 	if (World) for (TActorIterator<ABDSMGameAsset> It(World); It; ++It) if (New.Contains(It->Asset)) It->UpdatePreview();
+	if (World) for (TActorIterator<ABDSMCharacter> It(World); It; ++It) if (New.Contains(It->Mesh) || New.Contains(It->Animation)) It->UpdatePreview();
 	while (!ToShow.IsEmpty() && FPlatformTime::Seconds() - Started < Most)
 	{
 		FLook& Next = Looks.AddDefaulted_GetRef();

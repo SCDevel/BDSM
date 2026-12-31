@@ -4,14 +4,17 @@
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
 #include "BDSMGameModels.h"
+#include "Animation/AnimSequence.h"
 #include "Components/ArrowComponent.h"
 #include "Components/BillboardComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -298,6 +301,51 @@ ABDSMCharacter::ABDSMCharacter()
 	// Unreal's characters look along Y.
 	AddArrow(*this, FColor(180, 120, 255), 160);
 	FindComponentByClass<UArrowComponent>()->SetRelativeRotation(FRotator(0, 90, 0));
+}
+
+void ABDSMCharacter::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	UpdatePreview();
+}
+
+void ABDSMCharacter::PostRegisterAllComponents()
+{
+	Super::PostRegisterAllComponents();
+	UpdatePreview();
+}
+
+void ABDSMCharacter::UpdatePreview()
+{
+	const bool bPlain = IsTemplate() || IsRunningCommandlet();
+	USkeletalMesh* Model = bPlain ? nullptr : BDSMGameModels::GetCharacter(Mesh);
+	UAnimSequence* Moves = bPlain || Animation.IsEmpty() ? nullptr : BDSMGameModels::GetAnimation(Animation);
+	// As in the game: with another skeleton it doesn't move.
+	if (Moves && Model && Moves->GetSkeleton() != Model->GetSkeleton()) Moves = nullptr;
+	if (Model && !Preview)
+	{
+		Preview = NewObject<USkeletalMeshComponent>(this, NAME_None, RF_Transient);
+		Preview->SetupAttachment(RootComponent);
+		Preview->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+		Preview->RegisterComponent();
+		Preview->SetUpdateAnimationInEditor(true); // only counts once it is registered
+	}
+	if (Preview)
+	{
+		const bool bNew = Preview->GetSkeletalMeshAsset() != Model;
+		if (bNew) Preview->SetSkeletalMeshAsset(Model);
+		Preview->SetVisibility(Model != nullptr);
+		// It goes on while the character is moved to another place.
+		if (Model && (bNew || Shown != Moves || bShownLoop != bLoop))
+		{
+			if (Moves) Preview->PlayAnimation(Moves, bLoop);
+			else Preview->SetAnimation(nullptr);
+			Shown = Moves;
+			bShownLoop = bLoop;
+		}
+	}
+	FindComponentByClass<UCapsuleComponent>()->SetVisibility(!Model);
+	Caption->SetVisibility(!Model);
 }
 
 FString ABDSMCharacter::GetCaption() const

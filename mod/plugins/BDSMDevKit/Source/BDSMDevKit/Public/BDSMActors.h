@@ -4,11 +4,13 @@
 #include "GameFramework/Actor.h"
 #include "BDSMActors.generated.h"
 
+class UAnimSequence;
 class UArrowComponent;
 class UBoxComponent;
 class UCapsuleComponent;
 class UInstancedStaticMeshComponent;
 class UMaterialInterface;
+class USkeletalMeshComponent;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UTextRenderComponent;
@@ -303,7 +305,7 @@ private:
 };
 
 /**
- * One of Bodycam's own characters, or another animated mesh. The editor shows only a capsule; each player's game shows the real one.
+ * One of Bodycam's own characters, or another animated mesh. The editor shows it if it can read the installed Bodycam, and a capsule otherwise.
  * It is only for show: it doesn't walk, players can walk through it, and it can't be hit.
  */
 UCLASS(meta = (DisplayName = "BDSM Character"))
@@ -334,8 +336,23 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM")
 	TArray<FString> GetAnimations() const;
 
+	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostRegisterAllComponents() override;
+
+	/** Shows the real character in its animation if they are read, or a capsule. */
+	void UpdatePreview();
+
 protected:
 	virtual FString GetCaption() const override;
+
+private:
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<USkeletalMeshComponent> Preview;
+
+	UPROPERTY(Transient, DuplicateTransient)
+	TObjectPtr<UAnimSequence> Shown;
+
+	bool bShownLoop = false;
 };
 
 USTRUCT(BlueprintType)
