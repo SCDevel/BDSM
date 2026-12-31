@@ -22,6 +22,10 @@ pub struct Cli {
     #[arg(long)]
     pub safe: bool,
 
+    /// Turn this mod on, only this time, and host its map once the lobby is there.
+    #[arg(long, value_name = "ID", conflicts_with = "safe")]
+    pub play: Option<ModId>,
+
     /// Save the logs as `logs.zip` in the BDSM folder, without starting anything.
     #[arg(long, exclusive = true)]
     pub collect_logs: bool,

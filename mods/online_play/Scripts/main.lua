@@ -198,3 +198,11 @@ if not started then log("steam: invites don't work: " .. tostring(problem)) end
 hosting.watch(function() return options.join_messages end)
 -- The player wanted to join a friend, but needed other mods first.
 if session.join then hosting.when_in_lobby(function() join_from_outside(session.join) end) end
+-- BDSM was started with --play, for example by Unreal: host the map of this mod.
+if session.play then
+    hosting.when_in_lobby(function()
+        local map = maps.of_mod(session.play)
+        if not map then return hosting.notify("The mod " .. session.play .. " has no map that can be started.") end
+        actions.host(map, steam.available(), hosting.tell)
+    end)
+end

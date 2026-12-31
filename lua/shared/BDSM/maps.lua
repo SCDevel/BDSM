@@ -163,6 +163,13 @@ function maps.find(mode_name, map_name)
     return path_of(base, from) .. options
 end
 
+-- Returns what to open for the first map that a mod added, in its first mode, or nil.
+function maps.of_mod(mod)
+    for _, map in ipairs(added("map")) do
+        if map.mod == mod then return (maps.find(map.modes[1], map.id)) end
+    end
+end
+
 -- Takes a result of `maps.find` apart: the path, the options for the game, and what a mod
 -- added to it: `{ path, map, mode }` with the IDs, or nil.
 function maps.split(target)

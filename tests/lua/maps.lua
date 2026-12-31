@@ -122,6 +122,8 @@ fails("needs a function", map.on_event, map, "a")
 local ASYLUM = "/Game/GM_Maps/Zombie/ZB_Asylum"
 same(maps.find("zb", "asylum"), ASYLUM)
 same(maps.find("zb", "bunker"), ASYLUM .. "?BDSMMap=bunker")
+same(maps.of_mod("my-mod"), ASYLUM .. "?BDSMMap=bunker")
+same(maps.of_mod("small"), nil)
 same(maps.find("zb", "The Bunker"), ASYLUM .. "?BDSMMap=bunker")
 same(maps.find("hardcore", "bunker"), ASYLUM .. "?BDSMMap=bunker?BDSMMode=hardcore")
 same(maps.find("Hardcore", "village"), "/Game/GM_Maps/Zombie/ZB_Village?BDSMMode=hardcore")

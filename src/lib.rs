@@ -396,6 +396,14 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
     {
         config = Config::load(&layout.config())?;
     }
+    if let Some(id) = &cli.play {
+        ensure!(
+            layout.mods().join(id.as_str()).is_dir(),
+            "the mod `{id}` is not installed"
+        );
+        // Not saved, so the player's own choice counts again at the next start.
+        config.mods.entry(id.clone()).or_default().enabled = Some(true);
+    }
     let mut built_in = Vec::new();
     let mut built_in_pack = None;
     if let Some(bundle) = &bundle {
@@ -478,6 +486,8 @@ fn run_once(cli: &Cli, no_mods: bool, join: Option<SteamId>) -> Result<Outcome> 
         local_address: ports::local_address(),
         player: PlayerId::load(&layout.player_id())?,
         safe,
+        // Whoever follows a friend, or starts without mods, wants something else.
+        play: cli.play.clone().filter(|_| !safe && join.is_none()),
         join,
         presets: presets::load_all(&layout.presets()),
         originals: original_mods(&layout),

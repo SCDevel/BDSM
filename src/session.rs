@@ -38,6 +38,8 @@ pub struct Extras {
     pub safe: bool,
     /// The Steam friend to join once the lobby is there.
     pub join: Option<SteamId>,
+    /// The mod whose map to host once the lobby is there.
+    pub play: Option<ModId>,
     /// What players saved, by the name of the file.
     pub presets: BTreeMap<String, Preset>,
     /// The mods that come with BDSM, as they were made.
@@ -56,7 +58,7 @@ pub fn to_lua(
     run_dir: &Path,
 ) -> String {
     let mut text = format!(
-        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  mods_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  mods = {{\n",
+        "-- Written by BDSM at every start.\nreturn {{\n  protocol = {PROTOCOL},\n  newest_protocol = {NEWEST_PROTOCOL},\n  version = {},\n  build = {},\n  game = {},\n  host_port = {},\n  updates = {},\n  share_mods = {},\n  run_dir = {},\n  assets_dir = {},\n  mods_dir = {},\n  local_address = {},\n  player_id = {},\n  safe = {},\n  join = {},\n  play = {},\n  mods = {{\n",
         quote(env!("CARGO_PKG_VERSION")),
         quote(build),
         quote(KNOWN_VERSION),
@@ -73,6 +75,10 @@ pub fn to_lua(
         extras.safe,
         extras
             .join
+            .as_ref()
+            .map_or("nil".to_owned(), |id| quote(id.as_str())),
+        extras
+            .play
             .as_ref()
             .map_or("nil".to_owned(), |id| quote(id.as_str())),
     );
@@ -423,6 +429,7 @@ mod tests {
             player: player.try_into().unwrap(),
             safe: true,
             join: Some("765".to_owned().try_into().unwrap()),
+            play: Some("gun".parse().unwrap()),
             presets: BTreeMap::from([("gun.x.toml".to_owned(), friends)]),
             originals: vec![InstalledMod {
                 hash: "def".to_owned(),
@@ -451,6 +458,7 @@ mod tests {
             r#"player_id = "0123456789abcdef0123456789abcdef""#,
             "safe = true",
             r#"join = "765""#,
+            r#"play = "gun""#,
             r#"{ id = "ffffffffffffffffffffffffffffffff", name = "Eve" }"#,
             r#"needs = { "lib" }, unmet = { "lib" }, updatable = false, assets_ready = false, built_in = false, live_start = true, presets_enabled = true, protocol = 4, newer_bdsm = nil, other_build = false, assets = { "a/b.wav" }"#,
             r#"assets_dir = "assets""#,
@@ -509,6 +517,7 @@ mod tests {
             player: "0".repeat(32).try_into().unwrap(),
             safe: false,
             join: None,
+            play: None,
             presets: BTreeMap::new(),
             originals: Vec::new(),
             backups: Vec::new(),

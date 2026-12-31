@@ -2,6 +2,8 @@
 
 ## Put new changes below this line (for next release).
 
+- For authors: `--play <id>` starts Bodycam with a mod turned on, and hosts its map. See [Start options](docs/help/settings.md#start-options).
+
 ## 9.4.1-beta.4
 
 For Bodycam 0.9.4 (build 27627648).
