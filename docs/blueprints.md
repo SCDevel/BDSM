@@ -12,7 +12,7 @@ The template **Unreal: map** has an example: its button opens the gate after two
 2. Right-click in the graph and add its event, **On Used** or **On Entered**.
 3. Right-click and choose nodes from the category **BDSM**. For a node that needs something from the level, such as a gate, drag it from the Outliner into the graph and connect it.
 4. Select **Compile**. Nodes that can't work in Bodycam are marked, with the reason. The export stops until they are fixed.
-5. Select **Export And Install** in the **BDSM** menu, and then **Launch Map**.
+5. Select **Export And Install** in the **BDSM** menu. With **Online Play** enabled in BDSM 9.4.1-beta.5 or later, select **Launch Map**.
 
 What Print String writes, and errors while playing, are in `data/ue4ss/UE4SS.log` with `[Blueprint]` in front.
 
@@ -94,11 +94,11 @@ The nodes for sounds list the WAV files of your project first, then Bodycam's ow
 |---|---|---|
 | At a marker | players hear where it comes from, and it changes while they move | no direction, and as loud as the distance is at the start |
 | In the map | only the path; every player has the sound | the export copies those that are used to `map/sounds`, and removes other WAV files there |
-| Needs | BDSM newer than 9.4.1-beta.4 | tested with 16 bits under Proton |
+| Needs | BDSM 9.4.1-beta.5 or later for in-game playback | tested with 16-bit WAV files under Proton |
 
 Some of the game's sounds have no end, such as wind: **Loops** in their details says so. Use **Stop Sound For All** for them. A player who joins later doesn't hear a sound that is already playing.
 
-The list of sounds comes with the asset list: **UPDATE** on the DEVKIT page if yours is older.
+To add sounds to an older list, open **DEVKIT → ASSETS** and select **UPDATE** under **Asset list for Unreal**.
 
 ## Recipes
 

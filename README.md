@@ -13,7 +13,7 @@ The DevKit has no files from Bodycam. To show the game's models and textures in 
 2. For maps, install Unreal Engine **5.7.4**. Other versions are incompatible with the game. Then compile the plugin:
    - Linux: `unreal/build.sh`. If Unreal is not in `~/UnrealEngine/5.7.4`, use `UE=/path/to/unreal unreal/build.sh`
    - Windows: Unreal compiles it when you open a project. This requires Visual Studio with C++ support. The Windows build has not been tested yet.
-3. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs BDSM 9.4.1-beta.4 or newer.
+3. Copy the folder `mod` to `mods/devkit` in the BDSM folder, start Bodycam with BDSM, and turn on **BDSM DevKit** on the MODS page. The mod needs BDSM 9.4.1-beta.4 or later. **Launch Map** and in-game playback of Bodycam's sounds need 9.4.1-beta.5 or later.
 
 The first start of Unreal took about 6 minutes on our computer, because it compiles shaders. Later starts took less than 40 seconds.
 
@@ -37,8 +37,8 @@ In the main lobby, open DEVKIT in the BDSM menu and select **ASSETS**:
 
 - Search, or open folders, to find meshes and materials. **Show** switches between meshes, materials, all and your favourites.
 - Select one to see it as a live picture that you can turn and zoom, with its size, triangles, collision and path.
-- **Asset list for Unreal**: select MAKE once, and again after an update of Bodycam. It takes about a minute.
-- **Previews**: make pictures for the assets listed on the page, or for all. You can stop at any time and continue later.
+- **Asset list for Unreal**: select **MAKE** once. Use **UPDATE** after a Bodycam update or if the list is missing sounds. It takes about a minute.
+- **Previews**: optionally generate thumbnails for the listed assets or for all assets. Unreal loads real models and animations directly from Bodycam. You can stop generating thumbnails and resume later.
 
 In Unreal, select **Bodycam Assets** in the **BDSM** menu to show them in the Content Browser. New previews appear there while the game makes them.
 
@@ -74,7 +74,7 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor. **Show Collision** in the same menu shows where players are blocked; pieces made with **Repeat** keep their look there.
 4. Select **Export And Install**. It writes the map to the folder `map` of your project, and puts the mod into your `mods` folder: at once if the game runs, or else when BDSM starts the next time. **Export Map** only does the first part.
-5. Enable **Online Play** in BDSM, then select **Launch Map** in Unreal. Bodycam starts with the project’s mod enabled for this launch and hosts its first map. Unreal’s views pause until you close the game. This requires a BDSM build newer than the published 9.4.1-beta.4.
+5. With **Online Play** enabled in BDSM, select **Launch Map** in Unreal. Bodycam starts with the project's mod enabled for this launch and hosts its first map. Unreal's views pause until you close the game. This requires BDSM 9.4.1-beta.5 or later.
 
 A map is only loaded when Bodycam starts, so close the game before you launch the next version. To play the map without Unreal, turn the mod on under MODS, restart the game from that page, and choose the map under PLAY.
 
@@ -118,8 +118,9 @@ Unreal shows the character playing its selected animation, with an arrow showing
 ## What is exported
 
 - **Yes:** static meshes, also instanced ones and foliage; landscapes (not tested yet); materials, drawn onto textures; directional, sky, point and spot lights.
-- **As a script:** the [Level Blueprint](docs/blueprints.md), with the sounds that it plays.
-- **No:** Blueprints of other actors, sounds placed in the level, effects, decals, fog, post-processing, animations, rect lights, brushes and baked light.
+- **As a script:** the [Level Blueprint](docs/blueprints.md), including the sounds it plays and the Level Sequences it starts.
+- **By path:** Bodycam meshes, materials, character animations and sounds.
+- **No:** Blueprints of other actors, sounds placed in the level, effects, decals, fog, post-processing, custom character animations, rect lights, brushes and baked light.
 - A mesh without collision can be walked through. A mesh that is hidden in game but has collision is an invisible wall.
 - The kit exports the simpler fallback mesh for each Nanite mesh.
 
