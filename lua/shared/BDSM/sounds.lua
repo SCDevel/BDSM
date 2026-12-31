@@ -1,9 +1,11 @@
--- Sounds from a mod's own files. See docs/api/sounds.md.
+-- Sounds from a mod's own files, and those of the game. See docs/api/sounds.md.
 --
--- The engine's media player opens a file in the background, which takes a moment. So the next
+-- For files: the engine's media player opens a file in the background, which takes a moment. So the next
 -- playback is always prepared, with a player of its own: one that is rewound plays with gaps.
 
 local core = require("BDSM.core")
+local game_assets = require("BDSM.game_assets")
+local map_file = require("BDSM.map_file")
 
 local sounds = {}
 
@@ -17,6 +19,8 @@ local GROUPS = {
 }
 local LOUDEST = 4 -- the most that the engine takes
 local PATIENCE = 10 -- seconds until a file must be open
+local SOUND = "/Script/Engine.SoundBase"
+local DISTANCE = 3000 -- centimetres
 local REST = 0.5 -- seconds that a finished sound may still ring
 
 local active = {} -- all players that are open
@@ -118,7 +122,9 @@ end
 
 ---Plays it from the start. If it is still being prepared, for example right after the map
 ---changed or it was played, it plays as soon as it is ready.
-function Sound:play()
+---@param options? table only for the game's own sounds
+function Sound:play(options)
+    if options and options.at then error("only the game's own sounds can play at a place", 2) end
     if self.removed or self.failed then return end
     if self:is_ready() then return self:start(self.ready) end
     self.wanted = true
@@ -148,9 +154,67 @@ function Sound:remove()
     look()
 end
 
+local GameSound = {}
+GameSound.__index = GameSound
+
+---Plays it, also while it is still playing.
+---@param options? { at: table?, distance: number? } `at` is where it comes from. It gets quieter up
+---to `distance`, in centimetres, where it can't be heard any more. Without `at`, it has no direction.
+function GameSound:play(options)
+    if self.removed then return end
+    local at, distance = options and options.at, options and options.distance or DISTANCE
+    if type(distance) ~= "number" or not (distance >= 1) then error("the distance must be 1 or more", 2) end
+    local owner = require("UEHelpers").GetPlayerController()
+    if not core.valid(owner) then return end
+    -- The game may have let go of it when the map changed.
+    if not core.valid(self.asset) then self.asset = game_assets.find(self.path, SOUND) end
+    if not self.asset then return end
+    local place = at and { X = at.X, Y = at.Y, Z = at.Z } or { X = 0, Y = 0, Z = 0 }
+    local component = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAtLocation(owner, self.asset, place,
+        { Pitch = 0, Yaw = 0, Roll = 0 }, self.volume, 1, 0, nil, nil, true)
+    if not core.valid(component) then return end -- the game has no sound output
+    -- What it was made for in the game, such as its distance, doesn't fit here.
+    component.bOverrideAttenuation = true
+    local own = component.AttenuationOverrides
+    own.bAttenuate, own.bSpatialize = at ~= nil, at ~= nil
+    own.FalloffDistance = distance
+    own.AttenuationShapeExtents = { X = 0, Y = 0, Z = 0 }
+    local group = StaticFindObject(GROUPS[self.group])
+    if core.valid(group) then component.SoundClassOverride = group end
+    component:Play(0) -- once more, with all this
+    for index = #self.playing, 1, -1 do
+        if not core.valid(self.playing[index]) then table.remove(self.playing, index) end
+    end
+    table.insert(self.playing, component)
+end
+
+---Stops all that is playing of it.
+function GameSound:stop()
+    for _, component in ipairs(self.playing) do if core.valid(component) then component:Stop() end end
+    self.playing = {}
+end
+
+GameSound.set_volume = Sound.set_volume
+
+function GameSound:is_ready() return not self.removed end
+
+function GameSound:remove()
+    self:stop()
+    self.removed = true
+end
+
+local function game_sound(path, group, volume)
+    local full = map_file.asset_path(path)
+    local asset = full and game_assets.find(full, SOUND)
+    if not asset then error("the game has no sound " .. path, 3) end
+    local sound = setmetatable({ path = full, group = group, asset = asset, playing = {} }, GameSound)
+    sound:set_volume(volume)
+    return sound
+end
+
 local loops = false
 ---Prepares a sound for this player. Call it on the game thread.
----@param path string from `BDSM.file` or `BDSM.asset`
+---@param path string from `BDSM.file` or `BDSM.asset`, or one of the game's own, such as "/Game/Folder/Name"
 ---@param options? { group: string?, volume: number?, once: boolean? } `group` decides which of the
 ---game's volume settings counts: "effects", "interface", "music" or "ambience". `once` if you
 ---play it only once.
@@ -160,6 +224,7 @@ function sounds.sound(path, options)
     if type(path) ~= "string" then error("a sound needs the path of its file", 2) end
     local group = options.group or "effects"
     if not GROUPS[group] then error("the group of a sound is 'effects', 'interface', 'music' or 'ambience'", 2) end
+    if path:find("^/Game/") then return game_sound(path, group, options.volume or 1) end
     local file = io.open(path, "rb")
     if not file then error("there is no sound " .. path, 2) end
     file:close()

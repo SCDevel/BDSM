@@ -411,6 +411,42 @@ os.remove(folder)
 fails("there is no sound", sounds.sound, folder)
 fails("the group of a sound", sounds.sound, folder, { group = "loud" })
 
+-- One of the game's own, with and without a place.
+local OWN = "/Game/A/Horn"
+local before, played, spawned = StaticFindObject, {}, {}
+function StaticFindObject(path)
+    if path == OWN .. ".Horn" then return object({ IsA = function(_, class) return class == "/Script/Engine.SoundBase" end }) end
+    if path:find("GameplayStatics", 1, true) then
+        return object({ SpawnSoundAtLocation = function(_, _, _, place, _, volume)
+            local component = object({ AttenuationOverrides = {}, Play = function() played[#played + 1] = volume end, Stop = function(self) self.stopped = true end })
+            component.place = place
+            spawned[#spawned + 1] = component
+            return component
+        end })
+    end
+    return before(path)
+end
+LoadAsset = function() return CreateInvalidObject() end
+local own = sounds.sound(OWN, { volume = 0.5 })
+own:play()
+same(played[1], 0.5)
+same(spawned[1].AttenuationOverrides.bSpatialize, false)
+own:play({ at = { X = 1, Y = 2, Z = 3 }, distance = 500 })
+same(spawned[2].place.Z, 3)
+same(spawned[2].AttenuationOverrides.bAttenuate, true)
+same(spawned[2].AttenuationOverrides.FalloffDistance, 500)
+same(spawned[1].stopped, nil) -- both at the same time
+own:stop()
+same(spawned[1].stopped and spawned[2].stopped, true)
+own:remove()
+own:play()
+same(#spawned, 2)
+fails("the distance must be", sounds.sound(OWN).play, sounds.sound(OWN), { at = { X = 0, Y = 0, Z = 0 }, distance = 0 })
+fails("the game has no sound /Game/A/Gone", sounds.sound, "/Game/A/Gone")
+fails("the game has no sound", sounds.sound, "/Game/A/../Gone")
+fails("only the game's own sounds", horn.play, horn, { at = {} })
+StaticFindObject = before
+
 -- Notices ----------------------------------------------------------------------
 
 local notices = require("BDSM.notices")
