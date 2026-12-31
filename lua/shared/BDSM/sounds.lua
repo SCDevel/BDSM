@@ -169,10 +169,13 @@ function GameSound:play(options)
     -- The game may have let go of it when the map changed.
     if not core.valid(self.asset) then self.asset = game_assets.find(self.path, SOUND) end
     if not self.asset then return end
-    local place = at and { X = at.X, Y = at.Y, Z = at.Z } or { X = 0, Y = 0, Z = 0 }
-    local component = StaticFindObject("/Script/Engine.Default__GameplayStatics"):SpawnSoundAtLocation(owner, self.asset, place,
-        { Pitch = 0, Yaw = 0, Roll = 0 }, self.volume, 1, 0, nil, nil, true)
+    local component = StaticFindObject("/Script/Engine.Default__GameplayStatics"):CreateSound2D(owner, self.asset,
+        self.volume, 1, 0, nil, false, true)
     if not core.valid(component) then return end -- the game has no sound output
+    if at then component:K2_SetWorldLocation({ X = at.X, Y = at.Y, Z = at.Z }, false, {}, false) end
+    component.bAllowSpatialization = at ~= nil
+    component.bIsUISound = false
+    component.bStopWhenOwnerDestroyed = true
     -- What it was made for in the game, such as its distance, doesn't fit here.
     component.bOverrideAttenuation = true
     local own = component.AttenuationOverrides
@@ -181,7 +184,7 @@ function GameSound:play(options)
     own.AttenuationShapeExtents = { X = 0, Y = 0, Z = 0 }
     local group = StaticFindObject(GROUPS[self.group])
     if core.valid(group) then component.SoundClassOverride = group end
-    component:Play(0) -- once more, with all this
+    component:Play(0)
     for index = #self.playing, 1, -1 do
         if not core.valid(self.playing[index]) then table.remove(self.playing, index) end
     end

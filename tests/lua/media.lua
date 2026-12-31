@@ -417,9 +417,20 @@ local before, played, spawned = StaticFindObject, {}, {}
 function StaticFindObject(path)
     if path == OWN .. ".Horn" then return object({ IsA = function(_, class) return class == "/Script/Engine.SoundBase" end }) end
     if path:find("GameplayStatics", 1, true) then
-        return object({ SpawnSoundAtLocation = function(_, _, _, place, _, volume)
-            local component = object({ AttenuationOverrides = {}, Play = function() played[#played + 1] = volume end, Stop = function(self) self.stopped = true end })
-            component.place = place
+        return object({ CreateSound2D = function(_, _, _, volume, _, _, _, persist, destroy)
+            same(persist, false)
+            same(destroy, true)
+            local component = object({
+                AttenuationOverrides = {},
+                K2_SetWorldLocation = function(self, place) self.place = place end,
+                Play = function(self)
+                    same(self.bAllowSpatialization, self.place ~= nil)
+                    same(self.bStopWhenOwnerDestroyed, true)
+                    same(self.bOverrideAttenuation, true)
+                    played[#played + 1] = volume
+                end,
+                Stop = function(self) self.stopped = true end,
+            })
             spawned[#spawned + 1] = component
             return component
         end })
@@ -432,6 +443,7 @@ own:play()
 same(played[1], 0.5)
 same(spawned[1].AttenuationOverrides.bSpatialize, false)
 own:play({ at = { X = 1, Y = 2, Z = 3 }, distance = 500 })
+same(#played, 2)
 same(spawned[2].place.Z, 3)
 same(spawned[2].AttenuationOverrides.bAttenuate, true)
 same(spawned[2].AttenuationOverrides.FalloffDistance, 500)

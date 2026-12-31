@@ -29,7 +29,7 @@ Select a text field and type with your keyboard, in the tablet as well. The game
 | | |
 |---|---|
 | `--safe` | start without your mods, only this time; Online Play and Bug Fixes still run |
-| `--play <id>` | turn this mod on, only this time, and host its map once the lobby is there; BDSM DevKit uses it to start a map from Unreal |
+| `--play <id>` | turn this mod on for this launch. With **Online Play** enabled, host its first map when the lobby opens. BDSM DevKit uses this option to launch a map from Unreal |
 | `--check` | check the game, mods and settings without starting anything |
 | `--collect-logs` | use by itself to save the same redacted `logs.zip` as ABOUT without starting the game or rotating logs |
 | `--game-dir <folder>` | use this copy of Bodycam |
