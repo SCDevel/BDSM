@@ -2,6 +2,7 @@
 
 #include "BDSMActors.h"
 #include "BDSMBlueprint.h"
+#include "BDSMLaunch.h"
 #include "BDSMMap.h"
 #include "BDSMProject.h"
 #include "EdGraph/EdGraphNode.h"
@@ -52,6 +53,11 @@ TArray<FBDSMProblem> UBDSMMapLibrary::CheckMap()
 FString UBDSMMapLibrary::GetDefaultModFolder()
 {
 	return BDSMProject::GetFolder();
+}
+
+FText UBDSMMapLibrary::LaunchMap()
+{
+	return BDSMLaunch::Launch([](bool bStarted) { UE_LOG(LogTemp, Display, TEXT("BDSM: %s"), bStarted ? TEXT("Bodycam closed") : TEXT("Bodycam was not started")); });
 }
 
 // The sounds that the Level Blueprint plays go with the map. Those of an earlier export are removed.

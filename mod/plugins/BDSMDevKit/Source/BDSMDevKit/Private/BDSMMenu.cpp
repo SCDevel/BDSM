@@ -4,6 +4,7 @@
 #include "BDSMActors.h"
 #include "BDSMAssetList.h"
 #include "BDSMGameContent.h"
+#include "BDSMLaunch.h"
 #include "BDSMMapLibrary.h"
 #include "BDSMProject.h"
 #include "Containers/Ticker.h"
@@ -106,12 +107,28 @@ static void ExportAndInstall()
 	{
 		FString Problem;
 		const BDSMProject::EInstall Result = BDSMProject::GetInstall(Problem);
-		if (Result == BDSMProject::EInstall::Done) Notify(LOCTEXT("Installed", "Installed. Restart Bodycam from the MODS page to play the new version."), true);
+		if (Result == BDSMProject::EInstall::Done) Notify(LOCTEXT("Installed", "Installed. Launch Map starts it. If Bodycam is open, restart it from the MODS page."), true);
 		else if (Result == BDSMProject::EInstall::Failed) Notify(FText::Format(LOCTEXT("NotInstalled", "The mod was not installed: {0}"), FText::FromString(Problem)), false);
 		else if (FPlatformTime::Seconds() < Until) return true;
 		else Notify(LOCTEXT("InstallLater", "BDSM installs the map when it starts the next time."), true);
 		return false;
 	});
+}
+
+static void Launch()
+{
+	const bool bChanged = BDSMProject::HasChanged();
+	const FText Problem = BDSMLaunch::Launch([](bool bStarted)
+	{
+		if (!bStarted) Notify(LOCTEXT("LaunchEnded", "Bodycam was not started. Update BDSM, or start it without Unreal to see why."), false);
+	});
+	if (!Problem.IsEmpty()) return Notify(Problem, false);
+	Notify(bChanged ? LOCTEXT("LaunchOld", "Starting the installed version. The level has changed since: select Export And Install to update it.")
+		: LOCTEXT("LaunchStarts", "Starting the map in Bodycam. The views of Unreal pause until it closes."), true);
+	const double Free = BDSMLaunch::GetFreeGraphicsMemory();
+	constexpr double Needed = 6; // what Bodycam used in tests, in GB
+	if (Free >= 0 && Free < Needed) Notify(FText::Format(LOCTEXT("LaunchMemory", "Only {0} GB of graphics memory are free, and Bodycam uses about {1} GB. Close Unreal if the game stutters."),
+		FText::AsNumber(Free, &FNumberFormattingOptions().SetMaximumFractionalDigits(1)), FText::AsNumber(Needed)), false);
 }
 
 static void ShowAssets()
@@ -130,13 +147,19 @@ static void ShowSettings()
 
 static void Fill(UToolMenu* Menu)
 {
-	auto Add = [Section = &Menu->AddSection("BDSM")](const TCHAR* Id, const FText& Label, const FText& Help, const TCHAR* Icon, void (*Run)())
+	FToolMenuSection* Section = &Menu->AddSection("BDSM");
+	auto Add = [Section](const TCHAR* Id, const FText& Label, const FText& Help, const TCHAR* Icon, void (*Run)())
 	{
 		Section->AddMenuEntry(Id, Label, Help, FSlateIcon(FAppStyle::GetAppStyleSetName(), Icon), FUIAction(FExecuteAction::CreateStatic(Run)));
 	};
 	Add(TEXT("Check"), LOCTEXT("Check", "Check Map"), LOCTEXT("CheckHelp", "Lists what would not work in the game"), TEXT("Icons.Check"), &Check);
 	Add(TEXT("Export"), LOCTEXT("Export", "Export Map"), LOCTEXT("ExportHelp", "Checks the map and writes it to the folder map of this project"), TEXT("Icons.Save"), &Export);
 	Add(TEXT("Install"), LOCTEXT("Install", "Export And Install"), LOCTEXT("InstallHelp", "Exports the map and updates the mod in your BDSM folder"), TEXT("Icons.Import"), &ExportAndInstall);
+	Section->AddMenuEntry(TEXT("Launch"), LOCTEXT("Launch", "Launch Map"), TAttribute<FText>::CreateLambda([]
+	{
+		const FText Problem = BDSMLaunch::GetProblem();
+		return Problem.IsEmpty() ? LOCTEXT("LaunchHelp", "Starts Bodycam and hosts the installed version of this map") : Problem;
+	}), FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Toolbar.Play"), FUIAction(FExecuteAction::CreateStatic(&Launch), FCanExecuteAction::CreateLambda([] { return BDSMLaunch::GetProblem().IsEmpty(); })));
 	Add(TEXT("Assets"), LOCTEXT("Assets", "Bodycam Assets"), LOCTEXT("AssetsHelp", "Shows the game's meshes and materials in the Content Browser"), TEXT("Icons.FolderOpen"), &ShowAssets);
 	Add(TEXT("Settings"), LOCTEXT("Settings", "Settings"), LOCTEXT("SettingsHelp", "Opens the settings of BDSM DevKit"), TEXT("Icons.Settings"), &ShowSettings);
 }

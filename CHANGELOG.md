@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- **Launch Map** in the **BDSM** menu of Unreal starts Bodycam and hosts the map of the project, after it was installed once. It needs a newer BDSM than 9.4.1-beta.4.
+
 ## 0.2.0
 
 It needs BDSM 9.4.1-beta.4 or newer.

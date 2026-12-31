@@ -72,7 +72,11 @@ Lists and pictures are in `data/devkit` in the BDSM folder. They come from the g
 
 3. Select **Check Map** in the **BDSM** menu. Click a name in the list to select that actor.
 4. Select **Export And Install**. It writes the map to the folder `map` of your project, and puts the mod into your `mods` folder: at once if the game runs, or else when BDSM starts the next time. **Export Map** only does the first part.
-5. The first time, turn the mod on under MODS. Restart the game from that page, and choose the map under PLAY.
+5. Select **Launch Map**. Bodycam starts with the mod turned on for this time, and hosts the map. The views of Unreal pause until you close the game; Unreal itself can be closed. This needs a newer BDSM than 9.4.1-beta.4.
+
+A map is only loaded when Bodycam starts, so close the game before you launch the next version. To play the map without Unreal, turn the mod on under MODS, restart the game from that page, and choose the map under PLAY.
+
+Unreal and Bodycam share the graphics card. If the computer gets slow, close Unreal while you play.
 
 The name in the Outliner is the name in your script. An export only replaces the folder `map` and `Scripts/blueprint.lua`, so your changes to `Scripts/main.lua` stay.
 

@@ -1,5 +1,6 @@
 #include "BDSMBlueprint.h"
 #include "BDSMGameContent.h"
+#include "BDSMLaunch.h"
 #include "BDSMMenu.h"
 #include "BDSMProject.h"
 #include "Misc/CoreDelegates.h"
@@ -19,6 +20,7 @@ class FBDSMDevKitModule : public IModuleInterface
 	virtual void ShutdownModule() override
 	{
 		FBDSMBlueprint::StopMenu();
+		BDSMLaunch::Stop();
 		BDSMProject::Stop();
 		FBDSMGameContent::Stop();
 		if (!IsRunningCommandlet()) BDSMMenu::Remove();

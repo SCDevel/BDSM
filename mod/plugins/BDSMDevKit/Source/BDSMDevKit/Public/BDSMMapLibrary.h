@@ -53,6 +53,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "BDSM")
 	static FString GetDefaultModFolder();
 
+	/** Starts Bodycam and hosts the installed version of this project's map. Returns why that is not possible, or an empty text. */
+	UFUNCTION(BlueprintCallable, Category = "BDSM")
+	static FText LaunchMap();
+
 	/** The game's meshes whose path has all of these words. */
 	UFUNCTION(BlueprintCallable, Category = "BDSM")
 	static TArray<FBDSMMeshInfo> FindGameMeshes(const FString& Words, int32 Limit = 100);
